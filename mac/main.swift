@@ -914,35 +914,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 왼쪽 클릭 = 패널 열기/닫기, 오른쪽 클릭·control-클릭 = 예전 메뉴
     @objc func statusClicked(_ sender: NSStatusBarButton) {
+        if panel.isShown { panel.dismiss(); return }
         let e = NSApp.currentEvent
         if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true {
-            panel.close()
             item.menu = classicMenu
             sender.performClick(nil)
             item.menu = nil
             return
         }
-        if panel.isShown { panel.close(); return }
         panelModel.now = Date()
-        panel.show(below: sender)
         refresh()
+        panel.show(from: item)
     }
 
     func panelAction(_ a: PanelAction) {
         switch a {
-        case .mirror: panel.close(); mirrorNow()
+        case .mirror: panel.dismiss { self.mirrorNow() }
         case .reconnect: reviveNow()
         case .copyAddress:
             if let addr = panelModel.phone?.addr {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(addr, forType: .string)
             }
-        case .pair: panel.close(); showPair()
-        case .diagnostics: panel.close(); openLog()
-        case .permission: panel.close(); openSettings()
-        case .settings: panel.close(); showSetup()
-        case .quit: NSApp.terminate(nil)
-        case .mirrorLog: panel.close(); openMirrorLog()
+        case .pair: panel.dismiss { self.showPair() }
+        case .diagnostics: panel.dismiss { self.openLog() }
+        case .permission: panel.dismiss { self.openSettings() }
+        case .settings: panel.dismiss { self.showSetup() }
+        case .quit: panel.dismiss { NSApp.terminate(nil) }
+        case .mirrorLog: panel.dismiss { self.openMirrorLog() }
         case .optionsChanged: buildMirrorOptions()
         }
     }

@@ -236,7 +236,7 @@ struct PanelView: View {
     @ViewBuilder var deviceSection: some View {
         if m.link == .connected, let p = m.phone {
             SectionTitle(text: L("연결된 기기", "Connected device"))
-            Button { withAnimation(.easeOut(duration: 0.15)) { m.showOptions.toggle() } } label: {
+            Button { m.showOptions.toggle() } label: {
                 PanelRow(icon: RowIcon(image: Self.phoneGlyph), title: p.name, badge: p.android.map { "Android \($0)" },
                          detail: (m.mirroring ? L("미러링 중", "Mirroring") + " · " : "") + sinceText(p.since)) {
                     Image(systemName: "chevron.right").rotationEffect(.degrees(m.showOptions ? 90 : 0))
@@ -315,101 +315,55 @@ struct PanelView: View {
     }
 }
 
-// MARK: - 패널 창
+// MARK: - Native menu host
 
-/// 테두리 없는 패널: 아이콘 바로 아래, 바깥을 누르거나 Esc로 닫힘
+/// AppKit draws the background, outline and shadow; SwiftUI only draws the card contents.
 final class MenuPanel {
-    final class Window: NSPanel {
-        var onEscape: () -> Void = {}
-        override var canBecomeKey: Bool { true }
-        override func cancelOperation(_ sender: Any?) { onEscape() }
-    }
-
-    // Mask the window-server backdrop itself, keeping the corners fixed as the panel resizes.
-    private static let roundedMenuMask: NSImage = {
-        let radius: CGFloat = 12
-        let size = NSSize(width: 2 * radius + 1, height: 2 * radius + 1)
-        let image = NSImage(size: size, flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
-    }()
-
-    let window: Window
-    let host: NSHostingView<PanelView>
-    private var monitors: [Any] = []
+    private let menu = NSMenu()
+    private let cardItem = NSMenuItem()
+    private let host: NSHostingView<PanelView>
     private var sub: AnyCancellable?
-    private weak var button: NSStatusBarButton?
-    var isShown: Bool { window.isVisible }
+    private var afterDismiss: (() -> Void)?
+    private(set) var isShown = false
 
     init(model: PanelModel) {
         host = NSHostingView(rootView: PanelView(m: model))
-        window = Window(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        window.level = .popUpMenu
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = true
-        window.isReleasedWhenClosed = false
-        window.hidesOnDeactivate = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        let bg = NSVisualEffectView()
-        bg.material = .menu
-        bg.state = .active
-        bg.blendingMode = .behindWindow
-        bg.maskImage = Self.roundedMenuMask
-        host.translatesAutoresizingMaskIntoConstraints = false
-        bg.addSubview(host)
-        NSLayoutConstraint.activate([host.leadingAnchor.constraint(equalTo: bg.leadingAnchor), host.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
-                                     host.topAnchor.constraint(equalTo: bg.topAnchor), host.bottomAnchor.constraint(equalTo: bg.bottomAnchor)])
-        window.contentView = bg
-        window.onEscape = { [weak self] in self?.close() }
-        // 내용이 바뀌면(옵션 펼침, 알림 줄 등) 크기를 다시 맞춘다
+        fit()
+        menu.autoenablesItems = false
+        cardItem.isEnabled = true
+        cardItem.view = host
+        menu.addItem(cardItem)
         sub = model.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { if self?.isShown == true { self?.fit() } }
+            // Menu tracking uses its own run loop mode. AppKit resizes the menu when the item view's frame changes.
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
+                guard let self, self.isShown else { return }
+                self.fit()
+            }
         }
     }
 
-    func show(below button: NSStatusBarButton) {
-        self.button = button
+    func show(from statusItem: NSStatusItem) {
+        guard let button = statusItem.button, !isShown else { return }
         fit()
-        window.makeKeyAndOrderFront(nil)
-        button.highlight(true)
-        // 바깥(다른 앱) 클릭 → 닫기. 이 앱의 다른 창 클릭도 닫기. 아이콘 위 클릭은 statusClicked의 토글이 처리
-        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            if self?.onIcon == false { self?.close() }
-        } as Any)
-        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            if let self, e.window !== self.window, !self.onIcon { self.close() }
-            return e
-        } as Any)
+        isShown = true
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+        isShown = false
+        let action = afterDismiss
+        afterDismiss = nil
+        action?()
     }
 
-    /// 마우스가 메뉴 막대 아이콘 위에 있는지 (클릭 이벤트의 창으로는 가려낼 수 없음)
-    private var onIcon: Bool {
-        guard let button, let bw = button.window else { return false }
-        return bw.convertToScreen(button.convert(button.bounds, to: nil)).contains(NSEvent.mouseLocation)
+    func dismiss(perform action: (() -> Void)? = nil) {
+        guard isShown else { action?(); return }
+        afterDismiss = action
+        menu.cancelTracking()
     }
 
-    func close() {
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
-        button?.highlight(false)
-        window.orderOut(nil)
-    }
-
-    /// 내용 크기에 맞추고 위쪽을 아이콘 아래에 고정 (옵션을 펼치면 아래로 늘어남)
-    func fit() {
-        guard let button, let bw = button.window else { return }
+    private func fit() {
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
-        let b = bw.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = (bw.screen ?? NSScreen.main)?.visibleFrame ?? .zero
-        var x = b.minX - 8
-        x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
-        window.setFrame(NSRect(x: x, y: b.minY - 6 - size.height, width: size.width, height: size.height), display: true)
+        host.setFrameSize(NSSize(width: ceil(size.width), height: ceil(size.height)))
     }
 }
