@@ -333,7 +333,10 @@ final class Reviver {
 
     func phoneInfo(_ device: Device) -> (name: String, android: String?, addr: String?) {
         let name = shell(device, ["settings", "get", "global", "device_name"]) ?? device.model ?? device.serial
-        return (name, shell(device, ["getprop", "ro.build.version.release"]), device.isIPPort ? device.serial : nil)
+        let address = device.isIPPort ? device.serial : mdnsServices().first {
+            $0.type.hasPrefix("_adb-tls-connect") && device.serial.hasPrefix($0.name + "._adb-tls-connect.")
+        }?.addr
+        return (name, shell(device, ["getprop", "ro.build.version.release"]), address)
     }
 
     func hardwareSerial(_ device: Device) -> String? {
@@ -527,6 +530,60 @@ func statusImage(_ state: LinkState) -> NSImage {
     return img
 }
 
+// A single TCP handshake to the connected ADB endpoint. No ADB command,
+// payload, background polling, or interaction with the current transport.
+final class MenuLatencyProbe {
+    private let queue = DispatchQueue(label: "menu-latency")
+    private var connection: NWConnection? // main run loop only
+
+    static func endpoint(_ address: String) -> (host: String, port: UInt16)? {
+        guard let separator = address.lastIndex(of: ":"),
+              let port = UInt16(address[address.index(after: separator)...]), port > 0 else { return nil }
+        var host = String(address[..<separator])
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        // Stored wireless addresses are numeric IP literals, not hostnames.
+        let ip = host.split(separator: "%", maxSplits: 1).first.map(String.init) ?? ""
+        guard IPv4Address(ip) != nil || IPv6Address(ip) != nil else { return nil }
+        return (host, port)
+    }
+
+    func start(address: String, complete: @escaping (Int?) -> Void) {
+        cancel()
+        guard let (host, rawPort) = Self.endpoint(address), let port = NWEndpoint.Port(rawValue: rawPort) else {
+            complete(nil)
+            return
+        }
+        let probe = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        connection = probe
+        let start = DispatchTime.now().uptimeNanoseconds
+        let finish: (Int?) -> Void = { [weak self, weak probe] result in
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) {
+                guard let self, let probe, self.connection === probe else { return }
+                self.cancel()
+                complete(result)
+            }
+        }
+        probe.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                let duration = DispatchTime.now().uptimeNanoseconds - start
+                finish(max(1, Int((duration + 500_000) / 1_000_000)))
+            case .failed: finish(nil)
+            default: break
+            }
+        }
+        probe.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + .seconds(2)) { finish(nil) }
+    }
+
+    func cancel() {
+        let previous = connection
+        connection = nil
+        previous?.stateUpdateHandler = nil
+        previous?.cancel()
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let reviver = Reviver()
     let queue = DispatchQueue(label: "phone-connection")
@@ -537,6 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var storeObserver: AnyCancellable?
     private var item: NSStatusItem!
     private var panel: MenuPanel!
+    private let menuLatencyProbe = MenuLatencyProbe()
     private var setupWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var pendingApps: [String] = []
@@ -557,6 +615,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         panelModel.act = { [weak self] in self?.panelAction($0) }
         panel = MenuPanel(model: panelModel)
+        panel.didOpen = { [weak self] in self?.measureMenuLatency() }
+        panel.didClose = { [weak self] in self?.clearMenuLatency() }
         storeObserver = store.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { self?.syncProfiles() }
         }
@@ -641,8 +701,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setConnected(_ id: UUID?, info: PhoneInfo? = nil) {
+        if settingsModel.connectedID != id || panelModel.phone?.addr != info?.addr { clearMenuLatency() }
         settingsModel.connectedID = id
         panelModel.phone = info
+    }
+
+    private func measureMenuLatency() {
+        clearMenuLatency()
+        guard let id = settingsModel.connectedID, let addr = panelModel.phone?.addr else { return }
+        panelModel.latency = .measuring
+        menuLatencyProbe.start(address: addr) { [weak self] value in
+            guard let self, self.panel.isShown, self.settingsModel.connectedID == id,
+                  self.panelModel.phone?.addr == addr else { return }
+            self.panelModel.latency = value.map(PanelLatency.measured) ?? .unavailable
+        }
+    }
+
+    private func clearMenuLatency() {
+        menuLatencyProbe.cancel()
+        if panelModel.latency != .hidden { panelModel.latency = .hidden }
     }
 
     private func clearFailure() {
@@ -650,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.previousID = nil
         settingsModel.failure = nil
         panelModel.failedPreviousID = nil
+        panelModel.failedID = nil
         repairConfirmed = false
         settingsModel.needsRepair = false
     }
@@ -659,6 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.failedID = id
         settingsModel.previousID = previous
         panelModel.failedPreviousID = previous
+        panelModel.failedID = id
         settingsModel.failure = message
         repairConfirmed = auth
         settingsModel.needsRepair = auth
@@ -732,7 +811,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let details = device.map(self.phoneDetails)
             let denied = self.reviver.needsPermission, auth = self.reviver.authenticationFailed
-            DispatchQueue.main.async {
+            // The wireless toggle keeps the status menu in AppKit's tracking mode.
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) {
                 if let device, let details {
                     self.adopt(profile, device: device, details: details)
                 } else {
@@ -792,7 +872,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show(.working, L("연결을 끊는 중…", "Disconnecting…"))
         queue.async {
             let ok = self.reviver.disconnect()
-            DispatchQueue.main.async {
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) {
                 self.setConnected(nil)
                 if let idToRemove, ok { self.store.remove(idToRemove) }
                 else { self.store.select(id, paused: true) }
@@ -813,7 +893,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func showPhoneSettings() {
+    @objc private func showPhoneSettings() { openPhoneSettings(selecting: nil) }
+
+    private func openPhoneSettings(selecting id: UUID?) {
+        if let id, store.phone(id) != nil { settingsModel.requestedSelection = id }
         if settingsWindow == nil {
             settingsWindow = makePhoneSettingsWindow(model: settingsModel) { [weak self] in self?.settingsWindow = nil }
         }
@@ -973,7 +1056,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func mirrorNow() {
         if mirror.isRunning { mirror.stop(); return }
-        guard !busy, let profile = store.phone(store.activeID) else { if !busy { showPhoneSettings() }; return }
+        guard panelModel.canCast, let id = settingsModel.connectedID, let profile = store.phone(id) else { return }
         startMirror(.screen, profile: profile)
     }
 
@@ -1097,8 +1180,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let reconnect = add(panelModel.status, #selector(reviveNow), key: "r")
         reconnect.isEnabled = !busy && settingsModel.connectedID == nil && store.activeID != nil
-        _ = add(mirror.isRunning ? L("화면 미러링 중지", "Stop screen mirroring") : L("화면 미러링 시작하기", "Start screen mirroring"), #selector(mirrorNow), key: "m")
+        let cast = add(mirror.isRunning ? L("화면 미러링 중지", "Stop screen mirroring") : L("화면 미러링 시작하기", "Start screen mirroring"), #selector(mirrorNow), key: "m")
+        cast.isEnabled = panelModel.canCast
         if settingsModel.connectedID != nil { _ = add(L("연결 끊기", "Disconnect"), #selector(disconnectFromMenu)) }
+        if panelModel.needsPermission {
+            _ = add(L("로컬 네트워크 권한 열기", "Open Local Network settings"), #selector(openNetworkSettings))
+        }
         if repairConfirmed, let id = settingsModel.failedID, let profile = store.phone(id) {
             _ = add(L("{0} 다시 페어링…", "Pair {0} again…", profile.name), #selector(repairFromMenu))
         }
@@ -1117,8 +1204,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func panelAction(_ action: PanelAction) {
         switch action {
         case .mirror: panel.dismiss { self.mirrorNow() }
-        case .reconnect: reviveNow()
-        case .disconnect: panel.dismiss { self.disconnect() }
+        case .toggleLink(let id):
+            let toggle = {
+                if self.settingsModel.connectedID == id { self.disconnect() }
+                else { self.connect(id) }
+            }
+            // Only leave tracking when we need a separate mirroring confirmation dialog.
+            if mirror.hasActiveSessions && (settingsModel.connectedID == id || store.activeID != id) {
+                panel.dismiss(perform: toggle)
+            } else {
+                toggle()
+            }
+        case .deviceSettings(let id): panel.dismiss { self.openPhoneSettings(selecting: id) }
+        case .moreDevices: panel.dismiss { self.showPhoneSettings() }
         case .switchPhone(let id), .retryPrevious(let id): panel.dismiss { self.connect(id) }
         case .launchApp(let package):
             if let id = store.activeID { panel.dismiss { self.openApp(id, package: package) } }
@@ -1141,7 +1239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openLog() { NSWorkspace.shared.open(logURL) }
     @objc private func openMirrorLog() { NSWorkspace.shared.open(mirrorLogURL) }
     @objc private func toggleLogin() { AppInstall.setLoginItem(!AppInstall.loginItemEnabled) }
-    private func openNetworkSettings() {
+    @objc private func openNetworkSettings() {
         NetworkHelp.shared.show { [weak self] in
             guard let self else { return }
             self.panelModel.needsPermission = false

@@ -542,6 +542,28 @@
 "Added" = "已加入";
 
 /* 메뉴 막대 패널 */
+/* ko: 화면 미러링 */
+"Cast screen" = "投影";
+/* ko: 미러링 중지 */
+"Stop casting" = "停止投影";
+/* ko: 기기 더 보기 */
+"More devices" = "更多裝置";
+/* ko: 지연 시간 측정 중… */
+"Measuring latency…" = "正在測量延遲…";
+/* ko: 지연 시간: {0} ms */
+"Latency: {0} ms" = "延遲 {0} ms";
+/* ko: 지연 시간 — */
+"Latency —" = "延遲 —";
+/* ko: 지연 시간 측정 불가 */
+"Latency unavailable" = "無法測量延遲";
+/* ko: {0} 설정 */
+"Settings for {0}" = "{0} 的設定";
+/* ko: {0} 연결 끊기 */
+"Disconnect from {0}" = "中斷與 {0} 的連線";
+/* ko: {0} 연결 다시 시도 */
+"Retry connection to {0}" = "重試連線至 {0}";
+/* ko: {0}에 연결 */
+"Connect to {0}" = "連線至 {0}";
 /* ko: 자동 재연결 일시 중지됨 */
 "Auto-reconnect paused" = "自動重新連線已暫停";
 /* ko: 연결된 휴대폰 없음 */

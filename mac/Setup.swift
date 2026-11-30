@@ -1069,19 +1069,24 @@ func saveSnapshots(to dir: URL) {
         try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name))
     }
 
-    // 카드형 패널 — 밝게·어둡게 × 연결됨 / 옵션 펼침 / 끊김 + 권한 문제 / 다시 붙이는 중
+    // Compact menu previews: connected, mirroring with overflow, failed, and reconnecting.
     let pm = ScreenMirror()
-    let galaxy = PhoneInfo(serial: "adb-XXXX._adb-tls-connect._tcp", name: "Galaxy Z Flip", android: "15", addr: "192.168.0.10:37215", since: Date().addingTimeInterval(-12 * 60))
+    let first = PhoneProfile(name: "Galaxy Z Flip", model: "SM-F971N", address: "192.168.0.10:37215")
+    let backup = PhoneProfile(name: "Pixel 9", model: "Pixel 9", address: "192.168.0.11:37216")
+    let extras = [PhoneProfile(name: "Xperia", model: "Xperia"), PhoneProfile(name: "OnePlus", model: "OnePlus")]
+    let galaxy = PhoneInfo(serial: "adb-XXXX._adb-tls-connect._tcp", name: first.name, android: "15", addr: first.address, since: Date())
     let states: [(String, (PanelModel) -> Void)] = [
-        ("connected", { $0.link = .connected; $0.phone = galaxy }),
-        ("options", { $0.link = .connected; $0.phone = galaxy; $0.mirroring = true; $0.showOptions = true }),
-        ("disconnected", { $0.link = .disconnected; $0.needsPermission = true }),
-        ("working", { $0.link = .working; $0.status = L("연결하는 중…", "Connecting…") }),
+        ("connected", { $0.link = .connected; $0.phone = galaxy; $0.latency = .measured(24) }),
+        ("options", { $0.link = .connected; $0.phone = galaxy; $0.mirroring = true; $0.latency = .measured(24); $0.phones += extras }),
+        ("disconnected", { $0.link = .disconnected; $0.failedID = first.id }),
+        ("working", { $0.link = .working; $0.busy = true; $0.status = L("연결하는 중…", "Connecting…") }),
     ]
     for dark in [false, true] {
         for (name, setup) in states {
             let m = PanelModel(mirror: pm)
-            m.adbVersion = "36.0.0"; m.lastName = "Galaxy Z Flip"
+            m.adbVersion = "37.0.0"
+            m.phones = [first, backup]
+            m.activeID = first.id
             setup(m)
             let view = PanelView(m: m, solid: dark ? Color(white: 0.17) : Color(white: 0.985))
                 .clipShape(RoundedRectangle(cornerRadius: 12))

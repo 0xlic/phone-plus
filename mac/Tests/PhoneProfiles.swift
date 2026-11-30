@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 @main
 struct PhoneProfilesTests {
@@ -48,6 +49,48 @@ struct PhoneProfilesTests {
         precondition(ProjectionCatalog.parse("[server] INFO: List of apps:\n * Settings   com.android.settings") == [])
         precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app")!) == app.package)
         precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app&extra=1")!) == nil)
-        print("Phone profiles, migration, catalog and app routing tests passed")
+        testLatencyProbe()
+        print("Phone profiles, migration, catalog, app routing and menu latency tests passed")
+    }
+
+    private static func testLatencyProbe() {
+        precondition(MenuLatencyProbe.endpoint("192.0.2.1:10000")?.host == "192.0.2.1")
+        precondition(MenuLatencyProbe.endpoint("[fe80::1%en0]:10000")?.host == "fe80::1%en0")
+        precondition(MenuLatencyProbe.endpoint("example.com:443") == nil)
+        precondition(MenuLatencyProbe.endpoint("127.0.0.1:0") == nil)
+        precondition(MenuLatencyProbe.endpoint("127.0.0.1:65536") == nil)
+
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try! NWListener(using: params)
+        let queue = DispatchQueue(label: "menu-latency.test")
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 0.5) { connection.cancel() }
+        }
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { ready.signal() }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        precondition(ready.wait(timeout: .now() + 3) == .success)
+        let address = "127.0.0.1:\(listener.port!.rawValue)"
+        let probe = MenuLatencyProbe()
+        var samples: [Int?] = []
+        probe.start(address: address) { samples.append($0) }
+        wait { !samples.isEmpty }
+        precondition(samples.count == 1 && (samples[0] ?? 0) > 0)
+        probe.start(address: address) { _ in preconditionFailure("Closed menu received a latency result") }
+        probe.cancel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    }
+
+    private static func wait(_ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(3)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(condition(), "Timed out waiting for loopback latency test")
     }
 }
