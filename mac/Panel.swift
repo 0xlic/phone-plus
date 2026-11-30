@@ -140,14 +140,15 @@ struct PanelView: View {
     }
 
     private var mirrorRow: some View {
-        HStack(spacing: 4) {
+        let tint: Color = m.canCast ? .primary : .secondary
+        return HStack(spacing: 4) {
             Button { m.act(.mirror) } label: {
                 HStack(spacing: 10) {
-                    IconDisk { Image(systemName: m.mirroring ? "stop.fill" : "display") }
+                    IconDisk(tint: tint) { Image(systemName: m.mirroring ? "stop.fill" : "display") }
                     Text(m.mirroring ? L("미러링 중지", "Stop casting") : L("화면 미러링", "Cast screen"))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(tint)
                 }
-                .foregroundStyle(m.canCast ? Color.primary : Color.secondary)
             }
             .buttonStyle(RowButtonStyle())
             .disabled(!m.canCast)
