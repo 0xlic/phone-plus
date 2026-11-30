@@ -150,8 +150,8 @@
 "Connects your phone automatically when you log in" = "Mac にログインすると自動でスマートフォンを接続します";
 /* ko: 화면 미러링(scrcpy)도 설치 */
 "Also install screen mirroring (scrcpy)" = "画面ミラーリング (scrcpy) もインストール";
-/* ko: 이미 설치됨 · 메뉴 '화면 미러링 시작하기'(⌘M) */
-"Already installed · menu 'Start screen mirroring' (⌘M)" = "インストール済み · メニューの「画面ミラーリングを開始」(⌘M)";
+/* ko: 이미 설치됨 · 메뉴 막대 패널에서 '화면 미러링' 선택 */
+"Already installed · Choose 'Cast screen' in the menu bar panel" = "インストール済み · メニューバーのパネルで「画面ミラーリング」を選択";
 /* ko: 휴대폰 화면을 Mac에 띄우고 조작 · Homebrew로 설치 · 1~5분 */
 "See and control your phone on the Mac · via Homebrew · 1–5 min" = "スマートフォンの画面を Mac に表示して操作 · Homebrew でインストール · 1〜5 分";
 /* ko: Homebrew(brew.sh)가 필요해요 · 설치 후 설정에서 켤 수 있어요 */
@@ -198,8 +198,8 @@
 "Disconnected" = "切断";
 /* ko: 끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 아이콘의 플러스가 회색이면 연결, 빨강이면 끊김이에요. */
 "If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected." = "切れたときは、メニューバーのアイコンをクリックするか、アプリをもう一度開くだけです。アイコンのプラス記号がグレーなら接続、赤なら切断です。";
-/* ko:  메뉴의 '화면 미러링 시작하기'(⌘M)으로 휴대폰 화면을 띄울 수 있어요. */
-" 'Start screen mirroring' (⌘M) in the menu shows your phone's screen." = "メニューの「画面ミラーリングを開始」(⌘M) でスマートフォンの画面を表示できます。";
+/* ko:  메뉴 막대 패널에서 '화면 미러링'을 누르면 휴대폰 화면을 띄울 수 있어요. */
+" Click 'Cast screen' in the menu bar panel to show your phone's screen." = "メニューバーのパネルで「画面ミラーリング」をクリックすると、スマートフォンの画面を表示できます。";
 /* ko: 휴대폰 페어링 · 이 Mac에서 처음 한 번 */
 "Pair phone · once per Mac" = "スマートフォンのペア設定 · この Mac で初回のみ";
 /* ko: 닫기 */
@@ -336,8 +336,6 @@
 "Couldn't start mirroring" = "ミラーリングを開始できませんでした";
 /* ko: 미러링이 끊겼어요 */
 "Mirroring stopped" = "ミラーリングが切れました";
-/* ko: 무선 연결이 끊겼을 수 있어요. ⌘M으로 다시 붙이고 미러링해요. */
-"Wireless debugging may have dropped. Press ⌘M to reconnect and mirror again." = "ワイヤレス デバッグが切れた可能性があります。⌘M で再接続してミラーリングします。";
 /* ko: 화면 미러링 중지 */
 "Stop screen mirroring" = "画面ミラーリングを停止";
 /* ko: 연결하는 중… */

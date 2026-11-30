@@ -1,5 +1,4 @@
-// 메뉴 막대 카드형 패널 (아이콘 왼쪽 클릭) — 미러링 / 기기 전환 / 설정·진단
-// 오른쪽 클릭(또는 control-클릭)은 예전 메뉴 그대로 (⌘R ⌘M 단축키, 로그인할 때 자동 실행 등)
+// 메뉴 막대 카드형 패널 (왼쪽·오른쪽·Control 클릭 공통) — 미러링 / 기기 전환 / 설정·진단
 import AppKit
 import Combine
 import SwiftUI
@@ -126,6 +125,9 @@ struct PanelView: View {
             if m.phones.count > 3 {
                 actionRow(L("기기 더 보기", "More devices"), icon: "ellipsis", trailing: "chevron.right", action: .moreDevices)
                 PanelDivider()
+            }
+            if m.needsPermission {
+                actionRow(L("로컬 네트워크 권한 열기", "Open Local Network settings"), icon: "network", trailing: "arrow.up.right", action: .permission)
             }
             actionRow(L("휴대폰 추가", "Add phone"), icon: "plus", trailing: "arrow.up.right", action: .pair)
                 .disabled(working)

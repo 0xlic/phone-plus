@@ -606,7 +606,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastPoll = 0
     private var retryAfter = Date.distantPast
     private var autoRetry = true
-    private var repairConfirmed = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -629,6 +628,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.catalog = { [weak self] id, done in self?.loadCatalog(id, done: done) }
         settingsModel.launch = { [weak self] id, package in self?.openApp(id, package: package) }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
+        settingsModel.mirrorLog = { [weak self] in self?.openMirrorLog() }
         Notifier.shared.onRetry = { [weak self] in self?.reviveNow() }
         mirror.onExit = { [weak self] target, code, user in self?.mirrorDidExit(target, code: code, byUser: user) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
@@ -728,7 +728,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.failure = nil
         panelModel.failedPreviousID = nil
         panelModel.failedID = nil
-        repairConfirmed = false
         settingsModel.needsRepair = false
     }
 
@@ -739,7 +738,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelModel.failedPreviousID = previous
         panelModel.failedID = id
         settingsModel.failure = message
-        repairConfirmed = auth
         settingsModel.needsRepair = auth
         panelModel.needsPermission = denied
         if denied { LocalNetwork.last = .denied }
@@ -1158,47 +1156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         if panel.isShown { panel.dismiss(); return }
-        let event = NSApp.currentEvent
-        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            item.menu = classicMenu()
-            sender.performClick(nil)
-            item.menu = nil
-            return
-        }
         panelModel.now = Date()
         refresh()
         panel.show(from: item)
-    }
-
-    private func classicMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
-            item.target = self
-            return item
-        }
-        let reconnect = add(panelModel.status, #selector(reviveNow), key: "r")
-        reconnect.isEnabled = !busy && settingsModel.connectedID == nil && store.activeID != nil
-        let cast = add(mirror.isRunning ? L("화면 미러링 중지", "Stop screen mirroring") : L("화면 미러링 시작하기", "Start screen mirroring"), #selector(mirrorNow), key: "m")
-        cast.isEnabled = panelModel.canCast
-        if settingsModel.connectedID != nil { _ = add(L("연결 끊기", "Disconnect"), #selector(disconnectFromMenu)) }
-        if panelModel.needsPermission {
-            _ = add(L("로컬 네트워크 권한 열기", "Open Local Network settings"), #selector(openNetworkSettings))
-        }
-        if repairConfirmed, let id = settingsModel.failedID, let profile = store.phone(id) {
-            _ = add(L("{0} 다시 페어링…", "Pair {0} again…", profile.name), #selector(repairFromMenu))
-        }
-        menu.addItem(.separator())
-        _ = add(L("휴대폰 추가…", "Add Phone…"), #selector(addFromMenu), key: "p")
-        _ = add(L("설정…", "Settings…"), #selector(showPhoneSettings), key: ",")
-        let login = add(L("로그인할 때 자동 실행", "Launch at login"), #selector(toggleLogin))
-        login.state = AppInstall.loginItemEnabled ? .on : .off
-        _ = add(L("진단 보기", "Diagnostics"), #selector(openLog), key: "l")
-        _ = add(L("미러링 로그 보기", "Mirroring log"), #selector(openMirrorLog))
-        menu.addItem(.separator())
-        menu.addItem(withTitle: L("종료", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
-        return menu
     }
 
     private func panelAction(_ action: PanelAction) {
@@ -1233,12 +1193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func disconnectFromMenu() { disconnect() }
-    @objc private func addFromMenu() { addPhone() }
-    @objc private func repairFromMenu() { if let id = settingsModel.failedID { addPhone(repair: id) } }
-    @objc private func openLog() { NSWorkspace.shared.open(logURL) }
-    @objc private func openMirrorLog() { NSWorkspace.shared.open(mirrorLogURL) }
-    @objc private func toggleLogin() { AppInstall.setLoginItem(!AppInstall.loginItemEnabled) }
+    private func openLog() { NSWorkspace.shared.open(logURL) }
+    private func openMirrorLog() { NSWorkspace.shared.open(mirrorLogURL) }
     @objc private func openNetworkSettings() {
         NetworkHelp.shared.show { [weak self] in
             guard let self else { return }

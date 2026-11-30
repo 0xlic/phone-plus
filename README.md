@@ -22,7 +22,7 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 1. 从 [0xlic/phone-plus](https://github.com/0xlic/phone-plus) 的[发布页](https://github.com/0xlic/phone-plus/releases)获取构建产物（如有），或[从源码构建](#从源码构建)。打开 `Phone Plus.app`，按向导安装到 `/Applications`。
 2. 当 macOS 提示时允许访问本地网络；如果曾拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」开启。应用只在 `/Applications` 中运行时进行配对、连接和镜像。
 3. 将 Mac 和手机连到同一 Wi‑Fi。在手机上打开「设置 → 开发者选项 → 无线调试」，选择「使用配对码配对设备」。在应用配对窗口点「改用配对码」，填入手机弹窗显示的 IP:端口和六位配对码。这是推荐的方式，无需打开终端。也可以在手机上选择「使用二维码配对设备」，扫描应用默认显示的二维码。
-4. 要投屏，确认已安装 scrcpy，然后在菜单栏选择「开始屏幕镜像」或从应用菜单按 `⌘M`。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
+4. 要投屏，确认已安装 scrcpy，然后点击菜单栏中的 Phone Plus 图标，在卡片中点击「投屏」。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
 
 > Phone Plus 沿用用户级 ADB 密钥，但使用独立的本机 ADB 服务（`5038`），不会停止 Android Studio 或终端在默认端口 `5037` 启动的 ADB 服务。
 

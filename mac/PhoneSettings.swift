@@ -55,6 +55,7 @@ final class SettingsModel: ObservableObject {
     }
     var launch: (UUID, String) -> Void = { _, _ in }
     var diagnostics: () -> Void = {}
+    var mirrorLog: () -> Void = {}
 
     init(store: PhoneStore) { self.store = store }
 }
@@ -82,6 +83,7 @@ private struct PhoneSettingsView: View {
     private enum DetailTab: Hashable { case mirror, apps }
     @State private var sheet: PhoneSettingsSheet?
     @State private var removal: PhoneProfile?
+    @State private var launchAtLogin = AppInstall.loginItemEnabled
 
     private var selection: PhoneProfile? { store.phones.first { $0.id == selectedID } }
     private var sidebarSelection: Binding<UUID?> {
@@ -187,6 +189,16 @@ private struct PhoneSettingsView: View {
                 .padding(.horizontal, 16)
             }
             Divider()
+            Toggle(L("로그인할 때 자동 실행", "Launch at login"), isOn: Binding(
+                get: { launchAtLogin },
+                set: { enabled in
+                    AppInstall.setLoginItem(enabled)
+                    launchAtLogin = AppInstall.loginItemEnabled
+                }
+            ))
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
             HStack(spacing: 6) {
                 Button(action: model.add) {
                     Label(L("휴대폰 추가…", "Add Phone…"), systemImage: "plus")
@@ -198,6 +210,11 @@ private struct PhoneSettingsView: View {
                 }
                 .help(L("진단 보기", "Diagnostics"))
                 .accessibilityLabel(L("진단 보기", "Diagnostics"))
+                Button(action: model.mirrorLog) {
+                    Image(systemName: "doc.text")
+                }
+                .help(L("미러링 로그 보기", "Mirroring log"))
+                .accessibilityLabel(L("미러링 로그 보기", "Mirroring log"))
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
