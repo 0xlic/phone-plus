@@ -49,8 +49,27 @@ struct PhoneProfilesTests {
         precondition(ProjectionCatalog.parse("[server] INFO: List of apps:\n * Settings   com.android.settings") == [])
         precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app")!) == app.package)
         precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app&extra=1")!) == nil)
+        testCastAvailability()
         testLatencyProbe()
-        print("Phone profiles, migration, catalog, app routing and menu latency tests passed")
+        print("Phone profiles, migration, catalog, app routing and menu tests passed")
+    }
+
+    private static func testCastAvailability() {
+        let model = PanelModel(mirror: ScreenMirror())
+        precondition(!model.canCast, "Connecting must not allow casting")
+        model.activeID = UUID() // A saved phone does not imply a live connection.
+        model.link = .disconnected
+        precondition(!model.canCast, "Disconnected must not allow casting")
+        model.link = .connected
+        precondition(model.canCast)
+        model.busy = true
+        precondition(!model.canCast)
+        model.busy = false
+        model.paused = true
+        precondition(!model.canCast)
+        model.link = .disconnected
+        model.mirroring = true
+        precondition(model.canCast, "Stop casting should remain available for a running session")
     }
 
     private static func testLatencyProbe() {

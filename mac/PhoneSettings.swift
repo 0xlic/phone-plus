@@ -1,6 +1,36 @@
 import AppKit
 import SwiftUI
 
+// Shared styling for the settings window and its setup flow.
+enum PhoneWindowLayout {
+    static let detailPadding: CGFloat = 26
+    static let sidebarWidth: CGFloat = 205
+}
+
+struct PhoneWindowIcon: View {
+    let symbol: String
+    var color: Color = .accentColor
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12).fill(color.opacity(0.10))
+            Image(systemName: symbol).font(.system(size: 26, weight: .medium)).foregroundStyle(color)
+        }
+        .frame(width: 48, height: 48)
+        .accessibilityHidden(true)
+    }
+}
+
+func settingsCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    content()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+}
+
 final class SettingsModel: ObservableObject {
     let store: PhoneStore
     @Published var connectedID: UUID? {
@@ -90,7 +120,7 @@ private struct PhoneSettingsView: View {
                     .id(phone.id)
                 }
                 .frame(maxWidth: 720)
-                .padding(26)
+                .padding(PhoneWindowLayout.detailPadding)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("phone-settings-detail")
             } else {
@@ -172,7 +202,7 @@ private struct PhoneSettingsView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
-        .frame(width: 205)
+        .frame(width: PhoneWindowLayout.sidebarWidth)
         .background(.regularMaterial)
     }
 
@@ -198,12 +228,7 @@ private struct PhoneSettingsView: View {
 
     private func phoneHeader(_ phone: PhoneProfile) -> some View {
         HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.10))
-                Image(systemName: "iphone").font(.system(size: 26, weight: .medium)).foregroundColor(.accentColor)
-            }
-            .frame(width: 48, height: 48)
-            .accessibilityHidden(true)
+            PhoneWindowIcon(symbol: "iphone")
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(phone.name).font(.title2.weight(.semibold)).lineLimit(2)
@@ -402,16 +427,6 @@ private struct PhoneSettingsView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-    }
-
-    private func settingsCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
     }
 
     @ViewBuilder private func sheetContent(_ sheet: PhoneSettingsSheet) -> some View {
@@ -708,8 +723,21 @@ private struct ProjectionAppPicker: View {
     }
 }
 
-private final class PhoneSettingsWindow: NSWindow, NSWindowDelegate {
+final class PhoneUtilityWindow: NSWindow, NSWindowDelegate {
     var onClose: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // As an accessory app we don't have a File menu to supply Close Window.
+        // Scope the shortcut to the front window and leave attached sheets alone.
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard isKeyWindow, attachedSheet == nil, event.type == .keyDown, modifiers == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "w" else {
+            return super.performKeyEquivalent(with: event)
+        }
+        // Holding Cmd+W should not close the settings window behind the wizard.
+        if !event.isARepeat { performClose(nil) }
+        return true
+    }
 
     func windowWillClose(_ notification: Notification) {
         let callback = onClose
@@ -719,7 +747,7 @@ private final class PhoneSettingsWindow: NSWindow, NSWindowDelegate {
 }
 
 func makePhoneSettingsWindow(model: SettingsModel, onClose: @escaping () -> Void) -> NSWindow {
-    let window = PhoneSettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 590),
+    let window = PhoneUtilityWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 590),
                                      styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                      backing: .buffered, defer: false)
     window.title = appName + L(" 설정", " Settings")

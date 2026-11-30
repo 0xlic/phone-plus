@@ -1,4 +1,4 @@
-// 설치 마법사 · 휴대폰 페어링 화면 (SwiftUI) — 디자인 시안: https://claude.ai/artifact/AcexxtvRGVUCuaJBxK7k8q
+// 설치 마법사 · 휴대폰 페어링 화면 (SwiftUI)
 // 마법사: ① adb 준비 → ② 앱 설치(응용 프로그램 폴더·로그인 시 실행) → ③ 로컬 네트워크 허용 → ④ 휴대폰 페어링 → ⑤ 완료
 // 이미 된 단계는 목록에서 숨긴다. 기기 추가·복구에서는 항상 페어링한다.
 // 페어링: QR 내용 WIFI:T:ADB;S:<이름>;P:<비밀번호>;; → 휴대폰이 그 이름으로 _adb-tls-pairing 을 알림 → adb pair
@@ -16,12 +16,6 @@ extension Color {
     init(hex: UInt32) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
-    static let navy = Color(hex: 0x0F2233)
-    static let brand = Color(hex: 0x3DDC84), onBrand = Color(hex: 0x0B1F14), brandText = Color(hex: 0x0F7A45)
-    static let mint = Color(hex: 0xF1FCF6), mint2 = Color(hex: 0xE8F9F0)
-    static let ink = Color(hex: 0x13202B), ink2 = Color(hex: 0x33424F), muted = Color(hex: 0x5B6874)
-    static let line = Color(hex: 0xE3E8ED), line2 = Color(hex: 0xC9D2DA), soft = Color(hex: 0xF6F8FA)
-    static let danger = Color(hex: 0xC93A3A)
 }
 
 // MARK: - 설치 동작
@@ -468,57 +462,6 @@ final class SetupModel: ObservableObject {
     }
 }
 
-// MARK: - 공통 모양
-
-struct PrimaryButton: ButtonStyle {
-    @Environment(\.isEnabled) var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 14, weight: .bold))
-            .foregroundColor(.onBrand)
-            .padding(.horizontal, 22)
-            .frame(height: 44)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.brand.opacity(configuration.isPressed ? 0.8 : 1)))
-            .opacity(enabled ? 1 : 0.5)
-    }
-}
-
-struct OutlineButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(.ink2)
-            .padding(.horizontal, 18)
-            .frame(height: 44)
-            .background(RoundedRectangle(cornerRadius: 10).fill(configuration.isPressed ? Color.soft : .white))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.line2))
-    }
-}
-
-struct TextButton: ButtonStyle {
-    var color = Color.muted
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13)).foregroundColor(color.opacity(configuration.isPressed ? 0.6 : 1))
-            .padding(.vertical, 10).padding(.horizontal, 4).contentShape(Rectangle())
-    }
-}
-
-struct AnyButtonStyle: ButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: ButtonStyle>(_ s: S) { make = { AnyView(s.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
-struct PulseDot: View {
-    @State private var on = false
-    var color = Color.brand
-    var body: some View {
-        Circle().fill(color).frame(width: 10, height: 10)
-            .overlay(Circle().stroke(color, lineWidth: 2).scaleEffect(on ? 2.4 : 1).opacity(on ? 0 : 0.7))
-            .onAppear { withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { on = true } }
-    }
-}
-
 // MARK: - 마법사 화면
 
 struct SetupView: View {
@@ -527,6 +470,7 @@ struct SetupView: View {
     var body: some View {
         HStack(spacing: 0) {
             Sidebar(m: m)
+            Divider()
             Group {
                 switch m.step {
                 case .adb: AdbStep(m: m)
@@ -536,465 +480,480 @@ struct SetupView: View {
                 case .done: DoneStep(m: m)
                 }
             }
-            .padding(EdgeInsets(top: 32, leading: 36, bottom: 28, trailing: 36))
+            .padding(PhoneWindowLayout.detailPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.white)
         }
         .frame(width: 760, height: 486)
-        .foregroundColor(.ink)
-        .environment(\.colorScheme, .light)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
-struct Sidebar: View {
+private struct Sidebar: View {
     @ObservedObject var m: SetupModel
     let titles: [(SetupModel.Step, String)] = [(.adb, L("adb 준비", "Get adb")), (.install, L("앱 설치", "Install")), (.network, L("네트워크 허용", "Local Network")), (.pair, L("휴대폰 페어링", "Pair phone")), (.done, L("완료", "Done"))]
 
-    private enum Palette {
-        static let surface = Color(hex: 0xF5F4F2)
-        static let divider = Color(hex: 0xDDD9D2)
-        static let selection = Color(hex: 0xE7E4DE)
-        static let secondary = Color(hex: 0x62615D)
-        static let pendingRing = Color(hex: 0x8E8B85)
-        static let completedFill = Color(hex: 0xD7EDE0)
-        static let completedMark = Color(hex: 0x165C35)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 9) {
                 if let phoneIcon = interfacePhoneIcon {
                     Image(nsImage: phoneIcon).resizable().scaledToFit()
-                        .frame(width: 25, height: 44)
+                        .frame(width: 20, height: 34)
                         .accessibilityHidden(true)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(appName).font(.system(size: 15, weight: .bold)).foregroundColor(.ink)
-                    Text(L("무선 ADB 자동 재연결", "Auto-reconnect")).font(.system(size: 11)).foregroundColor(Palette.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(appName).font(.subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(L("무선 ADB 자동 재연결", "Auto-reconnect"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .frame(minHeight: 44)
-            VStack(spacing: 6) {
-                ForEach(titles.filter { m.visibleSteps.contains($0.0) }, id: \.0) { step, title in row(step, title) }
+            .padding(.horizontal, 16)
+            VStack(spacing: 4) {
+                ForEach(titles.filter { m.visibleSteps.contains($0.0) }, id: \.0) { step, title in
+                    row(step, title)
+                }
             }
+            .padding(.horizontal, 8)
             Spacer(minLength: 0)
             if m.isPreview {
                 Text(L("이미 있는 단계는 건너뜁니다", "Steps already done are skipped"))
-                    .font(.system(size: 11)).foregroundColor(Palette.secondary)
-                    .frame(height: 44, alignment: .leading)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
             }
         }
-        .padding(EdgeInsets(top: 24, leading: 20, bottom: 28, trailing: 20))
-        .frame(width: 216, alignment: .topLeading)
+        .padding(.top, 17)
+        .padding(.bottom, 12)
+        .frame(width: PhoneWindowLayout.sidebarWidth, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Palette.surface)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Palette.divider).frame(width: 1)
-        }
+        .background(.regularMaterial)
     }
 
-    @ViewBuilder func row(_ step: SetupModel.Step, _ title: String) -> some View {
+    private func row(_ step: SetupModel.Step, _ title: String) -> some View {
         let current = m.step == step
         let done = step.rawValue < m.step.rawValue || (step == .done && current)
         let number = (m.visibleSteps.firstIndex(of: step) ?? 0) + 1
-        HStack(spacing: 10) {
-            if done { CheckBadge(filled: step == .done) }
-            else if current {
-                ZStack {
-                    Circle().fill(Color.brand).frame(width: 22, height: 22)
-                    Text("\(number)").font(.system(size: 12, weight: .bold)).foregroundColor(.onBrand)
-                }
-            } else {
-                ZStack {
-                    Circle().strokeBorder(Palette.pendingRing).frame(width: 22, height: 22)
-                    Text("\(number)").font(.system(size: 12)).foregroundColor(Palette.secondary)
+        return HStack(spacing: 9) {
+            Group {
+                if done {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                } else {
+                    Text("\(number)").font(.caption.weight(.semibold))
+                        .frame(width: 19, height: 19)
+                        .background(.quaternary, in: Circle())
                 }
             }
-            Text(title).font(.system(size: 13, weight: current ? .semibold : .regular))
-                .foregroundColor(current ? .ink : done ? .ink2 : Palette.secondary)
+            .frame(width: 20, height: 20)
+            .accessibilityHidden(true)
+            Text(title).font(.body.weight(current ? .medium : .regular))
             Spacer(minLength: 0)
             if m.skipped.contains(step) && step != .done {
-                Text(L("건너뜀", "Skipped")).font(.system(size: 11)).foregroundColor(Palette.secondary)
+                Text(L("건너뜀", "Skipped")).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 9).padding(.horizontal, 10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(current ? Palette.selection : .clear))
-    }
-
-    private struct CheckBadge: View {
-        let filled: Bool
-
-        var body: some View {
-            ZStack {
-                Circle().fill(filled ? Color.brand : Palette.completedFill).frame(width: 22, height: 22)
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy))
-                    .foregroundColor(filled ? .onBrand : Palette.completedMark)
-            }
-        }
+        .foregroundStyle(current || done ? Color.primary : Color.secondary)
+        .padding(.vertical, 6).padding(.horizontal, 8)
+        .background(current ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(current ? [.isSelected] : [])
     }
 }
 
-struct StepHeader: View {
-    let eyebrow: String, title: String
+private struct StepHeader: View {
+    var eyebrow: String? = nil
+    let title: String
     var desc: String? = nil
+    let symbol: String
+    var iconColor: Color = .accentColor
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(eyebrow).font(.system(size: 12, weight: .semibold)).foregroundColor(.brandText)
-            Text(title).font(.system(size: 22, weight: .bold))
-            if let desc { Text(desc).font(.system(size: 13)).foregroundColor(.muted).lineSpacing(3).fixedSize(horizontal: false, vertical: true) }
+        HStack(alignment: .top, spacing: 14) {
+            PhoneWindowIcon(symbol: symbol, color: iconColor)
+            VStack(alignment: .leading, spacing: 4) {
+                if let eyebrow { Text(eyebrow).font(.caption).foregroundStyle(.secondary) }
+                Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                if let desc {
+                    Text(desc).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// Keep the action row visible if longer translations, messages, or code fields need more room.
+private struct WizardPage<Content: View, Actions: View>: View {
+    let header: StepHeader
+    @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            ScrollView {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
+            }
+            Divider()
+            HStack(spacing: 8) { actions }
         }
     }
 }
 
-struct ChoiceCard: View {
-    let selected: Bool, title: String, detail: String
-    var badge: String? = nil
-    let action: () -> Void
+private struct WizardMessage: View {
+    let text: String
+    var busy = false
+
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 14) {
-                ZStack {
-                    Circle().stroke(selected ? Color.brandText : Color.line2, lineWidth: 1.5).frame(width: 16, height: 16)
-                    if selected { Circle().fill(Color.brandText).frame(width: 8, height: 8) }
-                }.padding(.top, 2)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(.ink)
-                        if let badge {
-                            Text(badge).font(.system(size: 11, weight: .bold)).foregroundColor(.onBrand)
-                                .padding(.horizontal, 8).padding(.vertical, 2).background(Capsule().fill(Color.brand))
+        settingsCard {
+            HStack(alignment: .top, spacing: 8) {
+                if busy { ProgressView().controlSize(.small) }
+                Text(text).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+        }
+    }
+}
+
+private struct AdbStep: View {
+    @ObservedObject var m: SetupModel
+
+    var body: some View {
+        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.adb), title: L("adb를 준비할게요", "Let's get adb"),
+                                      desc: L("이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요.", "adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended."),
+                                      symbol: "terminal")) {
+            VStack(alignment: .leading, spacing: 12) {
+                settingsCard {
+                    Picker(L("adb 준비", "Get adb"), selection: $m.useStudio) {
+                        option(L("adb만 설치", "Install adb only"),
+                               L("Google 공식 platform-tools · 약 15MB · 1분 이내", "Google's official platform-tools · ~15 MB · under a minute"),
+                               badge: L("추천", "Recommended")).tag(false)
+                        option(L("Android Studio 설치", "Install Android Studio"),
+                               L("앱 개발도 한다면 · 1GB 이상 · 설치 후 한 번 실행해야 adb가 생겨요", "If you also build apps · 1 GB+ · open it once after install to get adb")).tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.radioGroup)
+                    .padding(12)
+                }
+                if let msg = m.message { WizardMessage(text: msg, busy: m.busy) }
+            }
+        } actions: {
+            Button(L("이미 설치했어요 · 다시 확인", "Already installed · Check again")) { m.recheck() }
+            Spacer()
+            Button(m.useStudio ? L("Android Studio 설치", "Install Android Studio") : L("설치하고 계속", "Install & continue")) { m.installAdb() }
+                .buttonStyle(.borderedProminent).disabled(m.busy)
+        }
+    }
+
+    private func option(_ title: String, _ detail: String, badge: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title).font(.body.weight(.medium))
+                if let badge {
+                    Text(badge).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                }
+            }
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct InstallStep: View {
+    @ObservedObject var m: SetupModel
+    private var installed: Bool { AppInstall.isInApplications }
+
+    var body: some View {
+        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.install), title: installed ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
+                                      desc: installed ? L("자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요.", "Change launch at login, or add screen mirroring (scrcpy).")
+                                                      : L("설치하면 메뉴 막대에 머물면서 무선 연결이 끊기면 바로 다시 붙여요.", "It stays in the menu bar and reconnects as soon as wireless debugging drops."),
+                                      symbol: "folder")) {
+            VStack(alignment: .leading, spacing: 12) {
+                settingsCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        installLabel(L("설치 위치", "Location"), installed ? L("응용 프로그램 폴더 · 이미 설치됨", "Applications folder · already installed") : L("응용 프로그램 폴더 (지금: ", "Applications folder (now in: ") + Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent + ")")
+                            .padding(.vertical, 9)
+                        Divider()
+                        installToggle(L("로그인할 때 자동 실행", "Launch at login"), detail: L("Mac을 켜면 알아서 휴대폰을 붙여요", "Connects your phone automatically when you log in"), value: $m.wantLogin)
+                        Divider()
+                        installToggle(L("화면 미러링(scrcpy)도 설치", "Also install screen mirroring (scrcpy)"),
+                                      detail: m.hasScrcpy ? L("이미 설치됨 · 메뉴 막대 패널에서 '화면 미러링' 선택", "Already installed · Choose 'Cast screen' in the menu bar panel")
+                                          : m.hasBrew ? L("휴대폰 화면을 Mac에 띄우고 조작 · Homebrew로 설치 · 1~5분", "See and control your phone on the Mac · via Homebrew · 1–5 min")
+                                              : L("Homebrew(brew.sh)가 필요해요 · 설치 후 설정에서 켤 수 있어요", "Needs Homebrew (brew.sh) · turn on later in Settings"),
+                                      value: $m.wantMirror, disabled: m.hasScrcpy || !m.hasBrew)
+                    }
+                    .padding(.horizontal, 12)
+                }
+                if let msg = m.message { WizardMessage(text: msg, busy: m.busy) }
+            }
+        } actions: {
+            if m.canGoBack { Button(L("이전", "Back")) { m.back() }.disabled(m.busy) }
+            Spacer()
+            Button(installed && !(m.wantMirror && !m.hasScrcpy) ? L("계속", "Continue") : L("설치하고 계속", "Install & continue")) { m.install() }
+                .buttonStyle(.borderedProminent).disabled(m.busy)
+        }
+    }
+
+    private func installLabel(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.body.weight(.medium))
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func installToggle(_ title: String, detail: String, value: Binding<Bool>, disabled: Bool = false) -> some View {
+        HStack {
+            installLabel(title, detail)
+            Spacer()
+            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .disabled(disabled)
+        }
+        .padding(.vertical, 9)
+    }
+}
+
+private struct NetworkStep: View {
+    @ObservedObject var m: SetupModel
+
+    var body: some View {
+        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.network), title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
+                                      desc: L("같은 Wi‑Fi에 있는 휴대폰을 찾고 다시 붙이려면 macOS의 로컬 네트워크 권한이 필요해요.", "macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it."),
+                                      symbol: "wifi")) {
+            VStack(alignment: .leading, spacing: 12) {
+                settingsCard {
+                    HStack(alignment: .top, spacing: 8) {
+                        switch m.network {
+                        case .allowed:
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                                .accessibilityHidden(true)
+                            Text(L("허용되어 있어요", "Allowed")).font(.headline)
+                        case .denied:
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("아직 허용되지 않았어요", "Not allowed yet")).font(.headline)
+                                Text(L("macOS가 묻는 창이 떴다면 '허용'을 눌러 주세요. 창이 없었다면 전에 '허용 안 함'을 누른 거예요 — 시스템 설정에서 켜 주세요.", "If macOS asks, click 'Allow'. If nothing appeared, it was denied before — turn it on in System Settings."))
+                                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        case .unknown:
+                            ProgressView().controlSize(.small)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("확인하는 중…", "Checking…")).font(.headline)
+                                Text(L("macOS가 묻는 창이 뜨면 '허용'을 눌러 주세요.", "If macOS asks, click 'Allow'."))
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
                         }
                     }
-                    Text(detail).font(.system(size: 13)).foregroundColor(.muted)
+                    .padding(12)
                 }
-                Spacer(minLength: 0)
+                Label(L("휴대폰과 주고받는 것은 adb 연결뿐이고, 같은 Wi‑Fi 밖으로는 나가지 않아요.", "Only the adb connection to your phone uses it, and it stays on your Wi‑Fi."), systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 18).padding(.vertical, 16)
-            .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.mint : .white))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.brand : Color.line2, lineWidth: selected ? 2 : 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct AdbStep: View {
-    @ObservedObject var m: SetupModel
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            StepHeader(eyebrow: m.stepLabel(.adb), title: L("adb를 준비할게요", "Let's get adb"),
-                       desc: L("이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요.", "adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended."))
-            VStack(spacing: 10) {
-                ChoiceCard(selected: !m.useStudio, title: L("adb만 설치", "Install adb only"), detail: L("Google 공식 platform-tools · 약 15MB · 1분 이내", "Google's official platform-tools · ~15 MB · under a minute"), badge: L("추천", "Recommended")) { m.useStudio = false }
-                ChoiceCard(selected: m.useStudio, title: L("Android Studio 설치", "Install Android Studio"), detail: L("앱 개발도 한다면 · 1GB 이상 · 설치 후 한 번 실행해야 adb가 생겨요", "If you also build apps · 1 GB+ · open it once after install to get adb")) { m.useStudio = true }
+        } actions: {
+            if m.canGoBack { Button(L("이전", "Back")) { m.back() } }
+            Spacer()
+            if m.network != .allowed {
+                Button(L("나중에 하기", "Later")) { m.next() }
+                Button(L("시스템 설정에서 켜기", "Turn on in System Settings")) { m.openNetworkHelp() }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button(L("계속", "Continue")) { m.next() }.buttonStyle(.borderedProminent)
             }
-            if let msg = m.message {
-                HStack(spacing: 8) {
-                    if m.busy { ProgressView().controlSize(.small) }
-                    Text(msg).font(.system(size: 12)).foregroundColor(.ink2).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-            HStack {
-                Button(L("이미 설치했어요 · 다시 확인", "Already installed · Check again")) { m.recheck() }.buttonStyle(TextButton())
-                Spacer()
-                Button(m.useStudio ? L("Android Studio 설치", "Install Android Studio") : L("설치하고 계속", "Install & continue")) { m.installAdb() }
-                    .buttonStyle(PrimaryButton()).disabled(m.busy)
-            }.frame(height: 44)
-        }
-    }
-}
-
-struct InstallStep: View {
-    @ObservedObject var m: SetupModel
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            StepHeader(eyebrow: m.stepLabel(.install), title: AppInstall.isInApplications ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
-                       desc: AppInstall.isInApplications ? L("자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요.", "Change launch at login, or add screen mirroring (scrcpy).")
-                                                         : L("설치하면 메뉴 막대에 머물면서 무선 연결이 끊기면 바로 다시 붙여요.", "It stays in the menu bar and reconnects as soon as wireless debugging drops."))
-            HStack(spacing: 12) {
-                Image(systemName: "folder").font(.system(size: 17)).foregroundColor(.muted)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("설치 위치", "Location")).font(.system(size: 13, weight: .semibold))
-                    Text(AppInstall.isInApplications ? L("응용 프로그램 폴더 · 이미 설치됨", "Applications folder · already installed") : L("응용 프로그램 폴더 (지금: ", "Applications folder (now in: ") + Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent + ")")
-                        .font(.system(size: 13)).foregroundColor(.muted)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.soft))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line))
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("로그인할 때 자동 실행", "Launch at login")).font(.system(size: 14, weight: .semibold))
-                    Text(L("Mac을 켜면 알아서 휴대폰을 붙여요", "Connects your phone automatically when you log in")).font(.system(size: 12)).foregroundColor(.muted)
-                }
-                Spacer()
-                Toggle("", isOn: $m.wantLogin).toggleStyle(.switch).tint(.brandText).labelsHidden()
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line))
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("화면 미러링(scrcpy)도 설치", "Also install screen mirroring (scrcpy)")).font(.system(size: 14, weight: .semibold))
-                    Text(m.hasScrcpy ? L("이미 설치됨 · 메뉴 '화면 미러링 시작하기'(⌘M)", "Already installed · menu 'Start screen mirroring' (⌘M)")
-                         : m.hasBrew ? L("휴대폰 화면을 Mac에 띄우고 조작 · Homebrew로 설치 · 1~5분", "See and control your phone on the Mac · via Homebrew · 1–5 min")
-                                     : L("Homebrew(brew.sh)가 필요해요 · 설치 후 설정에서 켤 수 있어요", "Needs Homebrew (brew.sh) · turn on later in Settings"))
-                        .font(.system(size: 12)).foregroundColor(.muted)
-                }
-                Spacer()
-                Toggle("", isOn: $m.wantMirror).toggleStyle(.switch).tint(.brandText).labelsHidden().disabled(m.hasScrcpy || !m.hasBrew)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line))
-            if let msg = m.message {
-                HStack(spacing: 8) {
-                    if m.busy { ProgressView().controlSize(.small) }
-                    Text(msg).font(.system(size: 12)).foregroundColor(m.busy ? .ink2 : .danger).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-            HStack {
-                if m.canGoBack { Button(L("이전", "Back")) { m.back() }.buttonStyle(TextButton()).disabled(m.busy) }
-                Spacer()
-                Button(AppInstall.isInApplications && !(m.wantMirror && !m.hasScrcpy) ? L("계속", "Continue") : L("설치하고 계속", "Install & continue")) { m.install() }
-                    .buttonStyle(PrimaryButton()).disabled(m.busy)
-            }.frame(height: 44)
-        }
-    }
-}
-
-struct NetworkStep: View {
-    @ObservedObject var m: SetupModel
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            StepHeader(eyebrow: m.stepLabel(.network), title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
-                       desc: L("같은 Wi‑Fi에 있는 휴대폰을 찾고 다시 붙이려면 macOS의 로컬 네트워크 권한이 필요해요.", "macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it."))
-            HStack(spacing: 12) {
-                switch m.network {
-                case .allowed:
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundColor(.brandText)
-                    Text(L("허용되어 있어요", "Allowed")).font(.system(size: 14, weight: .semibold))
-                case .denied:
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 18)).foregroundColor(Color(hex: 0xE8890C))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("아직 허용되지 않았어요", "Not allowed yet")).font(.system(size: 14, weight: .semibold))
-                        Text(L("macOS가 묻는 창이 떴다면 '허용'을 눌러 주세요. 창이 없었다면 전에 '허용 안 함'을 누른 거예요 — 시스템 설정에서 켜 주세요.", "If macOS asks, click 'Allow'. If nothing appeared, it was denied before — turn it on in System Settings."))
-                            .font(.system(size: 12)).foregroundColor(.muted).fixedSize(horizontal: false, vertical: true)
-                    }
-                case .unknown:
-                    ProgressView().controlSize(.small)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("확인하는 중…", "Checking…")).font(.system(size: 14, weight: .semibold))
-                        Text(L("macOS가 묻는 창이 뜨면 '허용'을 눌러 주세요.", "If macOS asks, click 'Allow'.")).font(.system(size: 12)).foregroundColor(.muted)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .background(RoundedRectangle(cornerRadius: 12).fill(m.network == .allowed ? Color.mint : Color.soft))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(m.network == .allowed ? Color.brand : Color.line))
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle").foregroundColor(.muted)
-                Text(L("휴대폰과 주고받는 것은 adb 연결뿐이고, 같은 Wi‑Fi 밖으로는 나가지 않아요.", "Only the adb connection to your phone uses it, and it stays on your Wi‑Fi."))
-                    .font(.system(size: 12)).foregroundColor(.ink2).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.soft))
-            Spacer(minLength: 0)
-            HStack {
-                if m.canGoBack { Button(L("이전", "Back")) { m.back() }.buttonStyle(TextButton()) }
-                Spacer()
-                if m.network != .allowed {
-                    Button(L("나중에 하기", "Later")) { m.next() }.buttonStyle(TextButton())
-                    Button(L("시스템 설정에서 켜기", "Turn on in System Settings")) { m.openNetworkHelp() }.buttonStyle(OutlineButton())
-                } else {
-                    Button(L("계속", "Continue")) { m.next() }.buttonStyle(PrimaryButton())
-                }
-            }.frame(height: 44)
         }
         .onAppear { if !m.isPreview { m.watchNetwork() } }
         .onDisappear { m.stopNetwork() }
     }
 }
 
-struct PairContent: View {
+private struct PairContent: View {
     @ObservedObject var pair: PairModel
     var autoStart = true
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 24) {
-                Image(nsImage: pair.qr).interpolation(.none).resizable().frame(width: 188, height: 188)
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Color.white).shadow(color: Color.navy.opacity(0.08), radius: 9, y: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.line))
-                VStack(alignment: .leading, spacing: 14) {
-                    numbered(1) { boldText(L("휴대폰과 이 Mac을 **같은 Wi‑Fi**에 연결", "Connect your phone and this Mac to the **same Wi‑Fi**")) }
-                    numbered(2) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(L("휴대폰에서 무선 디버깅 열기", "On the phone, open Wireless debugging"))
-                            Text(L("설정 › 개발자 옵션 › 무선 디버깅", "Settings › Developer options › Wireless debugging")).font(.system(size: 12)).foregroundColor(.ink2)
-                                .padding(.horizontal, 8).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 6).fill(Color.soft))
+        VStack(alignment: .leading, spacing: 12) {
+            settingsCard {
+                HStack(alignment: .top, spacing: 16) {
+                    // The QR needs a white quiet zone even in Dark Mode.
+                    Image(nsImage: pair.qr).interpolation(.none).resizable().frame(width: 164, height: 164)
+                        .padding(10)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                        .accessibilityLabel(L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
+                    VStack(alignment: .leading, spacing: 10) {
+                        numbered(1) { boldText(L("휴대폰과 이 Mac을 **같은 Wi‑Fi**에 연결", "Connect your phone and this Mac to the **same Wi‑Fi**")) }
+                        numbered(2) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("휴대폰에서 무선 디버깅 열기", "On the phone, open Wireless debugging"))
+                                Text(L("설정 › 개발자 옵션 › 무선 디버깅", "Settings › Developer options › Wireless debugging"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
+                        numbered(3) { boldText(L("**QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기", "Tap **Pair device with QR code** and scan this QR")) }
                     }
-                    numbered(3) { boldText(L("**QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기", "Tap **Pair device with QR code** and scan this QR")) }
                 }
+                .padding(12)
             }
             if pair.codeMode {
                 HStack(spacing: 8) {
-                    TextField(L("IP 주소:포트", "IP address:port"), text: $pair.addr).textFieldStyle(.roundedBorder).frame(width: 170)
-                    TextField(L("6자리 코드", "6-digit code"), text: $pair.code).textFieldStyle(.roundedBorder).frame(width: 100)
+                    TextField(L("IP 주소:포트", "IP address:port"), text: $pair.addr)
+                        .textFieldStyle(.roundedBorder).frame(width: 170)
+                    TextField(L("6자리 코드", "6-digit code"), text: $pair.code)
+                        .textFieldStyle(.roundedBorder).frame(width: 100)
                     Button(L("페어링", "Pair")) { pair.pairWithCode() }
+                        .buttonStyle(.borderedProminent)
                         .disabled(pair.isPairing || pair.kind == .success)
                 }
             }
-            HStack(spacing: 10) {
-                switch pair.kind {
-                case .waiting: PulseDot()
-                case .working: ProgressView().controlSize(.small)
-                case .success: Image(systemName: "checkmark.circle.fill").foregroundColor(.brandText)
-                case .error: Image(systemName: "exclamationmark.circle.fill").foregroundColor(.danger)
+            HStack(spacing: 8) {
+                Group {
+                    switch pair.kind {
+                    case .waiting: Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(Color.accentColor)
+                    case .working: ProgressView().controlSize(.small)
+                    case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                    case .error: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.orange)
+                    }
                 }
-                Text(pair.status).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-                    .foregroundColor(pair.kind == .error ? .danger : Color(hex: 0x0F5132))
-                Spacer(minLength: 0)
+                .accessibilityHidden(true)
+                Text(pair.status).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 10).fill(pair.kind == .error ? Color(hex: 0xFDF1F1) : .mint))
         }
-        .font(.system(size: 13))
         .onAppear { if autoStart { pair.start() } }
         .onDisappear { pair.stop() }
     }
 
     /// "… **굵게** …" — 언어마다 굵은 부분의 자리가 달라서 문장 하나로 번역한다
-    func boldText(_ s: String) -> Text {
+    private func boldText(_ s: String) -> Text {
         Text((try? AttributedString(markdown: s)) ?? AttributedString(s))
     }
 
-    func numbered<V: View>(_ n: Int, @ViewBuilder _ content: () -> V) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("\(n)").font(.system(size: 12, weight: .bold)).foregroundColor(.brandText)
-                .frame(width: 22, height: 22).background(Circle().fill(Color.mint2))
-            content().lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+    private func numbered<V: View>(_ n: Int, @ViewBuilder _ content: () -> V) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(n)").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                .frame(width: 20, height: 20).background(Color.accentColor.opacity(0.10), in: Circle())
+            content().fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-struct PairStep: View {
+private struct PairModeButton: View {
+    @ObservedObject var pair: PairModel
+
+    var body: some View {
+        Button(pair.codeMode ? L("QR로 하기", "Use QR code") : L("QR 대신 페어링 코드로 하기", "Use a pairing code instead")) { pair.codeMode.toggle() }
+    }
+}
+
+private struct PairStep: View {
     @ObservedObject var m: SetupModel
     @ObservedObject var pair: PairModel
-    var autoStart = true
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            StepHeader(eyebrow: m.stepLabel(.pair), title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
-            PairContent(pair: pair, autoStart: autoStart && !m.isPreview)
-            Spacer(minLength: 0)
-            HStack {
-                Button(pair.codeMode ? L("QR로 하기", "Use QR code") : L("QR 대신 페어링 코드로 하기", "Use a pairing code instead")) { pair.codeMode.toggle() }
-                    .buttonStyle(TextButton(color: .brandText))
-                Spacer()
-                if m.requirePair {
-                    Button(L("취소", "Cancel")) { m.close() }.buttonStyle(OutlineButton()).keyboardShortcut(.cancelAction)
-                } else {
-                    Button(L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }.buttonStyle(OutlineButton())
-                }
-            }.frame(height: 44)
+        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.pair), title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"), symbol: "iphone")) {
+            PairContent(pair: pair, autoStart: !m.isPreview)
+        } actions: {
+            PairModeButton(pair: pair)
+            Spacer()
+            if m.requirePair {
+                Button(L("취소", "Cancel")) { m.close() }.keyboardShortcut(.cancelAction)
+            } else {
+                Button(L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }
+            }
         }
     }
 }
 
-struct DoneStep: View {
+private struct DoneStep: View {
     @ObservedObject var m: SetupModel
+    private var connected: Bool { m.device != nil }
+
     var body: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                Circle().fill(Color.mint2).frame(width: 72, height: 72)
-                Circle().fill(m.device != nil ? Color.brand : Color(hex: 0xF4B740)).frame(width: 52, height: 52)
-                Image(systemName: m.device != nil ? "checkmark" : "wifi").font(.system(size: 22, weight: .heavy)).foregroundColor(.onBrand)
-            }.padding(.top, 8)
-            VStack(spacing: 6) {
-                Text(m.device != nil ? L("연결됐어요", "Connected") : L("준비됐어요", "All set")).font(.system(size: 24, weight: .bold))
-                Text(m.device != nil ? L("이제 무선 연결이 끊기면 원인을 찾아 다시 붙여요.", "From now on, when wireless debugging drops it finds the cause and reconnects.")
-                                     : L("휴대폰에서 무선 디버깅을 켜면 알아서 연결해요.", "Turn on Wireless debugging on your phone and it connects automatically."))
-                    .font(.system(size: 13)).foregroundColor(.muted)
-            }
-            HStack(spacing: 14) {
-                Image(systemName: "candybarphone").font(.system(size: 24)).foregroundColor(.ink2).frame(width: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.device?.model ?? L("휴대폰", "Phone")).font(.system(size: 14, weight: .semibold))
-                    Text(m.device != nil ? L("무선", "Wireless") + (m.shownIP.map { " · " + $0 } ?? "") : L("아직 연결 안 됨", "Not connected yet"))
-                        .font(.system(size: 12)).foregroundColor(.muted)
+        WizardPage(header: StepHeader(title: connected ? L("연결됐어요", "Connected") : L("준비됐어요", "All set"),
+                                      desc: connected ? L("이제 무선 연결이 끊기면 원인을 찾아 다시 붙여요.", "From now on, when wireless debugging drops it finds the cause and reconnects.")
+                                                      : L("휴대폰에서 무선 디버깅을 켜면 알아서 연결해요.", "Turn on Wireless debugging on your phone and it connects automatically."),
+                                      symbol: connected ? "checkmark" : "wifi", iconColor: connected ? .green : .accentColor)) {
+            VStack(alignment: .leading, spacing: 12) {
+                settingsCard {
+                    HStack(spacing: 9) {
+                        Image(systemName: "iphone").font(.system(size: 18)).frame(width: 20)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(m.device?.model ?? L("휴대폰", "Phone")).font(.body.weight(.medium))
+                            Text(connected ? L("무선", "Wireless") + (m.shownIP.map { " · " + $0 } ?? "") : L("아직 연결 안 됨", "Not connected yet"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Circle().fill(connected ? Color.green : .secondary).frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(connected ? L("연결됨", "Connected") : L("끊김", "Disconnected"))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    .padding(12)
                 }
-                Spacer()
-                HStack(spacing: 6) {
-                    Circle().fill(m.device != nil ? Color.brand : Color.danger).frame(width: 8, height: 8)
-                    Text(m.device != nil ? L("연결됨", "Connected") : L("끊김", "Disconnected")).font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(m.device != nil ? .brandText : .danger)
-                }
+                Label(L("끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요.", "If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected.")
+                      + (ScreenMirror.isInstalled ? L(" 메뉴 막대 패널에서 '화면 미러링'을 누르면 휴대폰 화면을 띄울 수 있어요.", " Click 'Cast screen' in the menu bar panel to show your phone's screen.") : ""),
+                      systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line))
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle").foregroundColor(.muted)
-                Text(L("끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요.", "If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected.")
-                     + (ScreenMirror.isInstalled ? L(" 메뉴의 '화면 미러링 시작하기'(⌘M)으로 휴대폰 화면을 띄울 수 있어요.", " 'Start screen mirroring' (⌘M) in the menu shows your phone's screen.") : ""))
-                    .font(.system(size: 12)).foregroundColor(.ink2).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.soft))
-            Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                Button(L("완료", "Done")) { m.close() }.buttonStyle(PrimaryButton())
-            }.frame(height: 44)
+        } actions: {
+            Spacer()
+            Button(L("완료", "Done")) { m.close() }.buttonStyle(.borderedProminent)
         }
     }
 }
 
 /// 메뉴에서 여는 페어링 창 (마법사 없이)
-struct PairWindowView: View {
+private struct PairWindowView: View {
     @ObservedObject var pair: PairModel
     var autoStart = true
     let close: () -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            StepHeader(eyebrow: L("휴대폰 페어링 · 이 Mac에서 처음 한 번", "Pair phone · once per Mac"), title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
+        VStack(alignment: .leading, spacing: 14) {
+            StepHeader(eyebrow: L("휴대폰 페어링 · 이 Mac에서 처음 한 번", "Pair phone · once per Mac"),
+                       title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"), symbol: "iphone")
             PairContent(pair: pair, autoStart: autoStart)
-            HStack {
-                Button(pair.codeMode ? L("QR로 하기", "Use QR code") : L("QR 대신 페어링 코드로 하기", "Use a pairing code instead")) { pair.codeMode.toggle() }
-                    .buttonStyle(TextButton(color: .brandText))
+            Divider()
+            HStack(spacing: 8) {
+                PairModeButton(pair: pair)
                 Spacer()
-                Button(pair.kind == .success ? L("완료", "Done") : L("닫기", "Close")) { close() }
-                    .buttonStyle(pair.kind == .success ? AnyButtonStyle(PrimaryButton()) : AnyButtonStyle(OutlineButton()))
-            }.frame(height: 44)
+                if pair.kind == .success {
+                    Button(L("완료", "Done"), action: close).buttonStyle(.borderedProminent)
+                } else {
+                    Button(L("닫기", "Close"), action: close)
+                }
+            }
         }
-        .padding(EdgeInsets(top: 28, leading: 32, bottom: 24, trailing: 32))
+        .padding(PhoneWindowLayout.detailPadding)
         .frame(width: 560)
-        .background(Color.white)
-        .foregroundColor(.ink)
-        .environment(\.colorScheme, .light)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
 // MARK: - 창 만들기
 
-private final class ObserverBox { var token: NSObjectProtocol? }
-
 private func hostWindow<V: View>(_ view: V, title: String, onClose: @escaping () -> Void) -> NSWindow {
     let host = NSHostingView(rootView: view)
-    let w = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable],
-                     backing: .buffered, defer: false)
+    let w = PhoneUtilityWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable],
+                               backing: .buffered, defer: false)
     w.title = title
     w.isReleasedWhenClosed = false
-    w.appearance = NSAppearance(named: .aqua)
+    w.onClose = onClose
+    w.delegate = w
     w.contentView = host
-    let box = ObserverBox()
-    box.token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-        if let t = box.token { NotificationCenter.default.removeObserver(t) }
-        onClose()
+    // The accessory app may have no key window when opened from the menu bar.
+    // Use the display the user is interacting with, excluding its Dock and menu bar.
+    let pointer = NSEvent.mouseLocation
+    if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main {
+        let area = screen.visibleFrame
+        let size = w.frame.size
+        w.setFrameOrigin(NSPoint(x: max(area.minX, area.midX - size.width / 2).rounded(),
+                                 y: min(area.midY - size.height / 2, area.maxY - size.height).rounded()))
+    } else {
+        w.center()
     }
     return w
 }
@@ -1035,10 +994,7 @@ func saveSnapshots(to dir: URL) {
     for step in SetupModel.Step.allCases {
         let m = SetupModel(reviver: r, connected: step == .done ? phone : nil, preview: step)
         m.skipped = step == .adb ? [] : [.adb]
-        let view: AnyView = step == .pair ? AnyView(HStack(spacing: 0) { Sidebar(m: m); PairStep(m: m, pair: m.pair, autoStart: false)
-            .padding(EdgeInsets(top: 32, leading: 36, bottom: 28, trailing: 36)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color.white) }
-            .frame(width: 760, height: 486).foregroundColor(.ink).environment(\.colorScheme, .light)) : AnyView(SetupView(m: m))
-        save(view, "setup-\(step.rawValue + 1).png")
+        save(SetupView(m: m), "setup-\(step.rawValue + 1).png")
     }
     save(PairWindowView(pair: PairModel(reviver: r), autoStart: false, close: {}), "pair-window.png")
     // 로컬 네트워크 도우미 창 (시스템 설정 옆) — 밝게·어둡게, 기다리는 중 / 허용됨
