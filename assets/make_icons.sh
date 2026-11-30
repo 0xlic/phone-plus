@@ -1,25 +1,27 @@
 #!/bin/bash
-# 사용자 심볼(assets/symbol-*.png)로 macOS 아이콘을 다시 만든다. 사용: ./assets/make_icons.sh
-#   앱 아이콘(녹색 심볼 + 흰 둥근 사각형): icon.png, AppIcon.icns, docs/images/icon.png
-#   메뉴 막대: status-body.png / status-waves.png — 모양 마스크. 앱이 몸체는 메뉴 막대 글자색, 전파는 상태색으로 칠한다
-set -e
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-A="$ROOT/assets"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+# Regenerate the app icon and menu bar masks on macOS: ./assets/make_icons.sh
+set -euo pipefail
 
-# 앱 아이콘
-swift "$A/compose_icon.swift" "$A/symbol-green.png" "$A/icon.png"
-mkdir "$TMP/AppIcon.iconset"
-for s in 16 32 128 256 512; do
-    sips -z $s $s "$A/icon.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s * 2)) $((s * 2)) "$A/icon.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$TMP/AppIcon.iconset" -o "$A/AppIcon.icns"
-sips -z 256 256 "$A/icon.png" --out "$ROOT/docs/images/icon.png" >/dev/null
+ASSETS="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+TMP_ROOT="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
+TMP="$(mktemp -d "$TMP_ROOT/phone-plus-icons.XXXXXXXX")"
+cleanup() {
+    local resolved
+    resolved="$(cd -- "${TMP:?}" && pwd -P)" || return
+    case "$resolved" in
+        "$TMP_ROOT"/phone-plus-icons.????????)
+            if [[ "$resolved" == "$TMP" ]]; then
+                rm -rf -- "$resolved"
+                return
+            fi
+            ;;
+    esac
+    printf 'Refusing to remove unexpected temporary directory: %s\n' "$resolved" >&2
+    return 1
+}
+trap cleanup EXIT
 
-# Mac 메뉴 막대 마스크 (18pt의 4배)
-swift "$A/tint_symbol.swift" "$A/symbol-gray.png" "$A/status-body.png" FFFFFF none 72
-swift "$A/tint_symbol.swift" "$A/symbol-gray.png" "$A/status-waves.png" none FFFFFF 72
-
-echo "아이콘 생성 완료"
+swift "$ASSETS/compose_icon.swift" "$TMP"
+iconutil -c icns "$TMP/AppIcon.iconset" -o "$TMP/AppIcon.icns"
+cp "$TMP/AppIcon.icns" "$TMP/icon.png" "$TMP/status-body.png" "$TMP/status-waves.png" "$ASSETS/"
+printf 'Generated AppIcon.icns, icon.png, status-body.png and status-waves.png.\n'

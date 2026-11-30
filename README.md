@@ -1,10 +1,12 @@
-# phone-plus
+# Phone Plus
+
+<img src="assets/icon.png" width="128" height="128" alt="Phone Plus 应用图标">
 
 **在 Mac 上重新连接 Android 无线调试，并用 scrcpy 投屏和操控手机。**
 
 [快速开始](#快速开始) · [排障指南](docs/TROUBLESHOOTING.md) · [项目计划](docs/PLAN.md) · [验证基线](docs/BASELINE.md) · [한국어](README.ko.md)
 
-phone-plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上，优先在 Apple Silicon 上验证。已在 Apple Silicon 上完成构建和界面冒烟验证，真机连接仍待验收。Android 的无线调试在 Wi‑Fi 切换或重新开启时可能换 IP 或端口；IDE 和投屏工具也可能用不同版本的 ADB 抢占服务。phone-plus 会诊断断连原因，按顺序尝试恢复连接，并优先复用上次成功的方法。
+Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上，优先在 Apple Silicon 上验证。已在 Apple Silicon 上完成构建和界面冒烟验证，用户已在 Android 真机上确认可连接。Android 的无线调试在 Wi‑Fi 切换或重新开启时可能换 IP 或端口；IDE 和投屏工具也可能用不同版本的 ADB 抢占服务。Phone Plus 会诊断断连原因，按顺序尝试恢复连接，并优先复用上次成功的方法。
 
 ## 目前可用
 
@@ -16,18 +18,18 @@ phone-plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 
 ## 快速开始
 
-1. 从 [0xlic/phone-plus](https://github.com/0xlic/phone-plus) 的[发布页](https://github.com/0xlic/phone-plus/releases)获取构建产物（如有），或[从源码构建](#从源码构建)。打开 `phone-plus.app`，按向导安装到 `/Applications`。
+1. 从 [0xlic/phone-plus](https://github.com/0xlic/phone-plus) 的[发布页](https://github.com/0xlic/phone-plus/releases)获取构建产物（如有），或[从源码构建](#从源码构建)。打开 `Phone Plus.app`，按向导安装到 `/Applications`。
 2. 当 macOS 提示时允许访问本地网络；如果曾拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」开启。应用只在 `/Applications` 中运行时进行配对、连接和镜像。
 3. 将 Mac 和手机连到同一 Wi‑Fi。在手机上打开「设置 → 开发者选项 → 无线调试」，选择「使用配对码配对设备」。在应用配对窗口点「改用配对码」，填入手机弹窗显示的 IP:端口和六位配对码。这是推荐的方式，无需打开终端。也可以在手机上选择「使用二维码配对设备」，扫描应用默认显示的二维码。
 4. 要投屏，确认已安装 scrcpy，然后在菜单栏选择「开始屏幕镜像」或从应用菜单按 `⌘M`。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
 
-> phone-plus 沿用用户级 ADB 密钥，并保留通过默认端口 `5037` 恢复 ADB 服务的行为。请勿同时运行上游应用或让其他工具反复启动不同版本的 ADB 服务，以免互相替换服务并引发断连。
+> Phone Plus 沿用用户级 ADB 密钥，并保留通过默认端口 `5037` 恢复 ADB 服务的行为。请勿同时运行上游应用或让其他工具反复启动不同版本的 ADB 服务，以免互相替换服务并引发断连。
 
 ## 截图
 
-以下为上游 macOS 界面示意，应用名称和部分界面可能与当前版本不同。
+以下为 Phone Plus 的 macOS 菜单栏面板预览，设备信息为示例。
 
-<img src="docs/images/mac-en-panel.png" width="360" alt="上游 macOS 菜单栏面板">
+<img src="docs/images/mac-zh-Hans-panel.png" width="360" alt="Phone Plus 简体中文菜单栏面板">
 
 ## 从源码构建
 
@@ -37,7 +39,9 @@ phone-plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 ./mac/build_app.sh
 ```
 
-产物为 `dist/phone-plus.app`。首次打开后按安装向导继续；不要把构建目录中的副本用于本地网络权限验证。本地构建如果使用临时签名，重新构建后 macOS 可能再次要求授权。
+产物为 `dist/Phone Plus.app`。首次打开后按安装向导继续；不要把构建目录中的副本用于本地网络权限验证。本地构建如果使用临时签名，重新构建后 macOS 可能再次要求授权。
+
+从早期的 `phone-plus.app` 升级时，请退出旧版，先在 Finder 的「应用程序」中将旧应用包移到废纸篓，再安装 `Phone Plus.app`。不要清理设置、应用支持目录或 ADB 密钥；应用身份未变，已有设置和手机授权会保留。
 
 ## 数据与网络
 

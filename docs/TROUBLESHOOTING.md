@@ -1,17 +1,17 @@
-# phone-plus 排障指南
+# Phone Plus 排障指南
 
 安装和配对步骤见 [README](../README.md)。遇到断连时，先打开菜单栏中的「诊断」，再按下列症状排查。
 
 | 症状 | 建议 |
 |---|---|
-| `No route to host`，但能发现手机 | 确认从 `/Applications` 打开 `phone-plus.app`，并在「系统设置 → 隐私与安全性 → 本地网络」允许 phone-plus，然后从应用内重连。 |
+| `No route to host`，但能发现手机 | 确认从 `/Applications` 打开 `Phone Plus.app`，并在「系统设置 → 隐私与安全性 → 本地网络」允许 Phone Plus，然后从应用内重连。 |
 | 找不到手机、连接超时 | 确认 Mac 和手机连接同一 Wi‑Fi；保持手机的「无线调试」页面打开。访客网络的设备隔离或 mDNS 被阻断也可能导致发现失败。 |
 | `failed to authenticate`、`unauthorized` 或 `CERTIFICATE_UNKNOWN` | 打开应用内的手机配对窗口并重新配对，可用二维码或配对码。如果手机上有已失效的配对记录，先移除该记录。 |
 | 切换 Wi‑Fi 后断连或配对超时 | IP 或端口可能已变动。先在应用中重新连接；如在配对中，重新打开配对界面，使用新的二维码或手机新生成的配对码。 |
-| `doesn't match this client` 或重连后很快又掉线 | 退出上游应用和可能启动另一版本 ADB 服务的工具，再从 phone-plus 重连。不要并行运行争用 `5037` 的多个工具。 |
+| `doesn't match this client` 或重连后很快又掉线 | 退出上游应用和可能启动另一版本 ADB 服务的工具，再从 Phone Plus 重连。不要并行运行争用 `5037` 的多个工具。 |
 | 提示缺少 scrcpy | 安装 Homebrew 并运行 `brew install scrcpy`，或在安装向导里勾选同时安装屏幕镜像。 |
 | 镜像中途关闭 | 无线调试断开时 scrcpy 会退出。再次选择「开始屏幕镜像」，应用会先尝试重连；不会自动重新打开已有的镜像窗口。 |
-| 看不到系统通知 | 确保应用已安装到 `/Applications`，并在「系统设置 → 通知」中允许 phone-plus 通知。 |
+| 看不到系统通知 | 确保应用已安装到 `/Applications`，并在「系统设置 → 通知」中允许 Phone Plus 通知。 |
 
 ## 本地网络权限
 
@@ -19,10 +19,10 @@
 
 应用通过 Bonjour 的 `PolicyDenied` 或网络路径的 `localNetworkDenied` 判断明确的权限拒绝。**普通 TCP 超时并不是权限拒绝的证据**；应先排查 Wi‑Fi、手机当前地址和无线调试状态。如果权限确实被拒，应用会引导你开启权限，不会为此打开终端。
 
-如果系统设置显示多个同名授权项，请退出并移除不再使用的构建副本，只保留 `/Applications/phone-plus.app`。macOS 可能保留旧的权限记录，不建议直接修改系统权限数据库。开发时请用已安装的应用检查权限，不要直接从终端运行包内可执行文件，否则可能观察到终端自己的权限：
+如果系统设置显示多个同名授权项，请退出并移除不再使用的构建副本，只保留 `/Applications/Phone Plus.app`。macOS 可能保留旧的权限记录，不建议直接修改系统权限数据库。开发时请用已安装的应用检查权限，不要直接从终端运行包内可执行文件，否则可能观察到终端自己的权限：
 
 ```bash
-open -n /Applications/phone-plus.app --args --check-network
+open -n "/Applications/Phone Plus.app" --args --check-network
 ```
 
 在应用日志中查看 `allowed` 或 `denied`。
@@ -48,4 +48,4 @@ dns-sd -G v4 '<主机名>'
 | `~/Library/Logs/phone-plus-mirror.log` | scrcpy 输出 |
 | `~/Library/Application Support/phone-plus` | 应用支持目录 |
 
-分享日志前，检查并遮盖设备名称、序列号、IP 地址和本地路径。phone-plus 使用现有用户级 ADB 密钥；不要把删除或重建密钥作为一般排障步骤，以免影响其他工具已建立的配对。
+分享日志前，检查并遮盖设备名称、序列号、IP 地址和本地路径。Phone Plus 使用现有用户级 ADB 密钥；不要把删除或重建密钥作为一般排障步骤，以免影响其他工具已建立的配对。

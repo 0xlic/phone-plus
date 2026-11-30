@@ -126,7 +126,7 @@ final class NetworkHelp {
         if window == nil {
             let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300), styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
                             backing: .buffered, defer: true)
-            w.title = appShortName
+            w.title = appName
             w.isFloatingPanel = true
             w.level = .floating
             w.hidesOnDeactivate = false

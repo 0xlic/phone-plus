@@ -1,9 +1,9 @@
-# phone-plus 基线与真机验收
+# Phone Plus 基线与真机验收
 
 - 上游：[da-itda/wireless-adb-reconnect](https://github.com/da-itda/wireless-adb-reconnect/tree/bbba28b91fecc43134f0de657b3734dbd0ff5842)，Fork 基线 `bbba28b91fecc43134f0de657b3734dbd0ff5842`，保留原 MIT 许可证和版权声明。
-- `0.1.0` 产物是 `dist/phone-plus.app`，Bundle ID 为 `io.github.0xlic.phone-plus`。部署目标仍为 macOS 13，保留 arm64 和 x86_64 构建，优先在 Apple Silicon 上验证。
+- `0.1.0` 产物是 `dist/Phone Plus.app`，Bundle ID 为 `io.github.0xlic.phone-plus`。部署目标仍为 macOS 13，保留 arm64 和 x86_64 构建，优先在 Apple Silicon 上验证。
 - 设置、应用管理的数据与日志使用新身份；没有迁移上游偏好设置。沿用同一 macOS 用户的 ADB 授权密钥及上游默认的 5037 server 行为，不为品牌隔离重建或复制密钥。测试前退出原客户端，避免两个客户端争用 ADB server。
-- 本阶段保留上游图标和现有无线、投屏逻辑。应用内不检查或安装更新；本地签名不等同于 Apple 公证。
+- 应用品牌为 Phone Plus，仓库、Bundle ID、应用支持目录和日志保留原技术标识。无线连接和投屏逻辑未变。应用内不检查或安装更新；本地签名不等同于 Apple 公证。
 
 ## 本地冒烟验证
 
@@ -11,14 +11,14 @@
 
 ```bash
 ./mac/build_app.sh
-app=dist/phone-plus.app
+app="dist/Phone Plus.app"
 plutil -lint "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
 lipo -archs "$app/Contents/MacOS/phone-plus"
 PHONE_PLUS_LANG=zh-Hans "$app/Contents/MacOS/phone-plus" --snapshot "$(mktemp -d)"
 ```
 
-已在 Apple Silicon（macOS 27.2）构建，确认 ad-hoc 签名、Info.plist 和双架构通过检查；简体中文快照模式成功生成 20 张界面 PNG。未在 Intel Mac 上执行，也未验证安装、公证或真机连接。
+已在 Apple Silicon（macOS 27.2）构建，确认 ad-hoc 签名、Info.plist 和双架构通过检查；简体中文快照模式成功生成 20 张界面 PNG。未在 Intel Mac 上执行，也未验证公证。用户已在 Android 真机确认可连接；其余场景仍需逐项核对。
 
 ## 待验收：Android 真机
 

@@ -28,6 +28,16 @@ extension Color {
 // MARK: - 설치 동작
 
 enum AppInstall {
+    private enum InstallError: LocalizedError {
+        case legacyBundlePresent
+
+        var errorDescription: String? {
+            L("이전 버전을 종료하고 Finder에서 {0}을 휴지통으로 옮긴 다음 다시 시도하세요. 설정과 페어링은 유지됩니다.",
+              "Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept.",
+              "phone-plus.app")
+        }
+    }
+
     static var isInApplications: Bool { Bundle.main.bundleURL.path.hasPrefix("/Applications/") }
 
     static var loginItemEnabled: Bool { SMAppService.mainApp.status == .enabled }
@@ -54,6 +64,9 @@ enum AppInstall {
     /// 응용 프로그램 폴더로 복사한 뒤 그쪽을 실행하고 지금 앱은 끝낸다
     static func moveToApplicationsAndRelaunch() throws {
         let fm = FileManager.default
+        if fm.fileExists(atPath: "/Applications/phone-plus.app") {
+            throw InstallError.legacyBundlePresent
+        }
         if fm.fileExists(atPath: applicationsAppURL.path) { try fm.removeItem(at: applicationsAppURL) }
         try fm.copyItem(at: Bundle.main.bundleURL, to: applicationsAppURL)
         log(L("응용 프로그램 폴더로 복사: ", "Copied to Applications: ") + applicationsAppURL.path)
@@ -450,7 +463,7 @@ struct Sidebar: View {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44).padding(-2)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(appShortName).font(.system(size: 15, weight: .bold)).foregroundColor(.white)
+                    Text(appName).font(.system(size: 15, weight: .bold)).foregroundColor(.white)
                     Text(L("무선 ADB 자동 재연결", "Auto-reconnect")).font(.system(size: 11)).foregroundColor(.side2)
                 }
             }
@@ -866,7 +879,7 @@ func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, onAdbRea
 func makePairWindow(reviver: Reviver, onClose: @escaping () -> Void) -> NSWindow {
     let pair = PairModel(reviver: reviver)
     var window: NSWindow?
-    let w = hostWindow(PairWindowView(pair: pair, close: { window?.close() }), title: L("휴대폰 페어링 — ", "Pair phone — ") + appShortName) { pair.stop(); onClose() }
+    let w = hostWindow(PairWindowView(pair: pair, close: { window?.close() }), title: L("휴대폰 페어링 — ", "Pair phone — ") + appName) { pair.stop(); onClose() }
     window = w
     return w
 }

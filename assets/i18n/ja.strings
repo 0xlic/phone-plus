@@ -96,6 +96,8 @@
 "Couldn't install scrcpy (you can still continue): " = "scrcpy をインストールできませんでした (アプリのインストールは続けられます): ";
 /* ko: 옮기지 못했어요:  */
 "Couldn't move the app: " = "アプリを移動できませんでした: ";
+/* ko: 이전 버전을 종료하고 Finder에서 {0}을 휴지통으로 옮긴 다음 다시 시도하세요. 설정과 페어링은 유지됩니다. */
+"Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept." = "旧バージョンを終了し、Finder で {0} をゴミ箱に移動してから、もう一度お試しください。設定とペアリングは保持されます。";
 /* ko: adb 준비 */
 "Get adb" = "adb の準備";
 /* ko: 앱 설치 */

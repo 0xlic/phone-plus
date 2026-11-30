@@ -1,4 +1,4 @@
-// phone-plus (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
+// Phone Plus (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
 // 무선 adb가 끊기면: 원인 진단 → 여러 방법을 순서대로 시도 → 붙은 방법을 기억해 다음엔 먼저 시도.
 // adb 서버를 이 앱의 자식(nodaemon)으로 띄워, 이 앱의 로컬 네트워크 권한으로 휴대폰에 접속한다.
 // (터미널/itda 데몬 등 권한 없는 프로그램이 띄운 서버는 휴대폰에 `No route to host`로 막힘)
@@ -9,8 +9,7 @@ import UserNotifications
 // MARK: - 경로, 로그
 
 let home = FileManager.default.homeDirectoryForCurrentUser
-let appName = "phone-plus"
-let appShortName = appName
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Phone Plus"
 
 /// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (PHONE_PLUS_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
 /// 어느 언어를 쓸지는 macOS가 번들의 lproj 중에서 고른다 (권한 안내문 InfoPlist.strings와 같은 규칙)
@@ -30,7 +29,7 @@ func L(_ ko: String, _ en: String, _ args: Any...) -> String {
 }
 let logURL = home.appendingPathComponent("Library/Logs/phone-plus.log")
 let serverLogURL = home.appendingPathComponent("Library/Logs/phone-plus-server.log")
-let supportDir = home.appendingPathComponent("Library/Application Support/\(appName)")
+let supportDir = home.appendingPathComponent("Library/Application Support/phone-plus")
 /// macOS 13~15는 로컬 네트워크 화면, macOS 27은 바로 가는 주소가 없어 '개인정보 보호 및 보안' 첫 화면이 열린다 (NetworkHelp가 안내)
 let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
 
@@ -544,8 +543,8 @@ final class Reviver {
 
 // MARK: - 메뉴 막대 UI
 
-/// 메뉴 막대 상태 아이콘: 사용자 심볼(안드로이드 머리 + 전파). 몸체는 검정(밝은 막대)·흰색(어두운 막대), 전파는 상태색
-/// labelColor는 메뉴 막대에서 반투명 회색(#585858)으로 풀려 몸체·전파가 같은 회색이 돼서 쓰지 않는다
+/// 메뉴 막대 상태 아이콘: 휴대폰 윤곽 + 플러스. 윤곽은 검정(밝은 막대)·흰색(어두운 막대), 플러스는 상태색
+/// labelColor는 메뉴 막대에서 반투명 회색(#585858)으로 풀려 윤곽·플러스가 같은 회색이 돼서 쓰지 않는다
 /// 회색 = 연결됨 (초록은 메뉴 막대에서 잘 안 보여서, 2026-10-22 사용자 결정), 빨강 = 끊김, 주황 = 다시 붙이는 중
 enum LinkState { case connected, disconnected, working }
 
@@ -557,7 +556,7 @@ func statusImage(_ state: LinkState) -> NSImage {
     let img = NSImage(size: NSSize(width: 24, height: 18), flipped: false) { bounds in
         let rect = bounds.insetBy(dx: 4, dy: 1)
         let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let waves: NSColor = state == .connected ? (dark ? NSColor(white: 0.63, alpha: 1) : NSColor(white: 0.29, alpha: 1))
+        let accent: NSColor = state == .connected ? (dark ? NSColor(white: 0.63, alpha: 1) : NSColor(white: 0.29, alpha: 1))
             : state == .disconnected ? NSColor(srgbRed: 1, green: 0.22, blue: 0.24, alpha: 1)
             : NSColor(srgbRed: 0.98, green: 0.70, blue: 0.20, alpha: 1)
         // 마스크를 그린 자리만 색으로 칠한다
@@ -570,11 +569,11 @@ func statusImage(_ state: LinkState) -> NSImage {
             ctx.endTransparencyLayer()
         }
         paint(statusMasks.body, dark ? .white : .black)
-        paint(statusMasks.waves, waves)
+        paint(statusMasks.waves, accent)
         return true
     }
     img.isTemplate = false
-    img.accessibilityDescription = appShortName
+    img.accessibilityDescription = appName
     return img
 }
 
@@ -729,7 +728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if d == nil { Notifier.shared.post(ok: false, title: L("연결하지 못했어요", "Couldn't reconnect"), body: r.message) }
             }
             if let d, let adb = self.reviver.adb {
-                let r = self.mirror.start(adb: adb, serial: d.serial, title: (d.model ?? L("휴대폰", "Phone")) + " · " + appShortName)
+                let r = self.mirror.start(adb: adb, serial: d.serial, title: (d.model ?? L("휴대폰", "Phone")) + " · " + appName)
                 if !r.ok { Notifier.shared.post(ok: false, title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: r.message) }
             }
             DispatchQueue.main.async {
@@ -757,7 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 메뉴 막대 아이콘 + '기기 다시 연결하기' 자리. 끊겼을 때만 누를 수 있다
     func show(_ state: LinkState, _ title: String) {
         item.button?.image = statusImage(state)
-        item.button?.toolTip = "\(appShortName) — \(title)"
+        item.button?.toolTip = "\(appName) — \(title)"
         reviveItem.title = title
         reviveItem.isEnabled = state == .disconnected
         panelModel.link = state

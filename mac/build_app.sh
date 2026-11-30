@@ -1,10 +1,11 @@
 #!/bin/bash
-# "phone-plus.app"(메뉴 막대 앱)을 dist/ 에 만든다. 사용: ./mac/build_app.sh
+# "Phone Plus.app"(메뉴 막대 앱)을 dist/ 에 만든다. 사용: ./mac/build_app.sh
 # 서명: Developer ID가 있으면 그것으로(알림·권한이 다시 빌드해도 유지), 없으면 ad-hoc.
 #       다른 인증서를 쓰려면 SIGN_ID="..." ./mac/build_app.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-NAME="phone-plus"
+NAME="Phone Plus"
+EXECUTABLE="phone-plus"
 APP="$ROOT/dist/$NAME.app"
 BUNDLE_ID="io.github.0xlic.phone-plus"
 
@@ -16,7 +17,7 @@ for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target $arch-apple-macos13 \
         "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" -o "$TMP/$arch"
 done
-lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$NAME"
+lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE"
 rm -rf "$TMP"
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
@@ -30,10 +31,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleName</key><string>$NAME</string>
     <key>CFBundleDisplayName</key><string>$NAME</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleExecutable</key><string>$NAME</string>
+    <key>CFBundleExecutable</key><string>$EXECUTABLE</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
@@ -78,7 +79,7 @@ echo "빌드 완료: $APP"
 # 공증(선택): NOTARY_PROFILE=<notarytool 키체인 프로필> ./mac/build_app.sh
 # 배포용: 받은 사람이 Gatekeeper 경고 없이 열 수 있다 (※ 공증해도 macOS 기본 알림 문제는 그대로 — TROUBLESHOOTING)
 if [ -n "$NOTARY_PROFILE" ]; then
-    ZIP="$ROOT/dist/$NAME-$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)-mac.zip"
+    ZIP="$ROOT/dist/$EXECUTABLE-$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)-mac.zip"
     rm -f "$ZIP"
     ditto -c -k --keepParent "$APP" "$ZIP"
     xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
@@ -92,6 +93,10 @@ fi
 # 빌드 폴더의 앱은 지운다: 그 자리에 앱 파일이 남아 있으면 시스템 설정 › 로컬 네트워크 목록에 같은 앱이 하나 더 보인다 (TROUBLESHOOTING)
 if [ -n "$INSTALL" ]; then
     DEST="/Applications/$NAME.app"
+    if [ -e "/Applications/phone-plus.app" ]; then
+        echo "Quit and move the old /Applications/phone-plus.app to Trash in Finder before installing Phone Plus." >&2
+        exit 1
+    fi
     osascript -e "quit app id \"$BUNDLE_ID\"" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$DEST/Contents/MacOS/" >/dev/null || break; sleep 0.5; done
     rm -rf "$DEST" && ditto "$APP" "$DEST" && rm -rf "$APP"

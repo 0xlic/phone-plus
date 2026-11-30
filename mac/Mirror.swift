@@ -104,7 +104,7 @@ final class ScreenMirror {
         if turnScreenOff { args.append("--turn-screen-off") }
         if record {
             let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-            let file = recordDir.appendingPathComponent("\(appShortName) \(f.string(from: Date())).mp4")
+            let file = recordDir.appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
             args.append("--record=\(file.path)")
         }
 

@@ -139,7 +139,7 @@ struct PanelView: View {
     var solid: Color? = nil
     @State private var copied = false
 
-    static let androidHead: NSImage? = {
+    static let phoneGlyph: NSImage? = {
         guard let img = statusMasks.body?.copy() as? NSImage else { return nil }
         img.isTemplate = true
         return img
@@ -238,7 +238,7 @@ struct PanelView: View {
         if m.link == .connected, let p = m.phone {
             SectionTitle(text: L("연결된 기기", "Connected device"))
             Button { withAnimation(.easeOut(duration: 0.15)) { m.showOptions.toggle() } } label: {
-                PanelRow(icon: RowIcon(image: Self.androidHead), title: p.name, badge: p.android.map { "Android \($0)" },
+                PanelRow(icon: RowIcon(image: Self.phoneGlyph), title: p.name, badge: p.android.map { "Android \($0)" },
                          detail: (m.mirroring ? L("미러링 중", "Mirroring") + " · " : "") + sinceText(p.since)) {
                     Image(systemName: "chevron.right").rotationEffect(.degrees(m.showOptions ? 90 : 0))
                 }
@@ -248,7 +248,7 @@ struct PanelView: View {
         } else {
             SectionTitle(text: L("기기", "Device"))
             Button { m.act(.reconnect) } label: {
-                PanelRow(icon: RowIcon(image: Self.androidHead, tint: .secondary), title: m.lastName ?? L("휴대폰", "Phone"),
+                PanelRow(icon: RowIcon(image: Self.phoneGlyph, tint: .secondary), title: m.lastName ?? L("휴대폰", "Phone"),
                          detail: m.link == .working ? m.status : L("연결 끊김 · 눌러서 다시 연결", "Disconnected · click to reconnect")) {
                     if m.link == .working { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14, height: 14) }
                     else { Image(systemName: "arrow.clockwise") }
