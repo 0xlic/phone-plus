@@ -175,8 +175,7 @@ struct PanelView: View {
         }
         .padding(.horizontal, 6).padding(.top, 10).padding(.bottom, 8)
         .frame(width: 320)
-        // 반투명 재질 위에 창 배경색을 한 겹 — 뒤 화면이 복잡해도 글자가 읽히게
-        .background(solid ?? Color(nsColor: .windowBackgroundColor).opacity(0.72))
+        .background(solid ?? .clear)
     }
 
     // 이름 + 상태 점 / 주소 + 복사 · 오른쪽 링크
@@ -326,6 +325,20 @@ final class MenuPanel {
         override func cancelOperation(_ sender: Any?) { onEscape() }
     }
 
+    // Mask the window-server backdrop itself, keeping the corners fixed as the panel resizes.
+    private static let roundedMenuMask: NSImage = {
+        let radius: CGFloat = 12
+        let size = NSSize(width: 2 * radius + 1, height: 2 * radius + 1)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }()
+
     let window: Window
     let host: NSHostingView<PanelView>
     private var monitors: [Any] = []
@@ -344,14 +357,10 @@ final class MenuPanel {
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         let bg = NSVisualEffectView()
-        bg.material = .popover
+        bg.material = .menu
         bg.state = .active
         bg.blendingMode = .behindWindow
-        bg.wantsLayer = true
-        bg.layer?.cornerRadius = 12
-        bg.layer?.masksToBounds = true
-        bg.layer?.borderWidth = 0.5
-        bg.layer?.borderColor = NSColor.separatorColor.cgColor
+        bg.maskImage = Self.roundedMenuMask
         host.translatesAutoresizingMaskIntoConstraints = false
         bg.addSubview(host)
         NSLayoutConstraint.activate([host.leadingAnchor.constraint(equalTo: bg.leadingAnchor), host.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
