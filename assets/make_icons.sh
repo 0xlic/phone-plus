@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regenerate the app icon and menu bar masks on macOS: ./assets/make_icons.sh
+# Build AppIcon.icns from icon.png and regenerate the vector menu bar masks on macOS.
 set -euo pipefail
 
 ASSETS="$(cd -- "$(dirname -- "$0")" && pwd -P)"
@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-swift "$ASSETS/compose_icon.swift" "$TMP"
+swift "$ASSETS/compose_icon.swift" "$ASSETS/icon.png" "$TMP"
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$TMP/AppIcon.icns"
-cp "$TMP/AppIcon.icns" "$TMP/icon.png" "$TMP/status-body.png" "$TMP/status-waves.png" "$ASSETS/"
-printf 'Generated AppIcon.icns, icon.png, status-body.png and status-waves.png.\n'
+cp "$TMP/AppIcon.icns" "$TMP/status-body.png" "$TMP/status-waves.png" "$ASSETS/"
+printf 'Generated AppIcon.icns, status-body.png and status-waves.png (icon.png unchanged).\n'

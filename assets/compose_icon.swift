@@ -1,6 +1,8 @@
 // The Phone Plus mark is two vector layers in a 16 × 16 point grid.
-// App icons and the two menu bar masks are rendered directly from these paths.
+// The menu bar masks are rendered from these paths; the app icon uses icon.png.
 import CoreGraphics
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -41,42 +43,13 @@ func drawPlus(in context: CGContext, color: CGColor) {
     fill(plus, with: color, in: context)
 }
 
-func gradient(_ colors: [CGColor]) -> CGGradient {
-    CGGradient(colorsSpace: sRGB, colors: colors as CFArray, locations: nil)!
-}
-
-func drawAppIcon(in context: CGContext, size: Int) {
-    let scale = CGFloat(size) / 1024
-    context.scaleBy(x: scale, y: scale)
-
-    let tile = rounded(CGRect(x: 92, y: 96, width: 840, height: 840), radius: 194)
-    context.saveGState()
-    // Shadow parameters are in device space, unlike the vector paths.
-    context.setShadow(offset: CGSize(width: 0, height: -11 * scale), blur: 25 * scale,
-                      color: rgb(0x071a2d, alpha: 0.35))
-    fill(tile, with: rgb(0x0b2943), in: context)
-    context.restoreGState()
-
-    context.saveGState()
-    context.addPath(tile)
-    context.clip()
-    context.drawLinearGradient(gradient([rgb(0x126e85), rgb(0x0b2943)]),
-                               start: CGPoint(x: 235, y: 920), end: CGPoint(x: 800, y: 100),
-                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    context.drawRadialGradient(gradient([rgb(0x4ce6ce, alpha: 0.27), rgb(0x4ce6ce, alpha: 0)]),
-                               startCenter: CGPoint(x: 215, y: 890), startRadius: 0,
-                               endCenter: CGPoint(x: 215, y: 890), endRadius: 675, options: [])
-    context.addPath(tile)
-    context.setStrokeColor(rgb(0xffffff, alpha: 0.18))
-    context.setLineWidth(5)
-    context.strokePath()
-    context.restoreGState()
-
-    // The mark fills about 70% of the tile after its own inset; it remains legible down to 16 px.
-    context.translateBy(x: 210, y: 200)
-    context.scaleBy(x: 39, y: 39)
-    drawPhone(in: context, color: rgb(0xf3fbff))
-    drawPlus(in: context, color: rgb(0x91ffe1))
+func writePNG(_ image: CGImage, to url: URL) throws {
+    guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url]) }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else {
+        throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url])
+    }
 }
 
 func writePNG(to url: URL, size: Int, drawing: (CGContext) -> Void) throws {
@@ -86,29 +59,68 @@ func writePNG(to url: URL, size: Int, drawing: (CGContext) -> Void) throws {
         throw CocoaError(.coderInvalidValue)
     }
     drawing(context)
-    guard let image = context.makeImage(),
-          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-    else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url]) }
-    CGImageDestinationAddImage(destination, image, nil)
-    guard CGImageDestinationFinalize(destination) else {
-        throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url])
+    guard let image = context.makeImage() else { throw CocoaError(.coderInvalidValue) }
+    try writePNG(image, to: url)
+}
+
+let sourcePixels = 1024
+
+enum IconError: LocalizedError {
+    case invalidSource(URL)
+    case resizeFailed(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidSource(let url):
+            return "Expected a \(sourcePixels)×\(sourcePixels) RGBA PNG at \(url.path)."
+        case .resizeFailed(let pixels):
+            return "Could not render the \(pixels)×\(pixels) app icon."
+        }
     }
 }
 
-func generate(in output: URL) throws {
+func hasAlpha(_ image: CGImage) -> Bool {
+    switch image.alphaInfo {
+    case .premultipliedLast, .premultipliedFirst, .last, .first: return true
+    default: return false
+    }
+}
+
+func generate(from sourceURL: URL, in output: URL) throws {
+    let sourcePNG = try Data(contentsOf: sourceURL)
+    guard let source = CGImageSourceCreateWithData(sourcePNG as CFData, nil),
+          CGImageSourceGetType(source) as String? == UTType.png.identifier,
+          CGImageSourceGetCount(source) == 1,
+          let master = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          master.width == sourcePixels, master.height == sourcePixels,
+          let colorSpace = master.colorSpace, colorSpace.model == .rgb, hasAlpha(master)
+    else { throw IconError.invalidSource(sourceURL) }
+
     let iconset = output.appendingPathComponent("AppIcon.iconset", isDirectory: true)
     try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: false)
+    let image = CIImage(cgImage: master)
+    let context = CIContext()
+    let resize = CIFilter.lanczosScaleTransform()
+    resize.inputImage = image
     for points in [16, 32, 128, 256, 512] {
         for density in [1, 2] {
             let suffix = density == 2 ? "@2x" : ""
             let file = iconset.appendingPathComponent("icon_\(points)x\(points)\(suffix).png")
             let pixels = points * density
-            try writePNG(to: file, size: pixels) { drawAppIcon(in: $0, size: pixels) }
+            if pixels == sourcePixels {
+                // Keep the original pixels, alpha, and metadata at full resolution.
+                try sourcePNG.write(to: file)
+                continue
+            }
+            // Resize each slot directly from the master rather than cascading resizes.
+            resize.scale = Float(pixels) / Float(sourcePixels)
+            let bounds = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+            guard let scaled = resize.outputImage,
+                  let rendered = context.createCGImage(scaled, from: bounds, format: .RGBA8, colorSpace: colorSpace)
+            else { throw IconError.resizeFailed(pixels) }
+            try writePNG(rendered, to: file)
         }
     }
-    // The 512 pt @2x entry is also the public 1024 px PNG.
-    try FileManager.default.copyItem(at: iconset.appendingPathComponent("icon_512x512@2x.png"),
-                                     to: output.appendingPathComponent("icon.png"))
 
     // Both PNGs are white alpha masks. Their color is applied at runtime; "waves" is the
     // existing resource name for the status-colored layer, even though it now draws a plus.
@@ -126,13 +138,14 @@ func generate(in output: URL) throws {
 }
 
 let arguments = CommandLine.arguments
-if arguments.count != 2 {
-    fputs("Usage: swift compose_icon.swift <output-directory>\n", stderr)
+if arguments.count != 3 {
+    fputs("Usage: swift compose_icon.swift <source-icon.png> <output-directory>\n", stderr)
     exit(64)
 }
 do {
-    try generate(in: URL(fileURLWithPath: arguments[1], isDirectory: true))
+    try generate(from: URL(fileURLWithPath: arguments[1]),
+                 in: URL(fileURLWithPath: arguments[2], isDirectory: true))
 } catch {
-    fputs("Icon generation failed: \(error)\n", stderr)
+    fputs("Icon generation failed: \(error.localizedDescription)\n", stderr)
     exit(1)
 }
