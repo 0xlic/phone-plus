@@ -126,7 +126,7 @@ final class ScreenMirror {
             })
             canLaunch = exitCode == 0 && flags.contains("--new-display") && flags.contains("--start-app")
                 && flags.contains("--no-vd-system-decorations")
-            iconOption = canLaunch ? IconOption.allCases.first { flags.contains(Substring($0.rawValue)) } : nil
+            iconOption = exitCode == 0 ? IconOption.allCases.first { flags.contains(Substring($0.rawValue)) } : nil
         }
     }
 
@@ -168,16 +168,18 @@ final class ScreenMirror {
         return bounds(atLeast: 128) ?? bounds(atLeast: 1)
     }
 
-    private static func prepareIconDirectory(from iconURL: URL, option: IconOption) -> URL? {
-        guard let cachedIcon = try? Data(contentsOf: iconURL) else { return nil }
-        // SDL uses the PNG directly in the Dock, so bake in the same transparent corners as the shortcut.
-        let roundedIcon = AndroidAppIcons.roundedForMac(cachedIcon)
-        guard let source = CGImageSourceCreateWithData(roundedIcon as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        // Flatten the macOS icon grid (824 px of artwork on a 1024 px canvas, inset 100 px) at 256 px.
-        // scrcpy supplies a finished raster to the Dock, not an app icon asset the system can lay out.
+    private static func prepareIconDirectory(from iconURL: URL, option: IconOption?, target: Target) -> URL? {
+        guard let icon = try? Data(contentsOf: iconURL) else { return nil }
+        // Android icons need the shortcut mask and Dock grid. Phone Plus already has both.
+        let isScreen = target == .screen
+        let iconData = isScreen ? icon : AndroidAppIcons.roundedForMac(icon)
+        guard let source = CGImageSourceCreateWithData(iconData as CFData, nil) else { return nil }
         let size = 256
-        let inset = CGFloat(size) * 100 / 1024
+        let index = isScreen ? (0..<CGImageSourceGetCount(source)).first { index in
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any]
+            return properties?[kCGImagePropertyPixelWidth as String] as? Int == size
+        } ?? 0 : 0
+        guard let image = CGImageSourceCreateImageAtIndex(source, index, nil) else { return nil }
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
         guard let canvas = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                                      bytesPerRow: 0, space: space,
@@ -185,19 +187,25 @@ final class ScreenMirror {
         let bounds = CGRect(x: 0, y: 0, width: size, height: size)
         canvas.clear(bounds)
         canvas.interpolationQuality = .high
-        let grid = bounds.insetBy(dx: inset, dy: inset)
-        let sourceBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let artwork = iconArtworkBounds(image) ?? sourceBounds
-        let scale = min(grid.width / artwork.width, grid.height / artwork.height)
-        let fittedWidth = artwork.width * scale, fittedHeight = artwork.height * scale
-        let fitted = CGRect(x: grid.midX - fittedWidth / 2, y: grid.midY - fittedHeight / 2,
-                            width: fittedWidth, height: fittedHeight)
-        // Keep a little of the original antialiasing without drawing distant faint pixels.
-        canvas.clip(to: fitted.insetBy(dx: -2, dy: -2))
-        // The alpha mask uses top-left pixel coordinates; Quartz draws from the bottom left.
-        canvas.draw(image, in: CGRect(x: fitted.minX - artwork.minX * scale,
-                                      y: fitted.minY - (sourceBounds.height - artwork.maxY) * scale,
-                                      width: sourceBounds.width * scale, height: sourceBounds.height * scale))
+        if isScreen {
+            canvas.draw(image, in: bounds)
+        } else {
+            // scrcpy supplies a finished raster to the Dock; fit Android artwork into the macOS icon grid.
+            let inset = CGFloat(size) * 100 / 1024
+            let grid = bounds.insetBy(dx: inset, dy: inset)
+            let sourceBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            let artwork = iconArtworkBounds(image) ?? sourceBounds
+            let scale = min(grid.width / artwork.width, grid.height / artwork.height)
+            let fittedWidth = artwork.width * scale, fittedHeight = artwork.height * scale
+            let fitted = CGRect(x: grid.midX - fittedWidth / 2, y: grid.midY - fittedHeight / 2,
+                                width: fittedWidth, height: fittedHeight)
+            // Keep a little of the original antialiasing without drawing distant faint pixels.
+            canvas.clip(to: fitted.insetBy(dx: -2, dy: -2))
+            // The alpha mask uses top-left pixel coordinates; Quartz draws from the bottom left.
+            canvas.draw(image, in: CGRect(x: fitted.minX - artwork.minX * scale,
+                                          y: fitted.minY - (sourceBounds.height - artwork.maxY) * scale,
+                                          width: sourceBounds.width * scale, height: sourceBounds.height * scale))
+        }
         let png = NSMutableData()
         guard let dockIcon = canvas.makeImage(),
               let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
@@ -222,14 +230,19 @@ final class ScreenMirror {
         }
     }
 
-    private static func prepareDockExecutable(_ scrcpy: URL, in directory: URL, package: String, title: String) -> URL? {
-        guard AndroidAppLaunch.isValidPackage(package),
-              let icon = NSImage(contentsOf: directory.appendingPathComponent("scrcpy.png")) else { return nil }
+    private static func prepareDockExecutable(_ scrcpy: URL, in directory: URL, target: Target, title: String) -> URL? {
+        let identifier: String
+        switch target {
+        case .screen: identifier = "screen"
+        case .app(let package):
+            guard AndroidAppLaunch.isValidPackage(package) else { return nil }
+            identifier = package.replacingOccurrences(of: "_", with: "-")
+        }
+        guard let icon = NSImage(contentsOf: directory.appendingPathComponent("scrcpy.png")) else { return nil }
         let bundle = directory.appendingPathComponent("Projection.app", isDirectory: true)
         let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
         let binaries = contents.appendingPathComponent("MacOS", isDirectory: true)
         let executable = binaries.appendingPathComponent("scrcpy")
-        let identifier = package.replacingOccurrences(of: "_", with: "-")
         let info = ["CFBundleIdentifier": "io.github.0xlic.phone-plus.projection.\(identifier)",
                     "CFBundleName": title, "CFBundleDisplayName": title,
                     "CFBundleExecutable": "scrcpy", "CFBundlePackageType": "APPL", "CFBundleVersion": "1"]
@@ -247,7 +260,7 @@ final class ScreenMirror {
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
-               preferences: MirrorPreferences, appIcon: (url: URL, option: IconOption)? = nil,
+               preferences: MirrorPreferences, appIcon: (url: URL, option: IconOption?)? = nil,
                onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
         guard !isRunning(target) else {
             DispatchQueue.main.async(execute: onStartupFinished)
@@ -287,15 +300,18 @@ final class ScreenMirror {
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         var iconDirectory: URL?
-        if case .app(let package) = target, let appIcon,
-           let directory = Self.prepareIconDirectory(from: appIcon.url, option: appIcon.option) {
+        if let appIcon, let directory = Self.prepareIconDirectory(from: appIcon.url, option: appIcon.option, target: target) {
             iconDirectory = directory
             if let bundled = Self.prepareDockExecutable(URL(fileURLWithPath: scrcpy), in: directory,
-                                                        package: package, title: title) {
+                                                        target: target, title: title) {
                 p.executableURL = bundled
             }
-            env[appIcon.option.rawValue] = appIcon.option == .directory
-                ? directory.path : directory.appendingPathComponent("scrcpy.png").path
+            if let option = appIcon.option {
+                env[IconOption.directory.rawValue] = nil
+                env[IconOption.file.rawValue] = nil
+                env[option.rawValue] = option == .directory
+                    ? directory.path : directory.appendingPathComponent("scrcpy.png").path
+            }
         }
         p.environment = env
         let output = openLogForAppending(mirrorLogURL)

@@ -1326,9 +1326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let details = r.device.map(self.phoneDetails)
             let denied = self.reviver.needsPermission, auth = self.reviver.authenticationFailed
             let adb = self.reviver.adb
-            let appSupport: ScreenMirror.AppLaunchSupport?
-            if case .app = target, r.device != nil { appSupport = ScreenMirror.appLaunchSupport(scrcpy) }
-            else { appSupport = nil }
+            let appSupport = r.device.map { _ in ScreenMirror.appLaunchSupport(scrcpy) }
             DispatchQueue.main.async {
                 guard let device = r.device, let adb, let details else {
                     self.pendingApps.removeAll { $0.profileID == nil || $0.profileID == profile.id }
@@ -1347,7 +1345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if reusing == nil { self.setConnected(nil) }
                 self.adopt(profile, device: device, details: details)
                 if case .app(let package) = target, appSupport?.canLaunch != true {
-                    self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb)
+                    self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb, iconOption: appSupport?.iconOption)
                     return
                 }
                 self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb, iconOption: appSupport?.iconOption)
@@ -1355,7 +1353,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func offerScreenFallback(_ package: String, phone: PhoneProfile, device: Device, scrcpy: String, adb: String) {
+    private func offerScreenFallback(_ package: String, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
+                                     iconOption: ScreenMirror.IconOption?) {
         let alert = NSAlert()
         alert.messageText = L("휴대폰 미러링에서 열까요?", "Open in phone mirroring?")
         alert.informativeText = L("현재 scrcpy는 독립 앱 창을 지원하지 않아요. 앱을 열면 휴대폰의 전체 화면을 미러링합니다.", "This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror.")
@@ -1370,18 +1369,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.appLaunchFailed(package, L("앱을 시작하지 못했어요.", "The app could not be started on the phone.")); self.finishWork(); return
                 }
                 if self.mirror.isRunning { self.finishWork() }
-                else { self.launchMirror(.screen, phone: phone, device: device, scrcpy: scrcpy, adb: adb) }
+                else { self.launchMirror(.screen, phone: phone, device: device, scrcpy: scrcpy, adb: adb, iconOption: iconOption) }
             }
         }
     }
 
     private func launchMirror(_ target: ScreenMirror.Target, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
-                              iconOption: ScreenMirror.IconOption? = nil) {
+                              iconOption: ScreenMirror.IconOption?) {
         let current = store.phone(phone.id) ?? phone
         let title: String
-        var appIcon: (url: URL, option: ScreenMirror.IconOption)?
+        var appIcon: (url: URL, option: ScreenMirror.IconOption?)?
         switch target {
-        case .screen: title = current.name
+        case .screen:
+            title = current.name
+            appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").map { ($0, iconOption) }
         case .app(let package):
             title = current.apps.first { $0.package == package }?.name ?? package
             if let iconOption {

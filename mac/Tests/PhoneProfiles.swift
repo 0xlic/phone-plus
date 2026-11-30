@@ -194,13 +194,18 @@ struct PhoneProfilesTests {
         precondition(Support(help: flags + "  SCRCPY_ICON_DIR", exitCode: 0).iconOption == .directory)
         precondition(Support(help: flags + "  SCRCPY_ICON_PATH", exitCode: 0).iconOption == .file)
         precondition(Support(help: flags, exitCode: 0).canLaunch && Support(help: flags, exitCode: 0).iconOption == nil)
-        precondition(!Support(help: flags + "  SCRCPY_ICON_DIR", exitCode: 1).canLaunch)
+        let screenOnly = Support(help: "  SCRCPY_ICON_PATH", exitCode: 0)
+        precondition(!screenOnly.canLaunch && screenOnly.iconOption == .file)
+        let failedProbe = Support(help: flags + "  SCRCPY_ICON_DIR", exitCode: 1)
+        precondition(!failedProbe.canLaunch && failedProbe.iconOption == nil)
 
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("phone-plus-mirror-tests-\(UUID())")
         try! files.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: root) }
         let size = 256
+        let phonePlusIcon = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../assets/AppIcon.icns").standardizedFileURL
         let icns = root.appendingPathComponent("app.icns")
         try! icon.write(to: icns)
         let paddedICNS = root.appendingPathComponent("padded.icns")
@@ -229,13 +234,19 @@ struct PhoneProfilesTests {
         done
         printf '%s\n%s\n%s\n' "$SCRCPY_ICON_DIR" "$SCRCPY_ICON_PATH" "$0" > "$receipt"
         case "$receipt" in
-            */modern-*|*/legacy)
+            */modern-*|*/legacy|*/screen)
                 contents=${0%/MacOS/scrcpy}
                 /usr/bin/plutil -lint "$contents/Info.plist" > /dev/null || exit 1
                 [ -f "$contents/../$(printf 'Icon\r')" ] || exit 1 ;;
         esac
         case "$receipt" in
-            */modern-*)
+            */screen)
+                id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$contents/Info.plist")
+                [ "$id" = io.github.0xlic.phone-plus.projection.screen ] || exit 1 ;;
+        esac
+        case "$receipt" in
+            */modern-*|*/screen)
+                [ -z "$SCRCPY_ICON_PATH" ] || exit 1
                 /bin/cp "$SCRCPY_ICON_DIR/scrcpy.png" "$receipt.png" &&
                 /usr/bin/cmp -s "$SCRCPY_ICON_DIR/scrcpy.png" "$SCRCPY_ICON_DIR/disconnected.png" ;;
             */legacy)
@@ -253,7 +264,7 @@ struct PhoneProfilesTests {
             (.app(paddedPackage), "modern-padded", paddedICNS, .directory),
             (.app("com.example.legacy"), "legacy", icns, .file),
             (.app("com.example.missing"), "missing", root.appendingPathComponent("missing.icns"), .directory),
-            (.screen, "screen", icns, .directory),
+            (.screen, "screen", phonePlusIcon, .directory),
         ]
         for (target, receipt, url, option) in cases {
             let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "test",
@@ -297,12 +308,17 @@ struct PhoneProfilesTests {
         let samplePoints = canvasCorners + artworkCorners + marginMidpoints + artworkMidpoints + [center]
         precondition(original(samplePoints).allSatisfy { $0[3] == 255 }, "The input fixture must be opaque at every sample point")
 
+        let phonePlusSource = CGImageSourceCreateWithURL(phonePlusIcon as CFURL, nil)!
+        let phonePlusRaster = (0..<CGImageSourceGetCount(phonePlusSource)).lazy
+            .compactMap { CGImageSourceCreateImageAtIndex(phonePlusSource, $0, nil) }
+            .first { $0.width == size && $0.height == size }!
+        let phonePlusPixels = pixelSampler(in: phonePlusRaster)(samplePoints)
         let env = ProcessInfo.processInfo.environment
         var directories = Set<URL>()
         for (_, name, _, option) in cases {
             let url = root.appendingPathComponent(name)
             let receipt = try! String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
-            if name == "screen" || name == "missing" {
+            if name == "missing" {
                 precondition(receipt[0] == (env["SCRCPY_ICON_DIR"] ?? "") && receipt[1] == (env["SCRCPY_ICON_PATH"] ?? ""))
                 precondition(receipt[2] == fake.path, "\(name): launch scrcpy directly when there is no app icon")
                 continue
@@ -318,6 +334,10 @@ struct PhoneProfilesTests {
             precondition(image.width == size && image.height == size, "\(name): expected a 256 × 256 macOS icon raster")
             let received = pixelSampler(in: image)
             precondition(received(canvasCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG canvas corners must be transparent")
+            if name == "screen" {
+                precondition(received(samplePoints) == phonePlusPixels, "Full-screen projection must preserve the Phone Plus icon and its native padding")
+                continue
+            }
             if name == "modern-padded" {
                 var minX = size, minY = size, maxX = -1, maxY = -1
                 for y in 0..<size {
