@@ -166,14 +166,48 @@ final class ScreenMirror {
             return (false, L("scrcpy를 실행하지 못했어요: ", "Couldn't start scrcpy: ") + error.localizedDescription)
         }
         sessions[target] = session
+        let startupDeadline = DispatchTime.now() + 8
+        activateWindow(for: target, session: session, until: startupDeadline)
         // scrcpy instances share the same remote server-jar path. Wait for startup (not for
         // the window to close) before letting another instance push its jar. Bound the wait
         // in case a scrcpy build does not emit the expected startup log.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak session] in
+        DispatchQueue.main.asyncAfter(deadline: startupDeadline) { [weak self, weak session] in
             if let session { self?.finishStartup(session) }
         }
         log(L("▶ 미러링 시작 pid ", "▶ Mirroring started pid ") + "\(p.processIdentifier) · \(serial) · \(scrcpy) · ADB=\(adb)")
         return (true, "")
+    }
+
+    private func activateWindow(for target: Target, session: Session, until deadline: DispatchTime) {
+        guard DispatchTime.now() < deadline, sessions[target] === session,
+              session.process.isRunning, !session.stopRequested else { return }
+        let pid = session.process.processIdentifier
+        // scrcpy is a CLI process and may not have a visible window until its first frame.
+        // Match the window by PID without relying on scrcpy's version-specific log messages.
+        if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited,
+           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+           windows.contains(where: { window in
+               guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+                     let layer = window[kCGWindowLayer as String] as? CGWindowLevel else { return false }
+               return layer == CGWindowLevelForKey(.normalWindow) || layer == CGWindowLevelForKey(.floatingWindow)
+           }) {
+            guard !app.isActive else { return }
+            // Transfer focus once. The separate always-on-top setting still controls the window level.
+            if #available(macOS 14, *) {
+                if NSApp.isActive {
+                    NSApp.yieldActivation(to: app)
+                    app.activate(from: .current, options: [])
+                } else {
+                    app.activate(options: [])
+                }
+            } else {
+                app.activate(options: [.activateIgnoringOtherApps])
+            }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak session] in
+            if let session { self?.activateWindow(for: target, session: session, until: deadline) }
+        }
     }
 
     private func handleOutput(_ data: Data, from session: Session, target: Target) {
