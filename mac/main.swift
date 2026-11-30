@@ -44,99 +44,40 @@ func log(_ msg: String) {
     }
 }
 
-// MARK: - Connection banners
+// MARK: - Native alerts
 
-// Notification Center owns its sender icon. Use an in-app banner so these
-// transient messages can use the same phone-only artwork as Settings.
-let interfacePhoneIcon = Bundle.main.image(forResource: "interface-phone")
-    ?? NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+private enum AppAlert {
+    private static var pending: [() -> Void] = []
+    private static var presenting = false
 
-final class Notifier {
-    static let shared = Notifier()
-    var onRetry: () -> Void = {}
-
-    func post(ok: Bool, title: String, body: String) {
+    static func show(title: String, body: String,
+                     actions: [(title: String, run: () -> Void)] = []) {
+        // Present after the current action finishes updating the app's state.
         DispatchQueue.main.async {
-            Toast.show(title: title, body: body, ok: ok,
-                       onRetry: ok ? nil : self.onRetry,
-                       onDiagnostics: ok ? nil : { NSWorkspace.shared.open(logURL) })
+            pending.append {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = title
+                alert.informativeText = body
+                for action in actions { alert.addButton(withTitle: action.title) }
+                alert.addButton(withTitle: L("닫기", "Close")).keyEquivalent = actions.isEmpty ? "\r" : "\u{1b}"
+                NSApp.activate(ignoringOtherApps: true)
+                let response = alert.runModal()
+                let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                if actions.indices.contains(index) { actions[index].run() }
+            }
+            presentNext()
         }
     }
-}
 
-final class ToastButton: NSButton {
-    var onPress: () -> Void = {}
-    @objc func pressed() { onPress() }
-}
-
-enum Toast {
-    static var panel: NSPanel?
-
-    static func show(title: String, body: String, ok: Bool,
-                     onRetry: (() -> Void)? = nil, onDiagnostics: (() -> Void)? = nil) {
-        panel?.close()
-        let actions = [(L("다시 시도", "Try again"), onRetry), (L("진단 보기", "Diagnostics"), onDiagnostics)]
-            .compactMap { title, action in action.map { (title, $0) } }
-        let w: CGFloat = 360, h: CGFloat = actions.isEmpty ? 80 : 106
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.level = .statusBar
-        p.isOpaque = false
-        p.isReleasedWhenClosed = false
-        p.backgroundColor = .clear
-        p.hasShadow = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let bg = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: w, height: h))
-        bg.material = .hudWindow
-        bg.state = .active
-        bg.wantsLayer = true
-        bg.layer?.cornerRadius = 16
-        bg.layer?.masksToBounds = true
-        let icon = NSImageView(frame: NSRect(x: 17, y: h - 62, width: 24, height: 46))
-        icon.image = interfacePhoneIcon
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        let t = NSTextField(labelWithString: title)
-        t.font = .boldSystemFont(ofSize: 13)
-        t.frame = NSRect(x: 54, y: h - 34, width: w - 68, height: 18)
-        let b = NSTextField(wrappingLabelWithString: body)
-        b.font = .systemFont(ofSize: 12)
-        b.textColor = .secondaryLabelColor
-        b.maximumNumberOfLines = 2
-        b.frame = NSRect(x: 54, y: h - 70, width: w - 68, height: 34)
-        [icon, t, b].forEach(bg.addSubview)
-        var actionX: CGFloat = 54
-        for (title, action) in actions {
-            let button = ToastButton(frame: .zero)
-            button.title = title
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            button.target = button
-            button.action = #selector(ToastButton.pressed)
-            button.onPress = { [weak p] in
-                p?.orderOut(nil)
-                if panel === p { panel = nil }
-                action()
-            }
-            button.sizeToFit()
-            button.setFrameOrigin(NSPoint(x: actionX, y: 10))
-            actionX += button.frame.width + 8
-            bg.addSubview(button)
-        }
-        p.contentView = bg
-
-        if let s = NSScreen.main?.visibleFrame { p.setFrameOrigin(NSPoint(x: s.maxX - w - 16, y: s.maxY - h - 12)) }
-        p.alphaValue = 0
-        p.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; p.animator().alphaValue = 1 }
-        panel = p
-        DispatchQueue.main.asyncAfter(deadline: .now() + (ok ? 4 : 8)) {
-            guard panel === p else { return }
-            NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; p.animator().alphaValue = 0 }) {
-                p.close()
-                if panel === p { panel = nil }
-            }
-        }
+    private static func presentNext() {
+        // AppKit runs a nested event loop while the dialog is open.
+        guard !presenting, !pending.isEmpty else { return }
+        presenting = true
+        let present = pending.removeFirst()
+        present()
+        presenting = false
+        if !pending.isEmpty { DispatchQueue.main.async { presentNext() } }
     }
 }
 
@@ -647,7 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
         settingsModel.mirrorLog = { [weak self] in self?.openMirrorLog() }
-        Notifier.shared.onRetry = { [weak self] in self?.reviveNow() }
         mirror.onExit = { [weak self] target, code, user in self?.mirrorDidExit(target, code: code, byUser: user) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
         DispatchQueue.global().async { [weak self] in
@@ -722,7 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let error = firstError {
                 DispatchQueue.main.async {
-                    Toast.show(title: L("Mac 앱을 업데이트하지 못했어요", "Couldn’t update Mac apps"), body: error.localizedDescription, ok: false)
+                    AppAlert.show(title: L("Mac 앱을 업데이트하지 못했어요", "Couldn’t update Mac apps"), body: error.localizedDescription)
                 }
             }
         }
@@ -796,16 +736,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelModel.needsPermission = denied
         if denied { LocalNetwork.last = .denied }
         if notify {
-            let title = L("연결하지 못했어요", "Couldn't reconnect")
-            if let retry {
-                Toast.show(title: title, body: message, ok: false, onRetry: { [weak self] in
-                    guard self?.settingsModel.failedID == id else { return }
-                    retry()
-                }, onDiagnostics: { [weak self] in self?.openLog() })
-            } else {
-                Notifier.shared.post(ok: false, title: title, body: message)
+            showReconnectAlert(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message) { [weak self] in
+                guard let self, self.settingsModel.failedID == id else { return }
+                if let retry { retry() } else { self.connect(id) }
             }
         }
+    }
+
+    private func showReconnectAlert(title: String, body: String, retry: @escaping () -> Void) {
+        AppAlert.show(title: title, body: body, actions: [
+            (L("다시 시도", "Try again"), retry),
+            (L("진단 보기", "Diagnostics"), { [weak self] in self?.openLog() })
+        ])
     }
 
     private func finishWork() {
@@ -1154,8 +1096,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard AppInstall.isInApplications, reviver.adb != nil else { pendingApps.removeAll(); openingApp = nil; showPrerequisites(); return }
         guard let scrcpy = ScreenMirror.findScrcpy() else {
             pendingApps.removeAll(); openingApp = nil
-            Toast.show(title: L("scrcpy가 필요해요", "scrcpy is required"),
-                       body: L("설치 화면에서 화면 미러링을 설치하세요.", "Install screen mirroring from the setup window."), ok: false)
+            AppAlert.show(title: L("scrcpy가 필요해요", "scrcpy is required"),
+                          body: L("설치 화면에서 화면 미러링을 설치하세요.", "Install screen mirroring from the setup window."))
             openWizard(step: .install, repair: nil, pair: false)
             return
         }
@@ -1246,14 +1188,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelModel.mirroring = mirror.isRunning
         if !result.ok {
             if case .app(let package) = target { appLaunchFailed(package, result.message) }
-            else { Notifier.shared.post(ok: false, title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: result.message) }
+            else {
+                showReconnectAlert(title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: result.message) { [weak self] in
+                    self?.reviveNow()
+                }
+            }
             finishWork()
         }
     }
 
     private func appLaunchFailed(_ package: String, _ message: String) {
         log("Android app \(package): \(message)")
-        Toast.show(title: L("Android 앱을 열지 못했어요", "Couldn't open Android app"), body: "\(package) · \(message)", ok: false)
+        AppAlert.show(title: L("Android 앱을 열지 못했어요", "Couldn't open Android app"), body: "\(package) · \(message)")
     }
 
     private func mirrorDidExit(_ target: ScreenMirror.Target, code: Int32, byUser: Bool) {
@@ -1261,8 +1207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !byUser && code != 0 {
             switch target {
             case .screen:
-                Notifier.shared.post(ok: false, title: L("미러링이 끊겼어요", "Mirroring stopped"),
-                                     body: L("연결 상태와 미러링 로그를 확인하세요.", "Check the connection and mirroring log."))
+                showReconnectAlert(title: L("미러링이 끊겼어요", "Mirroring stopped"),
+                                   body: L("연결 상태와 미러링 로그를 확인하세요.", "Check the connection and mirroring log.")) { [weak self] in
+                    self?.reviveNow()
+                }
             case .app(let package):
                 appLaunchFailed(package, L("scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요.", "scrcpy exited. See the mirroring log."))
             }

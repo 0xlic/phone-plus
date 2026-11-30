@@ -9,8 +9,8 @@ import SwiftUI
 
 let platformToolsDir = supportDir.appendingPathComponent("platform-tools")
 let applicationsAppURL = URL(fileURLWithPath: "/Applications/\(appName).app")
-
-// MARK: - 색 (시안과 같은 값)
+private let interfacePhoneIcon = Bundle.main.image(forResource: "interface-phone")
+    ?? NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
 
 extension Color {
     init(hex: UInt32) {
