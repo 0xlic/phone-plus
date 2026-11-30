@@ -375,24 +375,29 @@ private struct PhoneSettingsView: View {
         let connected = model.connectedID == phone.id
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                sectionTitle(L("프로젝션 앱", "Projection Apps"))
+                sectionTitle(L("추가한 앱", "Added Apps"))
+                    .fixedSize()
                 Spacer()
+                if !connected {
+                    Text(model.connectedID == nil
+                         ? L("프로젝션 앱을 추가하려면 이 휴대폰을 연결하세요.", "Connect this phone to add projection apps.")
+                         : L("프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요.", "Switch to this phone to add projection apps."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button {
                     sheet = .appPicker(phone.id)
                 } label: {
                     Label(L("앱 추가…", "Add Apps…"), systemImage: "plus")
                 }
+                .fixedSize()
                 .disabled(!connected || (model.working && !model.readingCatalog))
-            }
-            if !connected {
-                Text(model.connectedID == nil
-                     ? L("설치된 앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps.")
-                     : L("설치된 앱을 보려면 이 휴대폰으로 전환하세요.", "Switch to this phone to browse its installed apps."))
-                    .font(.callout).foregroundStyle(.secondary)
             }
             if !phone.apps.isEmpty {
                 HStack {
-                    Text(L("추가한 앱은 ~/Applications/Phone Plus에서도 열 수 있어요.", "Added apps are also available in ~/Applications/Phone Plus."))
+                    Text(L("앱 바로가기는 ~/Applications/Phone Plus에 저장돼요.", "App shortcuts are saved in ~/Applications/Phone Plus."))
                         .font(.callout).foregroundStyle(.secondary)
                     Spacer()
                     Button(L("Finder에서 보기", "Show in Finder"), action: model.revealShortcuts)

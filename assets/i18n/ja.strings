@@ -491,10 +491,16 @@
 "Quality" = "画質";
 /* ko: 프로젝션 앱 */
 "Projection Apps" = "投影アプリ";
+/* ko: 추가한 앱 */
+"Added Apps" = "追加済みのアプリ";
+/* ko: 프로젝션 앱을 추가하려면 이 휴대폰을 연결하세요. */
+"Connect this phone to add projection apps." = "投影アプリを追加するには、このスマートフォンを接続してください。";
+/* ko: 프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요. */
+"Switch to this phone to add projection apps." = "投影アプリを追加するには、このスマートフォンに切り替えてください。";
+/* ko: 앱 바로가기는 ~/Applications/Phone Plus에 저장돼요. */
+"App shortcuts are saved in ~/Applications/Phone Plus." = "アプリのショートカットは ~/Applications/Phone Plus に保存されます。";
 /* ko: Finder에서 보기 */
 "Show in Finder" = "Finder に表示";
-/* ko: 추가한 앱은 ~/Applications/Phone Plus에서도 열 수 있어요. */
-"Added apps are also available in ~/Applications/Phone Plus." = "追加したアプリは ~/Applications/Phone Plus からも開けます。";
 /* ko: Mac 앱을 업데이트하지 못했어요 */
 "Couldn’t update Mac apps" = "Mac アプリを更新できませんでした";
 /* ko: 앱 추가… */
