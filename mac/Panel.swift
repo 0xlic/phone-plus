@@ -250,15 +250,10 @@ struct PanelView: View {
     }
 
     private func connectionDetail(_ phone: PhoneProfile, linked: Bool) -> String {
-        // Stored profiles are wireless. Only label a live transport USB when its
-        // serial explicitly identifies a USB path or matches the hardware serial.
+        if phone.transport == .usb { return L("USB", "USB") }
         let info = linked ? m.phone : nil
         let serial = info?.serial ?? ""
         let device = Device(serial: serial, state: "")
-        if !device.isWireless, !serial.isEmpty,
-           serial.lowercased().hasPrefix("usb:") || serial == phone.hardwareSerial {
-            return "USB"
-        }
         let method = L("무선", "Wireless")
         let liveEndpoint = device.isWireless ? serial : nil
         let endpoint = [info?.addr, liveEndpoint, phone.address, phone.service]

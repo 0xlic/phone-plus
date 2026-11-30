@@ -256,6 +256,8 @@ private struct PhoneSettingsView: View {
                         Text(phone.model).lineLimit(1)
                         Text("·").accessibilityHidden(true)
                     }
+                    Text(phone.transport == .usb ? L("USB", "USB") : L("무선", "Wireless")).fixedSize()
+                    Text("·").accessibilityHidden(true)
                     Circle().fill(statusColor(phone.id)).frame(width: 6, height: 6).accessibilityHidden(true)
                     Text(statusText(phone.id)).fixedSize()
                 }
@@ -270,7 +272,9 @@ private struct PhoneSettingsView: View {
                 if model.connectedID == phone.id {
                     Button(L("다시 연결", "Reconnect")) { model.connect(phone.id) }.disabled(model.working)
                 }
-                Button(L("다시 페어링…", "Pair Again…")) { model.repair(phone.id) }.disabled(model.working)
+                Button(phone.transport == .usb ? L("USB 다시 설정…", "Set Up USB Again…") : L("다시 페어링…", "Pair Again…")) {
+                    model.repair(phone.id)
+                }.disabled(model.working)
                 Divider()
                 Button(L("휴대폰 삭제…", "Remove Phone…"), role: .destructive) { removal = phone }.disabled(model.working)
             } label: {

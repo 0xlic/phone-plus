@@ -106,8 +106,8 @@
 "Pair phone" = "配對手機";
 /* ko: 완료 */
 "Done" = "完成";
-/* ko: 무선 ADB 자동 재연결 */
-"Auto-reconnect" = "無線 ADB 自動重新連線";
+/* ko: ADB 자동 재연결 */
+"Auto-reconnect" = "ADB 自動重新連線";
 /* ko: 이미 있는 단계는 건너뜁니다 */
 "Steps already done are skipped" = "已完成的步驟會略過";
 /* ko: 건너뜀 */
@@ -136,8 +136,8 @@
 "Install the app" = "安裝 App";
 /* ko: 자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요. */
 "Change launch at login, or add screen mirroring (scrcpy)." = "可以變更登入時自動啟動，或另外安裝螢幕鏡像 (scrcpy)。";
-/* ko: 설치하면 메뉴 막대에 머물면서 무선 연결이 끊기면 바로 다시 붙여요. */
-"It stays in the menu bar and reconnects as soon as wireless debugging drops." = "安裝後常駐選單列，無線偵錯中斷時會立即重新連線。";
+/* ko: 설치 후 메뉴 막대에서 휴대폰에 다시 연결할 수 있어요. */
+"The app stays in the menu bar, ready to reconnect your phone." = "App 常駐選單列，可隨時重新連線到手機。";
 /* ko: 설치 위치 */
 "Location" = "安裝位置";
 /* ko: 응용 프로그램 폴더 · 이미 설치됨 */
@@ -648,3 +648,59 @@
 "scrcpy exited. See the mirroring log." = "scrcpy 已結束。請檢視鏡像記錄。";
 /* ko: {0} 다시 페어링… */
 "Pair {0} again…" = "重新配對 {0}…";
+
+/* ko: 휴대폰에 앱이 없거나 실행할 수 없어요. */
+"The app is missing or cannot be launched on the phone." = "手機上沒有此 App，或無法啟動此 App。";
+/* ko: 가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요. */
+"The virtual display was not ready. See the mirroring log." = "無法開啟虛擬顯示器。請檢視鏡像記錄。";
+
+/* Connection method and USB setup */
+/* ko: 연결 방식 */
+"Connection method" = "連線方式";
+/* ko: USB 다시 설정… */
+"Set Up USB Again…" = "重新設定 USB…";
+/* ko: 연결이 끊기면 USB 케이블을 다시 꽂으세요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요. */
+"If it disconnects, plug the USB cable back in. A gray plus means connected, red means disconnected." = "如果連線中斷，請重新插上 USB 傳輸線。加號為灰色表示已連線，紅色表示已中斷。";
+/* ko: 휴대폰 연결 방식을 선택하세요 */
+"Choose how to connect your phone" = "選擇手機的連線方式";
+/* ko: Wi-Fi */
+"Wi-Fi" = "Wi-Fi";
+/* ko: 같은 Wi-Fi에서 QR 코드 또는 페어링 코드로 연결하세요. */
+"Pair using a QR code or pairing code on the same Wi-Fi." = "連上同一個 Wi-Fi 後，使用 QR code 或配對碼配對。";
+/* ko: USB */
+"USB" = "USB";
+/* ko: USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요. */
+"Connect with a USB data cable. No Wi-Fi needed." = "使用可傳輸資料的 USB 傳輸線連接，不需要 Wi-Fi。";
+/* ko: 휴대폰 연결 */
+"Connect phone" = "連接手機";
+/* ko: USB로 휴대폰을 연결하세요 */
+"Connect your phone via USB" = "透過 USB 連接手機";
+/* ko: USB 데이터 케이블로 휴대폰을 이 Mac에 연결하세요. */
+"Plug your phone into this Mac with a USB data cable." = "使用 USB 傳輸線將手機連接到這台 Mac。";
+/* ko: 휴대폰의 설정 › 개발자 옵션에서 USB 디버깅을 켜세요. */
+"On the phone, enable USB debugging in Settings › Developer options." = "在手機的「設定」›「開發人員選項」中開啟 USB 偵錯。";
+/* ko: 휴대폰을 잠금 해제하고, 메시지가 표시되면 USB 디버깅을 허용하세요. */
+"Unlock the phone and allow USB debugging when asked." = "解鎖手機，並在出現提示時允許 USB 偵錯。";
+/* ko: USB 휴대폰을 기다리는 중… */
+"Waiting for a USB phone…" = "正在等待透過 USB 連接的手機…";
+/* ko: 계속하려면 휴대폰에서 USB 디버깅을 허용하세요. */
+"Allow USB debugging on your phone to continue." = "請在手機上允許 USB 偵錯以繼續。";
+/* ko: 연결할 휴대폰을 선택하세요. */
+"Choose a phone to connect." = "請選擇要連線的手機。";
+/* ko: USB 휴대폰을 찾았어요. 연결을 눌러 계속하세요. */
+"USB phone detected. Click Connect to continue." = "已偵測到透過 USB 連接的手機。按一下「連線」以繼續。";
+/* ko: USB 디버깅을 사용할 수 없어요. 케이블과 휴대폰의 개발자 옵션을 확인하세요. */
+"USB debugging unavailable. Check the cable and the phone’s Developer options." = "USB 偵錯無法使用。請檢查傳輸線與手機的「開發人員選項」。";
+/* ko: USB 기기 */
+"USB device" = "USB 裝置";
+/* ko: 이 휴대폰은 USB로 연결되어 있어요. */
+"This phone is connected over USB." = "這支手機已透過 USB 連線。";
+/* ko: 데이터 케이블로 이 휴대폰을 연결하고 USB 디버깅을 켜 주세요. */
+"Connect this phone by USB with a data cable and turn on USB debugging." = "使用 USB 傳輸線連接這支手機，並開啟 USB 偵錯。";
+/* ko: 휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요. */
+"Unlock the phone and allow USB debugging on it." = "請解鎖手機，並在手機上允許 USB 偵錯。";
+/* ko: 관리되는 ADB 서버에서 USB 기기를 읽지 못했어요. */
+"Couldn't read USB devices from the managed ADB server." = "無法從 Phone Plus 管理的 ADB 伺服器讀取 USB 裝置資訊。";
+"The USB connection was lost. Reconnect the cable and try again." = "USB 連線已中斷。請重新插上傳輸線後再試一次。";
+/* ko: 다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요. */
+"A different phone was connected. Try again with the original phone." = "已連接另一支手機。請使用原本的手機再試一次。";

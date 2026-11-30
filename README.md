@@ -2,7 +2,7 @@
 
 <img src="assets/icon.png" width="128" height="128" alt="Phone Plus 应用图标">
 
-**在 Mac 上重新连接 Android 无线调试，并用 scrcpy 投屏和操控手机。**
+**通过 Wi‑Fi 或 USB 将 Android 手机连接到 Mac，并用 scrcpy 投屏和操控手机。**
 
 [快速开始](#快速开始) · [排障指南](docs/TROUBLESHOOTING.md) · [项目计划](docs/PLAN.md) · [验证基线](docs/BASELINE.md)
 
@@ -10,9 +10,10 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 
 ## 目前可用
 
-- **无线配对与重连**：需要手机具备 Android 11 起提供的无线调试功能；这不是已验证的 Android 版本范围。应用默认显示配对二维码，也可在配对界面切换到配对码。菜单栏提供连接状态、手动重连、IP 与端口复制和诊断。
-- **屏幕镜像**：通过 [scrcpy](https://github.com/Genymobile/scrcpy) 无线投屏和操作手机。启动镜像时如已断连，应用会先尝试重连。保留既有的码率档位、声音、窗口置顶、关闭手机屏幕和录制选项。
-- **多手机设置**：在菜单栏的「设置…」中添加、切换、重连或移除手机。每部手机有独立的镜像配置，浏览配置不会改变连接；Phone Plus 同一时间只连接一部手机。安装和配对只在需要时打开向导。
+- **Wi‑Fi 配对与重连**：需要手机具备 Android 11 起提供的无线调试功能；这不是已验证的 Android 版本范围。可以用二维码或配对码配对。菜单栏提供连接状态、手动重连、IP 与端口复制和诊断。
+- **USB 连接**：使用支持数据传输的 USB 线，开启手机的 USB 调试并在手机上授权这台 Mac。无需 Wi‑Fi、无线配对或 macOS 本地网络权限。
+- **屏幕镜像**：通过 [scrcpy](https://github.com/Genymobile/scrcpy) 经 Wi‑Fi 或 USB 投屏和操作手机。启动镜像时如已断连，应用会先尝试重连。保留既有的码率档位、声音、窗口置顶、关闭手机屏幕和录制选项。
+- **多手机设置**：在菜单栏的「设置…」中添加、切换、重连或移除手机。每个手机配置有独立的镜像设置；同一部手机可分别保存 Wi‑Fi 和 USB 配置。浏览配置不会改变连接；Phone Plus 同一时间只使用一个手机配置。安装和添加手机时，应用会按需打开向导。
 - **投屏应用**：在已连接手机的「投屏应用」中搜索并添加应用，设置显示名和顺序，然后从菜单栏或 Finder 启动独立投屏窗口。添加时会自动在 `~/Applications/Phone Plus` 生成轻量的 macOS `.app` 快捷方式；应用仍在手机上运行。详见[添加和打开投屏应用](#添加和打开投屏应用)。
 
 **尚未完成**：分辨率、帧率和编码器的高级配置。应用内更新检查和自动更新暂时禁用。
@@ -20,9 +21,10 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 ## 快速开始
 
 1. 从 [0xlic/phone-plus](https://github.com/0xlic/phone-plus) 的[发布页](https://github.com/0xlic/phone-plus/releases)获取构建产物（如有），或[从源码构建](#从源码构建)。打开 `Phone Plus.app`，按向导安装到 `/Applications`。
-2. 当 macOS 提示时允许访问本地网络；如果曾拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」开启。应用只在 `/Applications` 中运行时进行配对、连接和镜像。
-3. 将 Mac 和手机连到同一 Wi‑Fi。在手机上打开「设置 → 开发者选项 → 无线调试」，选择「使用配对码配对设备」。在应用配对窗口点「改用配对码」，填入手机弹窗显示的 IP:端口和六位配对码。这是推荐的方式，无需打开终端。也可以在手机上选择「使用二维码配对设备」，扫描应用默认显示的二维码。
-4. 要投屏，确认已安装 scrcpy，然后点击菜单栏中的 Phone Plus 图标，在卡片中点击「投屏」。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
+2. 在向导的「连接方式」页面选择 **Wi‑Fi** 或 **USB**。应用只在 `/Applications` 中运行时进行配对、连接和镜像。
+   - **Wi‑Fi**：将 Mac 和手机连到同一 Wi‑Fi。当 macOS 提示时允许访问本地网络；如果曾拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」开启。在手机上打开「设置 → 开发者选项 → 无线调试」，选择「使用二维码配对设备」并扫描应用中的二维码；也可在双方切换到配对码方式，再将手机弹窗显示的 IP:端口和六位配对码填入应用。
+   - **USB**：用支持数据传输的 USB 线将手机接到 Mac，在手机上打开「设置 → 开发者选项 → USB 调试」。解锁手机，在「允许 USB 调试吗？」提示中授权这台 Mac。向导检测到手机后，点「连接」。USB 不需要 Wi‑Fi、无线调试或 macOS 本地网络权限；拔线后，重新插上数据线即可再次连接。
+3. 要投屏，确认已安装 scrcpy，然后点击菜单栏中的 Phone Plus 图标，在卡片中点击「投屏」。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
 
 > Phone Plus 沿用用户级 ADB 密钥，但使用独立的本机 ADB 服务（`5038`），不会停止 Android Studio 或终端在默认端口 `5037` 启动的 ADB 服务。
 
@@ -34,14 +36,14 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 
 ### 手动添加 Android 应用图标
 
-需要已安装新版 Phone Plus 并配对手机，以及支持 `--new-display` 和 `--start-app` 的 scrcpy（3.0 或更新版）。准备要启动的 Android **包名**、图标显示名，以及该应用的正方形 PNG（建议 512 × 512 或以上）或 ICNS。这个手动安装工具不读取手机图标；要从手机枚举应用，请使用「设置… → 投屏应用」。
+需要已安装新版 Phone Plus 并通过 Wi‑Fi 或 USB 添加手机，以及支持 `--new-display` 和 `--start-app` 的 scrcpy（3.0 或更新版）。准备要启动的 Android **包名**、图标显示名，以及该应用的正方形 PNG（建议 512 × 512 或以上）或 ICNS。这个手动安装工具不读取手机图标；要从手机枚举应用，请使用「设置… → 投屏应用」。
 
 ```bash
 helper="/Applications/Phone Plus.app/Contents/Helpers/phone-plus-native-installer"
 "$helper" install --package com.example.android --name '示例应用' --icon "$HOME/Pictures/example.png"
 ```
 
-把示例包名、名称和图标路径换成自己的。在 Finder 的「应用程序 → Phone Plus」中打开生成的「示例应用」。即使 Phone Plus 未启动，图标也会先打开它，再通过已配对设备的无线连接启动指定应用的虚拟显示器窗口。实际能否启动和并行运行取决于手机与应用对虚拟显示器的支持。
+把示例包名、名称和图标路径换成自己的。在 Finder 的「应用程序 → Phone Plus」中打开生成的「示例应用」。即使 Phone Plus 未启动，图标也会先打开它，再通过该手机保存的连接方式（Wi‑Fi 或 USB）启动指定应用的虚拟显示器窗口。实际能否启动和并行运行取决于手机与应用对虚拟显示器的支持。
 
 用同一包名和名称再次安装可更新图标；改名时先移除旧名称对应的快捷方式，再以新名称安装。移除只删除 Mac 上的 `.app`，不会卸载手机应用：
 
@@ -67,7 +69,9 @@ helper="/Applications/Phone Plus.app/Contents/Helpers/phone-plus-native-installe
 
 产物为 `dist/Phone Plus.app`。首次打开后按安装向导继续；不要把构建目录中的副本用于本地网络权限验证。本地构建如果使用临时签名，重新构建后 macOS 可能再次要求授权。
 
-本地构建后可运行 `./mac/test_native_launchers.sh`，在临时目录验证快捷方式安装、更新、移除和签名；该测试不会启动 adb 或修改 `/Applications`。真机验收时，可退出 Phone Plus 后从 Finder 首次点击快捷方式，再添加另一个应用验证两个窗口独立开关，并在手机主屏幕上操作其他应用。
+本地可运行 `python3 tools/i18n.py check` 检查翻译、`bash mac/test_phone_profiles.sh` 验证手机配置逻辑；构建后运行 `./mac/test_native_launchers.sh` 验证快捷方式安装、更新、移除和签名。快捷方式测试不会启动 adb 或修改 `/Applications`。
+
+真机验收时，可在未授予本地网络权限、未连接 Wi‑Fi 的情况下选择 USB，确认授权前无法连接、授权后可投屏，并验证拔线、重新插线和重连。另用 Wi‑Fi 验证二维码、配对码和重连。测试快捷方式时，可退出 Phone Plus 后从 Finder 首次点击快捷方式，再添加另一个应用，验证两个窗口可独立开关且不影响手机主屏幕操作。
 
 从早期的 `phone-plus.app` 升级时，请退出旧版，先在 Finder 的「应用程序」中将旧应用包移到废纸篓，再安装 `Phone Plus.app`。不要清理设置、应用支持目录或 ADB 密钥；应用身份未变，已有设置和手机授权会保留。
 

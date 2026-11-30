@@ -15,6 +15,8 @@ struct PhoneProfilesTests {
         let store = PhoneStore(defaults: defaults)
         let primary = store.phones[0]
         precondition(store.activeID == primary.id && primary.mirror.quality == .high)
+        precondition(primary.transport == .wireless && primary.usbSerial == nil)
+        testSavedTransport()
         let backup = PhoneProfile(name: "Backup", model: "Pixel")
         store.add(backup)
         let app = ProjectionApp(package: "com.example.app", name: "Example")
@@ -56,10 +58,82 @@ struct PhoneProfilesTests {
         for invalid in [launch + "&extra=1", launch + "&profile=no", bound + "&extra=1", bound + "#foo", bound + "&profile=" + primary.id.uuidString] {
             precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
         }
+        testUSBTransport()
+        testSetupRoutes()
         testAndroidAppIcons()
         testCastAvailability()
         testLatencyProbe()
-        print("Phone profiles, migration, catalog, app routing, icon transfer and menu tests passed")
+        print("Phone profiles, migration, USB and wizard routes, catalog, app routing, icon transfer and menu tests passed")
+    }
+
+    private static func testSavedTransport() {
+        let suite = "PhonePlusTests.USB.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = PhoneProfile(name: "Wireless phone", model: "Pixel", hardwareSerial: "H123", address: "192.0.2.2:35845")
+        let encoded = try! JSONEncoder().encode(legacy)
+        var oldProfile = (try! JSONSerialization.jsonObject(with: encoded)) as! [String: Any]
+        oldProfile.removeValue(forKey: "transport")
+        defaults.set(try! JSONSerialization.data(withJSONObject: ["activeID": legacy.id.uuidString, "paused": false, "phones": [oldProfile]]), forKey: "phoneProfiles.v1")
+        let store = PhoneStore(defaults: defaults)
+        precondition(store.phone(legacy.id)?.transport == .wireless && store.phone(legacy.id)?.address == legacy.address)
+        let wired = PhoneProfile(name: "USB phone", model: "Pixel", hardwareSerial: "H123", transport: .usb, usbSerial: "CableSerial123")
+        store.add(wired)
+        store.select(wired.id, paused: true)
+        let restored = PhoneStore(defaults: defaults)
+        precondition(restored.activeID == wired.id && restored.paused && restored.phones.count == 2)
+        precondition(restored.phone(wired.id)?.transport == .usb && restored.phone(wired.id)?.usbSerial == "CableSerial123")
+        precondition(restored.phone(wired.id)?.address == nil && restored.phone(wired.id)?.service == nil)
+        precondition(restored.phone(legacy.id)?.transport == .wireless)
+    }
+
+    private static func testUSBTransport() {
+        let fixture = """
+        adb warning before the listing
+        List of devices attached
+        ABC123                  device usb:336592896X product:husky model:Pixel_8_Pro device:husky transport_id:4
+        DEF987                  unauthorized usb:2-1.3 transport_id:5
+        QRS555                  offline usb:2-1.5 transport_id:9
+        adb-X._adb-tls-connect._tcp   device product:husky model:Pixel_8_Pro transport_id:6
+        192.0.2.7:5555          unauthorized transport_id:7
+        emulator-5554           device model:sdk_gphone64_arm64 transport_id:8
+        lab.example:5555        device transport_id:10
+        duplicated              device usb:3-4 transport_id:11
+        duplicated              device transport_id:12
+        (no serial number)      device usb:3-5 transport_id:13
+        """
+        let devices = Device.parseADBListing(fixture.replacingOccurrences(of: "\n", with: "\r\n"))!
+        let usb = Reviver.usbDevices(in: devices)
+        precondition(usb.map(\.serial) == ["ABC123", "DEF987", "QRS555"])
+        precondition(usb.map(\.state) == ["device", "unauthorized", "offline"])
+        precondition(usb.first?.model == "Pixel-8-Pro" && usb.first?.transportID == "4")
+        precondition(devices.filter(\.isWireless).map(\.serial) == ["adb-X._adb-tls-connect._tcp", "192.0.2.7:5555"])
+        precondition(Reviver.usbDevice(serial: "emulator-5554", in: devices) == nil)
+        precondition(Reviver.usbDevice(serial: "duplicated", in: devices) == nil)
+        precondition(Reviver.usbDevice(serial: "DEF987", in: devices)?.state == "unauthorized")
+        let attached = Reviver.usbDevice(serial: "ABC123", in: devices)!
+        precondition(Reviver.usbDevice(serial: attached.serial, in: devices.filter { $0.serial != attached.serial }) == nil)
+        let reattached = Device(serial: attached.serial, state: "device", usbPath: "2-3.1", transportID: "21")
+        precondition(Reviver.usbDevice(serial: attached.serial, in: [reattached])?.transportID == "21")
+        precondition(!attached.isSameConnection(as: reattached), "Replug retains profile identity, not the old ADB session")
+        precondition(Device.parseADBListing("List of devices attached")?.isEmpty == true)
+        precondition(Device.parseADBListing("could not connect to server") == nil)
+    }
+
+    private static func testSetupRoutes() {
+        let reviver = Reviver()
+        let wizard = SetupModel(reviver: reviver, startAt: .method, requirePair: true)
+        wizard.skipped = [.adb, .install]
+        wizard.transport = .usb
+        wizard.next()
+        precondition(wizard.step == .pair && !wizard.visibleSteps.contains(.network))
+        wizard.back()
+        precondition(wizard.step == .method)
+        wizard.transport = .wireless
+        wizard.next()
+        precondition(wizard.step == .network)
+        let repair = SetupModel(reviver: reviver, requirePair: true, transport: .usb, lockTransport: true)
+        precondition(!repair.visibleSteps.contains(.method) && !repair.visibleSteps.contains(.network))
     }
 
     private static func testAndroidAppIcons() {

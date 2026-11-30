@@ -22,6 +22,8 @@ struct ProjectionApp: Identifiable, Hashable, Codable {
     var id: String { package }
 }
 
+enum PhoneTransport: String, Codable { case wireless, usb }
+
 struct PhoneProfile: Identifiable, Codable {
     var id = UUID()
     var name: String
@@ -29,8 +31,27 @@ struct PhoneProfile: Identifiable, Codable {
     var service: String? = nil
     var hardwareSerial: String? = nil
     var address: String? = nil
+    var transport: PhoneTransport = .wireless
+    var usbSerial: String? = nil
     var mirror = MirrorPreferences()
     var apps: [ProjectionApp] = []
+}
+
+extension PhoneProfile {
+    // Earlier versions saved only wireless profiles without a transport field.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        model = try values.decode(String.self, forKey: .model)
+        service = try values.decodeIfPresent(String.self, forKey: .service)
+        hardwareSerial = try values.decodeIfPresent(String.self, forKey: .hardwareSerial)
+        address = try values.decodeIfPresent(String.self, forKey: .address)
+        transport = try values.decodeIfPresent(PhoneTransport.self, forKey: .transport) ?? .wireless
+        usbSerial = try values.decodeIfPresent(String.self, forKey: .usbSerial)
+        mirror = try values.decode(MirrorPreferences.self, forKey: .mirror)
+        apps = try values.decode([ProjectionApp].self, forKey: .apps)
+    }
 }
 
 // All published state and writes are owned by the main thread. Save the list,

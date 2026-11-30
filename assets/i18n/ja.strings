@@ -106,8 +106,8 @@
 "Pair phone" = "スマホのペア設定";
 /* ko: 완료 */
 "Done" = "完了";
-/* ko: 무선 ADB 자동 재연결 */
-"Auto-reconnect" = "ワイヤレス ADB 自動再接続";
+/* ko: ADB 자동 재연결 */
+"Auto-reconnect" = "ADB の自動再接続";
 /* ko: 이미 있는 단계는 건너뜁니다 */
 "Steps already done are skipped" = "完了済みのステップはスキップします";
 /* ko: 건너뜀 */
@@ -136,8 +136,8 @@
 "Install the app" = "アプリをインストールします";
 /* ko: 자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요. */
 "Change launch at login, or add screen mirroring (scrcpy)." = "ログイン時の自動起動を変更したり、画面ミラーリング (scrcpy) を追加でインストールしたりできます。";
-/* ko: 설치하면 메뉴 막대에 머물면서 무선 연결이 끊기면 바로 다시 붙여요. */
-"It stays in the menu bar and reconnects as soon as wireless debugging drops." = "メニューバーに常駐し、ワイヤレス デバッグが切れるとすぐに再接続します。";
+/* ko: 설치 후 메뉴 막대에서 휴대폰에 다시 연결할 수 있어요. */
+"The app stays in the menu bar, ready to reconnect your phone." = "アプリはメニューバーに常駐し、そこからスマートフォンに再接続できます。";
 /* ko: 설치 위치 */
 "Location" = "インストール先";
 /* ko: 응용 프로그램 폴더 · 이미 설치됨 */
@@ -648,3 +648,59 @@
 "scrcpy exited. See the mirroring log." = "scrcpy が終了しました。ミラーリングのログを確認してください。";
 /* ko: {0} 다시 페어링… */
 "Pair {0} again…" = "{0} をもう一度ペア設定…";
+
+/* ko: 휴대폰에 앱이 없거나 실행할 수 없어요. */
+"The app is missing or cannot be launched on the phone." = "スマートフォンにアプリがないか、起動できません。";
+/* ko: 가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요. */
+"The virtual display was not ready. See the mirroring log." = "仮想ディスプレイを開けませんでした。ミラーリングのログを確認してください。";
+
+/* Connection method and USB setup */
+/* ko: 연결 방식 */
+"Connection method" = "接続方法";
+/* ko: USB 다시 설정… */
+"Set Up USB Again…" = "USB を再設定…";
+/* ko: 연결이 끊기면 USB 케이블을 다시 꽂으세요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요. */
+"If it disconnects, plug the USB cable back in. A gray plus means connected, red means disconnected." = "接続が切れたら、USB ケーブルを接続し直してください。プラスの表示は灰色が接続中、赤色が未接続です。";
+/* ko: 휴대폰 연결 방식을 선택하세요 */
+"Choose how to connect your phone" = "スマートフォンの接続方法を選択してください";
+/* ko: Wi-Fi */
+"Wi-Fi" = "Wi-Fi";
+/* ko: 같은 Wi-Fi에서 QR 코드 또는 페어링 코드로 연결하세요. */
+"Pair using a QR code or pairing code on the same Wi-Fi." = "同じ Wi-Fi に接続し、QR コードまたはペア設定コードでペア設定します。";
+/* ko: USB */
+"USB" = "USB";
+/* ko: USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요. */
+"Connect with a USB data cable. No Wi-Fi needed." = "データ転送対応の USB ケーブルで接続します。Wi-Fi は不要です。";
+/* ko: 휴대폰 연결 */
+"Connect phone" = "スマートフォンを接続";
+/* ko: USB로 휴대폰을 연결하세요 */
+"Connect your phone via USB" = "スマートフォンを USB で接続";
+/* ko: USB 데이터 케이블로 휴대폰을 이 Mac에 연결하세요. */
+"Plug your phone into this Mac with a USB data cable." = "データ転送対応の USB ケーブルでスマートフォンをこの Mac に接続してください。";
+/* ko: 휴대폰의 설정 › 개발자 옵션에서 USB 디버깅을 켜세요. */
+"On the phone, enable USB debugging in Settings › Developer options." = "スマートフォンの「設定」›「開発者向けオプション」で「USB デバッグ」を有効にしてください。";
+/* ko: 휴대폰을 잠금 해제하고, 메시지가 표시되면 USB 디버깅을 허용하세요. */
+"Unlock the phone and allow USB debugging when asked." = "スマートフォンのロックを解除し、確認画面が表示されたら USB デバッグを許可してください。";
+/* ko: USB 휴대폰을 기다리는 중… */
+"Waiting for a USB phone…" = "USB 接続のスマートフォンを待っています…";
+/* ko: 계속하려면 휴대폰에서 USB 디버깅을 허용하세요. */
+"Allow USB debugging on your phone to continue." = "続けるにはスマートフォンで USB デバッグを許可してください。";
+/* ko: 연결할 휴대폰을 선택하세요. */
+"Choose a phone to connect." = "接続するスマートフォンを選択してください。";
+/* ko: USB 휴대폰을 찾았어요. 연결을 눌러 계속하세요. */
+"USB phone detected. Click Connect to continue." = "USB 接続のスマートフォンを検出しました。「接続」をクリックして続けてください。";
+/* ko: USB 디버깅을 사용할 수 없어요. 케이블과 휴대폰의 개발자 옵션을 확인하세요. */
+"USB debugging unavailable. Check the cable and the phone’s Developer options." = "USB デバッグを利用できません。ケーブルとスマートフォンの「開発者向けオプション」を確認してください。";
+/* ko: USB 기기 */
+"USB device" = "USB デバイス";
+/* ko: 이 휴대폰은 USB로 연결되어 있어요. */
+"This phone is connected over USB." = "このスマートフォンは USB で接続されています。";
+/* ko: 데이터 케이블로 이 휴대폰을 연결하고 USB 디버깅을 켜 주세요. */
+"Connect this phone by USB with a data cable and turn on USB debugging." = "データ転送対応の USB ケーブルでこのスマートフォンを接続し、USB デバッグを有効にしてください。";
+/* ko: 휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요. */
+"Unlock the phone and allow USB debugging on it." = "スマートフォンのロックを解除し、そのスマートフォンで USB デバッグを許可してください。";
+/* ko: 관리되는 ADB 서버에서 USB 기기를 읽지 못했어요. */
+"Couldn't read USB devices from the managed ADB server." = "Phone Plus の ADB サーバーから USB デバイスの情報を取得できませんでした。";
+"The USB connection was lost. Reconnect the cable and try again." = "USB 接続が切れました。ケーブルを接続し直してもう一度お試しください。";
+/* ko: 다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요. */
+"A different phone was connected. Try again with the original phone." = "別のスマートフォンが接続されました。元のスマートフォンでもう一度お試しください。";
