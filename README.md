@@ -14,7 +14,9 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 - **屏幕镜像**：通过 [scrcpy](https://github.com/Genymobile/scrcpy) 无线投屏和操作手机。启动镜像时如已断连，应用会先尝试重连。保留既有的码率档位、声音、窗口置顶、关闭手机屏幕和录制选项。
 - **安装向导**：可安装 Google 官方 Android SDK Platform-Tools（ADB），并在已有 Homebrew 时选择同时安装 scrcpy。
 
-**尚未完成**：高清镜像配置、启动器、多窗口。现有镜像码率档位不等于新的高清配置。应用内更新检查和自动更新暂时禁用。
+- **Android 应用快捷方式（预览）**：手动把选定应用安装成 macOS 原生 `.app` 图标，点击后由 Phone Plus 在 Android 虚拟显示器上启动该应用。不会扫描手机里的应用，也不会监听安装或更新。
+
+**尚未完成**：高清镜像配置、快捷方式管理界面。现有镜像码率档位不等于新的高清配置。应用内更新检查和自动更新暂时禁用。
 
 ## 快速开始
 
@@ -24,6 +26,25 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 4. 要投屏，确认已安装 scrcpy，然后在菜单栏选择「开始屏幕镜像」或从应用菜单按 `⌘M`。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
 
 > Phone Plus 沿用用户级 ADB 密钥，并保留通过默认端口 `5037` 恢复 ADB 服务的行为。请勿同时运行上游应用或让其他工具反复启动不同版本的 ADB 服务，以免互相替换服务并引发断连。
+
+## 手动添加 Android 应用图标
+
+需要已安装新版 Phone Plus 并配对手机，以及支持 `--new-display` 和 `--start-app` 的 scrcpy（3.0 或更新版）。准备要启动的 Android **包名**、图标显示名，以及该应用的正方形 PNG（建议 512 × 512 或以上）或 ICNS。Phone Plus 不从手机自动读取图标或枚举应用。
+
+```bash
+helper="/Applications/Phone Plus.app/Contents/Helpers/phone-plus-native-installer"
+"$helper" install --package com.example.android --name '示例应用' --icon "$HOME/Pictures/example.png"
+```
+
+把示例包名、名称和图标路径换成自己的。在 Finder 的「应用程序 → Phone Plus」中打开生成的「示例应用」。即使 Phone Plus 未启动，图标也会先打开它，再通过已配对设备的无线连接启动指定应用的虚拟显示器窗口。实际能否启动和并行运行取决于手机与应用对虚拟显示器的支持。
+
+用同一包名和名称再次安装可更新图标；改名时先移除旧名称对应的快捷方式，再以新名称安装。移除只删除 Mac 上的 `.app`，不会卸载手机应用：
+
+```bash
+"$helper" remove --package com.example.android --name '示例应用'
+```
+
+如当前用户无法写入 `/Applications`，可在安装和移除命令后加 `--directory "$HOME/Applications/Phone Plus"`。这只改变快捷方式的存放位置，Phone Plus 主应用仍按快速开始安装到 `/Applications`。
 
 ## 截图
 
@@ -40,6 +61,8 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 ```
 
 产物为 `dist/Phone Plus.app`。首次打开后按安装向导继续；不要把构建目录中的副本用于本地网络权限验证。本地构建如果使用临时签名，重新构建后 macOS 可能再次要求授权。
+
+本地构建后可运行 `./mac/test_native_launchers.sh`，在临时目录验证快捷方式安装、更新、移除和签名；该测试不会启动 adb 或修改 `/Applications`。真机验收时，可退出 Phone Plus 后从 Finder 首次点击快捷方式，再添加另一个应用验证两个窗口独立开关，并在手机主屏幕上操作其他应用。
 
 从早期的 `phone-plus.app` 升级时，请退出旧版，先在 Finder 的「应用程序」中将旧应用包移到废纸篓，再安装 `Phone Plus.app`。不要清理设置、应用支持目录或 ADB 密钥；应用身份未变，已有设置和手机授权会保留。
 

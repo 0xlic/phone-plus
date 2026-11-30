@@ -10,15 +10,22 @@ APP="$ROOT/dist/$NAME.app"
 BUNDLE_ID="io.github.0xlic.phone-plus"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+HELPERS="$APP/Contents/Helpers"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$HELPERS"
 # Universal (Apple silicon + Intel)
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/phone-plus-build.XXXXXXXX")"
+trap 'if [[ "$TMP" == /*/phone-plus-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
 for arch in arm64 x86_64; do
-    swiftc -O -swift-version 5 -target $arch-apple-macos13 \
+    swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
         "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" -o "$TMP/$arch"
+    swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
+        "$ROOT/mac/NativeLauncher/Installer.swift" -o "$TMP/installer-$arch"
+    swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
+        "$ROOT/mac/NativeLauncher/Launcher.swift" -o "$TMP/launcher-$arch"
 done
 lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE"
-rm -rf "$TMP"
+lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/phone-plus-native-installer"
+lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/phone-plus-native-launcher"
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
 cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-waves.png" "$APP/Contents/Resources/"
@@ -74,10 +81,16 @@ done
 
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')}"
 if [ -n "$SIGN_ID" ]; then
+    for helper in "$HELPERS/phone-plus-native-installer" "$HELPERS/phone-plus-native-launcher"; do
+        codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
+    done
     codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP" 2>/dev/null \
         || codesign --force --options runtime --sign "$SIGN_ID" "$APP"
     echo "서명: $SIGN_ID"
 else
+    for helper in "$HELPERS/phone-plus-native-installer" "$HELPERS/phone-plus-native-launcher"; do
+        codesign --force -s - "$helper"
+    done
     codesign --force -s - --identifier "$BUNDLE_ID" "$APP"
     echo "서명: ad-hoc (Developer ID 없음)"
 fi
