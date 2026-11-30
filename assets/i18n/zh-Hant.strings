@@ -206,6 +206,8 @@
 "Close" = "關閉";
 /* ko:  설정 */
 " Settings" = " 設定";
+/* ko: 연결 마법사 —  */
+"Connection Wizard — " = "連線精靈 — ";
 /* ko: 휴대폰 페어링 —  */
 "Pair phone — " = "配對手機 — ";
 /* ko: 다시 시도 */

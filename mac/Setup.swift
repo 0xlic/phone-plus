@@ -1160,7 +1160,7 @@ func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, requireP
     let m = SetupModel(reviver: reviver, startAt: startAt, requirePair: requirePair, transport: transport, lockTransport: lockTransport)
     m.onAdbReady = onAdbReady
     m.onPaired = onPaired
-    let w = hostWindow(SetupView(m: m), title: appName + L(" 설정", " Settings")) { m.cancel(whenIdle: onClose) }
+    let w = hostWindow(SetupView(m: m), title: L("연결 마법사 — ", "Connection Wizard — ") + appName) { m.cancel(whenIdle: onClose) }
     m.close = { [weak w] in w?.close() }
     return w
 }

@@ -1188,10 +1188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard !accepting else { return }
             self.queue.async {
                 if pair { self.reviver.disconnect() }
-                DispatchQueue.main.async {
-                    self.finishWork()
-                    self.showPhoneSettings()
-                }
+                DispatchQueue.main.async { self.finishWork() }
             }
         })
         NSApp.activate(ignoringOtherApps: true)
@@ -1202,16 +1199,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let repair {
             connectionFailure(repair, previous: nil, message: message, notify: false, denied: false, auth: false)
             settingsModel.requestedSelection = repair
-        } else {
-            AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
         }
+        AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
         finishPairingWindow()
     }
 
     private func finishPairingWindow() {
         setupWindow?.close()
         finishWork()
-        showPhoneSettings()
     }
 
     private func loadCatalog(_ id: UUID, refresh: Bool, done: @escaping (Result<[ProjectionApp], Error>) -> Void) {
