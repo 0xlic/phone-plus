@@ -53,10 +53,17 @@ final class ScreenMirror {
 
     private final class Session {
         let process = Process()
+        let serial: String
+        let forwardsAudio: Bool
         var stopRequested = false
         var recording = false
         var startupFinished: (() -> Void)?
         var partialLine = Data()
+
+        init(serial: String, forwardsAudio: Bool) {
+            self.serial = serial
+            self.forwardsAudio = forwardsAudio
+        }
     }
 
     // Session state and callbacks belong to the main queue.
@@ -208,10 +215,14 @@ final class ScreenMirror {
         }
         var args = ["-s", serial, "--video-bit-rate=\(preferences.quality.rawValue)", "--window-title=\(title)"]
         if preferences.alwaysOnTop { args.append("--always-on-top") }
+        // scrcpy captures device-wide audio, not just the audio of a virtual display.
+        let forwardsAudio = preferences.audio && !sessions.values.contains {
+            $0.serial == serial && $0.forwardsAudio && $0.process.isRunning
+        }
+        if !forwardsAudio { args.append("--no-audio") }
         switch target {
         case .screen:
             args += ["--stay-awake", "--keyboard=uhid"]   // HID 키보드: 한글 입력 호환
-            if !preferences.audio { args.append("--no-audio") }
             if preferences.turnScreenOff { args.append("--turn-screen-off") }
             if preferences.record {
                 let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
@@ -219,13 +230,12 @@ final class ScreenMirror {
                 args.append("--record=\(file.path)")
             }
         case .app(let package):
-            // Audio capture and display power are device-wide. Do not compete with screen mirroring.
             // The default SDK keyboard targets this virtual display, unlike UHID on older Android releases.
             // Keep the wallpaper service off the virtual display; it can disrupt the phone's home wallpaper.
-            args += ["--new-display", "--no-vd-system-decorations", "--start-app=\(package)", "--no-audio", "--no-power-on"]
+            args += ["--new-display", "--no-vd-system-decorations", "--start-app=\(package)", "--no-power-on"]
         }
 
-        let session = Session()
+        let session = Session(serial: serial, forwardsAudio: forwardsAudio)
         session.recording = target == .screen && preferences.record
         session.startupFinished = onStartupFinished
         let p = session.process

@@ -62,6 +62,7 @@ struct PhoneProfilesTests {
         testUSBTransport()
         testSetupRoutes()
         testAndroidAppIcons()
+        testMirrorAudio()
         testCastAvailability()
         testLatencyProbe()
         print("Phone profiles, migration, USB and wizard routes, catalog, app routing, icon transfer and menu tests passed")
@@ -291,6 +292,61 @@ struct PhoneProfilesTests {
         }
     }
 
+    private static func testMirrorAudio() {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("phone-plus-audio-tests-\(UUID())")
+        try! files.createDirectory(at: root, withIntermediateDirectories: false)
+        let mirror = ScreenMirror()
+        defer {
+            mirror.stopAll()
+            try? files.removeItem(at: root)
+        }
+        let fake = root.appendingPathComponent("fake-scrcpy")
+        try! #"""
+        #!/bin/sh
+        for arg do
+            case "$arg" in --window-title=*) receipt=${arg#*=} ;; esac
+        done
+        printf '%s\n' "$@" > "$receipt.tmp"
+        /bin/mv "$receipt.tmp" "$receipt"
+        exec /bin/sleep 30
+        """#.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        func check(_ target: ScreenMirror.Target, _ name: String, audio: Bool, expected: Bool, serial: String = "phone") {
+            let receipt = root.appendingPathComponent(name)
+            let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: serial,
+                                      title: receipt.path, preferences: MirrorPreferences(audio: audio)) {}
+            precondition(result.ok, result.message)
+            wait("Timed out waiting for scrcpy arguments") { files.fileExists(atPath: receipt.path) }
+            let args = try! String(contentsOf: receipt, encoding: .utf8).split(separator: "\n")
+            precondition(args.filter { $0 == "--no-audio" }.count == (expected ? 0 : 1), name)
+            if case .app(let package) = target {
+                precondition(args.contains("--new-display") && args.contains("--start-app=\(package)") && args.contains("--no-power-on"), name)
+            }
+        }
+        func close(_ target: ScreenMirror.Target) {
+            var exited = false
+            mirror.onExit = { ended, _, _ in if ended == target { exited = true } }
+            mirror.stop(target)
+            wait("Timed out waiting for scrcpy to stop") { exited }
+            mirror.onExit = { _, _, _ in }
+        }
+
+        let app = ScreenMirror.Target.app("com.example.audio")
+        check(.screen, "screen-off", audio: false, expected: false)
+        check(app, "app-off", audio: false, expected: false)
+        close(app)
+        check(app, "app-on", audio: true, expected: true)
+        close(.screen)
+        check(.screen, "screen-shares-app-audio", audio: true, expected: false)
+        check(.app("com.example.other"), "other-phone", audio: true, expected: true, serial: "another-phone")
+        close(app)
+        close(.screen)
+        check(.screen, "screen-on", audio: true, expected: true)
+        check(app, "app-shares-screen-audio", audio: true, expected: false)
+    }
+
     private static func testCastAvailability() {
         let model = PanelModel(mirror: ScreenMirror())
         precondition(!model.canCast, "Connecting must not allow casting")
@@ -342,11 +398,11 @@ struct PhoneProfilesTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
     }
 
-    private static func wait(_ condition: () -> Bool) {
+    private static func wait(_ message: String = "Timed out waiting for loopback latency test", _ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(3)
         while !condition() && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        precondition(condition(), "Timed out waiting for loopback latency test")
+        precondition(condition(), message)
     }
 }
