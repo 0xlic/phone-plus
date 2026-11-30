@@ -19,7 +19,11 @@ struct MirrorPreferences: Codable, Equatable {
 struct ProjectionApp: Identifiable, Hashable, Codable {
     var package: String
     var name: String
+    var isSystem = false
     var id: String { package }
+
+    // The flag comes from the live catalog, not the saved app shortcut.
+    private enum CodingKeys: String, CodingKey { case package, name }
 }
 
 enum PhoneTransport: String, Codable { case wireless, usb }
@@ -122,30 +126,31 @@ struct ProjectionCatalogError: LocalizedError {
 }
 
 enum ProjectionCatalog {
-    /// Keep scrcpy's non-system (` - `) launchable apps and their Android labels.
-    /// Names too wide for the column put the package on a new line.
+    /// scrcpy lists launchable system (` * `) and non-system (` - `) apps.
+    /// A label that fills the column puts the package on an indented new line.
     static func parse(_ output: String) -> [ProjectionApp]? {
         let lines = output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let start = lines.firstIndex(where: { $0.hasSuffix("List of apps:") }) else { return nil }
         var apps: [ProjectionApp] = []
         var seen = Set<String>()
-        var continuedName: String?
-        func append(_ name: String, _ package: String) {
+        func append(_ label: Substring, _ package: String, isSystem: Bool) {
             guard AndroidAppLaunch.isValidPackage(package), seen.insert(package).inserted else { return }
-            apps.append(ProjectionApp(package: package, name: name.isEmpty ? package : name))
+            let name = label.trimmingCharacters(in: .whitespaces)
+            apps.append(ProjectionApp(package: package, name: name.isEmpty ? package : name, isSystem: isSystem))
         }
-        for line in lines.dropFirst(start + 1) {
-            if line.hasPrefix(" - ") {
-                let row = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if let space = row.lastIndex(where: { $0.isWhitespace }),
-                   AndroidAppLaunch.isValidPackage(String(row[row.index(after: space)...])) {
-                    append(String(row[..<space]).trimmingCharacters(in: .whitespaces), String(row[row.index(after: space)...]))
-                    continuedName = nil
-                } else { continuedName = row }
-            } else if let name = continuedName, line.hasPrefix("   ") {
-                append(name, line.trimmingCharacters(in: .whitespacesAndNewlines))
-                continuedName = nil
-            } else { continuedName = nil }
+        let rows = lines.dropFirst(start + 1)
+        for index in rows.indices {
+            let line = rows[index]
+            let isSystem = line.hasPrefix(" * ")
+            guard isSystem || line.hasPrefix(" - ") else { continue }
+            let row = line.dropFirst(3)
+            let next = rows.index(after: index)
+            // Prefer the continuation: a long label can end in a package-like word.
+            if next != rows.endIndex, rows[next].hasPrefix("   ") {
+                append(row, rows[next].trimmingCharacters(in: .whitespaces), isSystem: isSystem)
+            } else if let package = row.split(whereSeparator: \.isWhitespace).last, package.startIndex != row.startIndex {
+                append(row[..<package.startIndex], String(package), isSystem: isSystem)
+            }
         }
         return apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

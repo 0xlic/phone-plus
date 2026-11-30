@@ -39,19 +39,33 @@ struct PhoneProfilesTests {
          - 电影应用                           com.example.movies
          - A rather long application label that wraps onto another line
                                           com.example.longapp
-         - Duplicate                         com.example.movies
+         * Duplicate                         com.example.movies
          - Invalid                           com.example;invalid
-         * Another system application with a long label
+         * Another system application named looks.like.package
                                           com.example.systemlong
+         * Invalid wrapped package
+                                          com.example;invalid
+                                          com.example.orphan
+         -                                   com.example.nolabel
         """
         let apps = ProjectionCatalog.parse(output)!
-        precondition(apps.count == 2)
+        let systemApp = ProjectionApp(package: "com.example.system", name: "系统应用", isSystem: true)
+        precondition(apps.count == 5)
+        precondition(apps.contains(systemApp))
         precondition(apps.contains(.init(package: "com.example.movies", name: "电影应用")))
         precondition(apps.contains(.init(package: "com.example.longapp", name: "A rather long application label that wraps onto another line")))
+        precondition(apps.contains(.init(package: "com.example.systemlong", name: "Another system application named looks.like.package", isSystem: true)))
+        precondition(apps.contains(.init(package: "com.example.nolabel", name: "com.example.nolabel")))
         precondition(ProjectionCatalog.parse(output.replacingOccurrences(of: "\n", with: "\r\n")) == apps)
         precondition(ProjectionCatalog.parse("[server] ERROR: device unavailable") == nil)
         precondition(ProjectionCatalog.parse("[server] INFO: List of apps:") == [])
-        precondition(ProjectionCatalog.parse("[server] INFO: List of apps:\n * Settings   com.android.settings") == [])
+        precondition(ProjectionCatalog.parse("[server] INFO: List of apps:\n * Settings   com.android.settings") ==
+                     [.init(package: "com.android.settings", name: "Settings", isSystem: true)])
+        let savedSystemApp = try! JSONEncoder().encode(systemApp)
+        let savedFields = try! JSONSerialization.jsonObject(with: savedSystemApp) as! [String: String]
+        precondition(savedFields == ["package": systemApp.package, "name": systemApp.name])
+        precondition(try! JSONDecoder().decode(ProjectionApp.self, from: savedSystemApp) ==
+                     .init(package: systemApp.package, name: systemApp.name))
         let launch = "phoneplus://launch?package=com.example.app"
         precondition(AndroidAppLaunch.parse(URL(string: launch)!) == .init(package: app.package, profileID: nil))
         let bound = launch + "&profile=" + backup.id.uuidString.lowercased()

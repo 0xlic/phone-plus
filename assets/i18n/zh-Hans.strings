@@ -545,10 +545,30 @@
 "Search Apps" = "搜索应用";
 /* ko: 앱 새로고침 */
 "Refresh Apps" = "刷新应用";
+/* ko: 선택 상태 */
+"Selection" = "选择状态";
+/* ko: 전체 */
+"All" = "全部";
+/* ko: 선택됨 */
+"Selected" = "已选";
+/* ko: 선택 안 됨 */
+"Not Selected" = "未选";
+/* ko: 앱 유형 */
+"App Type" = "应用类型";
+/* ko: 사용자 앱 */
+"User Apps" = "用户应用";
+/* ko: 시스템 앱 */
+"System Apps" = "系统应用";
+/* ko: 선택 반전 */
+"Invert Selection" = "反选";
+/* ko: 현재 표시된 앱의 선택만 반전합니다. */
+"Invert selection only for the apps currently shown." = "仅反选当前显示的应用。";
 /* ko: 선택: {0}개 */
 "Selected: {0}" = "已选 {0} 个";
-/* ko: 선택한 앱 추가 */
-"Add Selected Apps" = "添加所选应用";
+/* ko: 변경 사항 저장 */
+"Save Changes" = "保存更改";
+/* ko: 제거 예정 */
+"Will Be Removed" = "待移除";
 /* ko: 앱을 불러오는 중… */
 "Loading apps…" = "正在加载应用…";
 /* ko: 앱을 불러오지 못했어요 */

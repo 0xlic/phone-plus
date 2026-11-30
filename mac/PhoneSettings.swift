@@ -689,9 +689,14 @@ private struct ProjectionAppPicker: View {
     @ObservedObject var store: PhoneStore
     let phoneID: UUID
     @State private var query = ""
-    @State private var selected: Set<String> = []
+    @State private var selectionFilter: SelectionFilter = .all
+    @State private var appTypeFilter: AppTypeFilter = .all
+    @State private var selectionOverrides: [String: Bool] = [:]
     @State private var catalog: CatalogState = .waiting
     @State private var catalogGeneration: UUID?
+
+    private enum SelectionFilter: Hashable { case all, selected, unselected }
+    private enum AppTypeFilter: Hashable { case all, user, system }
 
     private enum CatalogState {
         case waiting
@@ -711,19 +716,52 @@ private struct ProjectionAppPicker: View {
                             ready: connected && !model.working)
     }
     private var saved: Set<String> { Set(store.phone(phoneID)?.apps.map(\.package) ?? []) }
-    private var selectedApps: [ProjectionApp] {
-        guard availability.generation == catalogGeneration, case .loaded(let apps) = catalog else { return [] }
-        let savedPackages = saved
-        return apps.filter { selected.contains($0.package) && !savedPackages.contains($0.package) }
+    private var currentCatalog: CatalogState {
+        availability.generation == catalogGeneration ? catalog : .waiting
     }
-    private func filteredApps(_ apps: [ProjectionApp]) -> [ProjectionApp] {
+    private var catalogApps: [ProjectionApp] {
+        guard case .loaded(let apps) = currentCatalog else { return [] }
+        return apps
+    }
+
+    private func isSelected(_ package: String, saved: Set<String>) -> Bool {
+        selectionOverrides[package] ?? saved.contains(package)
+    }
+
+    private func setSelected(_ checked: Bool, for package: String, saved: Set<String>) {
+        selectionOverrides[package] = checked == saved.contains(package) ? nil : checked
+    }
+
+    private func filteredApps(_ apps: [ProjectionApp], saved: Set<String>) -> [ProjectionApp] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return apps }
-        return apps.filter { $0.name.localizedStandardContains(term) || $0.package.localizedStandardContains(term) }
+        return apps.filter { app in
+            if appTypeFilter != .all && app.isSystem != (appTypeFilter == .system) { return false }
+            if selectionFilter != .all && isSelected(app.package, saved: saved) != (selectionFilter == .selected) { return false }
+            return term.isEmpty || app.name.localizedStandardContains(term) || app.package.localizedStandardContains(term)
+        }
+    }
+
+    private func appChanges(_ apps: [ProjectionApp], saved: Set<String>) -> (adding: [ProjectionApp], removing: Set<String>) {
+        var adding: [ProjectionApp] = []
+        var removing: Set<String> = []
+        for app in apps {
+            guard let checked = selectionOverrides[app.package] else { continue }
+            if checked && !saved.contains(app.package) {
+                adding.append(app)
+            } else if !checked && saved.contains(app.package) {
+                removing.insert(app.package)
+            }
+        }
+        return (adding, removing)
     }
 
     var body: some View {
-        let count = selectedApps.count
+        let apps = catalogApps
+        let savedPackages = saved
+        let visibleApps = filteredApps(apps, saved: savedPackages)
+        let changes = appChanges(apps, saved: savedPackages)
+        let selectedCount = savedPackages.count + changes.adding.count - changes.removing.count
+        let hasChanges = !changes.adding.isEmpty || !changes.removing.isEmpty
         VStack(alignment: .leading, spacing: 12) {
             Text(L("프로젝션 앱 추가", "Add Projection Apps"))
                 .font(.headline)
@@ -739,19 +777,20 @@ private struct ProjectionAppPicker: View {
                 .accessibilityLabel(L("앱 새로고침", "Refresh Apps"))
                 .disabled(!availability.ready)
             }
-            listContent
+            filterBar(visibleApps, saved: savedPackages)
+            listContent(visibleApps, saved: savedPackages)
                 .frame(maxWidth: .infinity, minHeight: 235)
             HStack {
-                Text(L("선택: {0}개", "Selected: {0}", count)).foregroundStyle(.secondary)
+                Text(L("선택: {0}개", "Selected: {0}", selectedCount)).foregroundStyle(.secondary)
                 Spacer()
                 Button(L("취소", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L("선택한 앱 추가", "Add Selected Apps"), action: addSelected)
+                Button(L("변경 사항 저장", "Save Changes"), action: saveChanges)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!availability.ready || count == 0)
+                    .disabled(!availability.ready || !hasChanges)
             }
         }
         .padding(20)
-        .frame(width: 490, height: 385)
+        .frame(width: 490, height: 425)
         .onAppear {
             searchFocused = availability.generation != nil
             reconcileAvailability(availability)
@@ -759,16 +798,50 @@ private struct ProjectionAppPicker: View {
         .onDisappear {
             catalog = .waiting
             catalogGeneration = nil
-            selected.removeAll()
+            selectionOverrides.removeAll()
         }
         .onChange(of: availability, perform: reconcileAvailability)
     }
 
-    @ViewBuilder private var listContent: some View {
+    private func filterBar(_ visibleApps: [ProjectionApp], saved: Set<String>) -> some View {
+        HStack {
+            Picker(L("선택 상태", "Selection"), selection: $selectionFilter) {
+                Text(L("전체", "All")).tag(SelectionFilter.all)
+                Text(L("선택됨", "Selected")).tag(SelectionFilter.selected)
+                Text(L("선택 안 됨", "Not Selected")).tag(SelectionFilter.unselected)
+            }
+            .fixedSize()
+            Picker(L("앱 유형", "App Type"), selection: $appTypeFilter) {
+                Text(L("전체", "All")).tag(AppTypeFilter.all)
+                Text(L("사용자 앱", "User Apps")).tag(AppTypeFilter.user)
+                Text(L("시스템 앱", "System Apps")).tag(AppTypeFilter.system)
+            }
+            .fixedSize()
+            Spacer()
+            Button(L("선택 반전", "Invert Selection")) {
+                // Invert the displayed set at the time of the click. A selection
+                // filter may change which rows are visible after the operation.
+                var updated = selectionOverrides
+                for app in visibleApps {
+                    let package = app.package
+                    let wasSaved = saved.contains(package)
+                    let checked = !(selectionOverrides[package] ?? wasSaved)
+                    updated[package] = checked == wasSaved ? nil : checked
+                }
+                selectionOverrides = updated
+            }
+            .fixedSize()
+            .help(L("현재 표시된 앱의 선택만 반전합니다.", "Invert selection only for the apps currently shown."))
+            .disabled(visibleApps.isEmpty)
+        }
+        .pickerStyle(.menu)
+    }
+
+    @ViewBuilder private func listContent(_ visibleApps: [ProjectionApp], saved: Set<String>) -> some View {
         if availability.generation == nil {
             message(L("설치된 앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps."))
         } else {
-            switch availability.generation == catalogGeneration ? catalog : .waiting {
+            switch currentCatalog {
             case .waiting, .loading:
                 ProgressView(L("앱을 불러오는 중…", "Loading apps…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -781,29 +854,25 @@ private struct ProjectionAppPicker: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .loaded(let apps):
-                let visibleApps = filteredApps(apps)
                 if apps.isEmpty {
                     message(L("실행할 수 있는 앱이 없어요.", "No launchable apps found."))
                 } else if visibleApps.isEmpty {
                     message(L("검색 결과가 없어요.", "No matching apps."))
                 } else {
-                    appList(visibleApps)
+                    appList(visibleApps, saved: saved)
                 }
             }
         }
     }
 
-    private func appList(_ apps: [ProjectionApp]) -> some View {
-        let savedPackages = saved
-        return List {
+    private func appList(_ apps: [ProjectionApp], saved: Set<String>) -> some View {
+        List {
             ForEach(apps, id: \.package) { app in
-                let alreadyAdded = savedPackages.contains(app.package)
+                let alreadyAdded = saved.contains(app.package)
                 let hasName = !app.name.isEmpty && app.name != app.package
                 Toggle(isOn: Binding(
-                    get: { alreadyAdded || selected.contains(app.package) },
-                    set: { checked in
-                        if checked { selected.insert(app.package) } else { selected.remove(app.package) }
-                    }
+                    get: { isSelected(app.package, saved: saved) },
+                    set: { setSelected($0, for: app.package, saved: saved) }
                 )) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -815,11 +884,15 @@ private struct ProjectionAppPicker: View {
                             }
                         }
                         Spacer()
-                        if alreadyAdded { Text(L("추가됨", "Added")).font(.caption).foregroundStyle(.secondary) }
+                        if alreadyAdded {
+                            Text(isSelected(app.package, saved: saved)
+                                 ? L("추가됨", "Added")
+                                 : L("제거 예정", "Will Be Removed"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .toggleStyle(.checkbox)
-                .disabled(alreadyAdded)
             }
         }
         .listStyle(.plain)
@@ -835,7 +908,7 @@ private struct ProjectionAppPicker: View {
         if catalogGeneration != availability.generation {
             catalogGeneration = availability.generation
             catalog = .waiting
-            selected.removeAll()
+            selectionOverrides.removeAll()
         }
         if availability.ready, case .waiting = catalog { load() }
     }
@@ -865,13 +938,13 @@ private struct ProjectionAppPicker: View {
         }
     }
 
-    private func addSelected() {
+    private func saveChanges() {
         guard availability.ready else { return }
-        let adding = selectedApps
-        guard !adding.isEmpty else { return }
+        let changes = appChanges(catalogApps, saved: saved)
+        guard !changes.adding.isEmpty || !changes.removing.isEmpty else { return }
         store.update(phoneID) { phone in
-            let existing = Set(phone.apps.map(\.package))
-            phone.apps.append(contentsOf: adding.filter { !existing.contains($0.package) })
+            phone.apps.removeAll { changes.removing.contains($0.package) }
+            phone.apps.append(contentsOf: changes.adding)
         }
         dismiss()
     }
