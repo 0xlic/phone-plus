@@ -140,6 +140,34 @@ final class ScreenMirror {
         return AppLaunchSupport(help: help.out, exitCode: help.code)
     }
 
+    /// Find the artwork in image pixel coordinates (origin at the top left).
+    private static func iconArtworkBounds(_ image: CGImage) -> CGRect? {
+        let width = image.width, height = image.height
+        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let data = bitmap.data else { return nil }
+        bitmap.setBlendMode(.copy)
+        bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let stride = bitmap.bytesPerRow
+        let pixels = data.bindMemory(to: UInt8.self, capacity: stride * height)
+        func bounds(atLeast threshold: UInt8) -> CGRect? {
+            var minX = width, minY = height, maxX = -1, maxY = -1
+            for y in 0..<height {
+                for x in 0..<width where pixels[y * stride + x * 4 + 3] >= threshold {
+                    minX = min(minX, x)
+                    minY = min(minY, y)
+                    maxX = max(maxX, x)
+                    maxY = y
+                }
+            }
+            guard maxX >= minX, maxY >= minY else { return nil }
+            return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        }
+        // Ignore faint shadows when sizing, but support artwork that is entirely translucent.
+        return bounds(atLeast: 128) ?? bounds(atLeast: 1)
+    }
+
     private static func prepareIconDirectory(from iconURL: URL, option: IconOption) -> URL? {
         guard let cachedIcon = try? Data(contentsOf: iconURL) else { return nil }
         // SDL uses the PNG directly in the Dock, so bake in the same transparent corners as the shortcut.
@@ -157,7 +185,19 @@ final class ScreenMirror {
         let bounds = CGRect(x: 0, y: 0, width: size, height: size)
         canvas.clear(bounds)
         canvas.interpolationQuality = .high
-        canvas.draw(image, in: bounds.insetBy(dx: inset, dy: inset))
+        let grid = bounds.insetBy(dx: inset, dy: inset)
+        let sourceBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let artwork = iconArtworkBounds(image) ?? sourceBounds
+        let scale = min(grid.width / artwork.width, grid.height / artwork.height)
+        let fittedWidth = artwork.width * scale, fittedHeight = artwork.height * scale
+        let fitted = CGRect(x: grid.midX - fittedWidth / 2, y: grid.midY - fittedHeight / 2,
+                            width: fittedWidth, height: fittedHeight)
+        // Keep a little of the original antialiasing without drawing distant faint pixels.
+        canvas.clip(to: fitted.insetBy(dx: -2, dy: -2))
+        // The alpha mask uses top-left pixel coordinates; Quartz draws from the bottom left.
+        canvas.draw(image, in: CGRect(x: fitted.minX - artwork.minX * scale,
+                                      y: fitted.minY - (sourceBounds.height - artwork.maxY) * scale,
+                                      width: sourceBounds.width * scale, height: sourceBounds.height * scale))
         let png = NSMutableData()
         guard let dockIcon = canvas.makeImage(),
               let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }

@@ -200,8 +200,27 @@ struct PhoneProfilesTests {
         let root = files.temporaryDirectory.appendingPathComponent("phone-plus-mirror-tests-\(UUID())")
         try! files.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: root) }
+        let size = 256
         let icns = root.appendingPathComponent("app.icns")
         try! icon.write(to: icns)
+        let paddedICNS = root.appendingPathComponent("padded.icns")
+        let paddedPackage = "com.example.padded"
+        let paddedArtwork = CGRect(x: 23, y: 43, width: 160, height: 80)
+        let padded = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        padded.clear(CGRect(x: 0, y: 0, width: size, height: size))
+        padded.setFillColor(red: 0.5, green: 0.1, blue: 0.9, alpha: 1)
+        padded.fill(paddedArtwork)
+        // A faint, distant pixel must not make the visible artwork smaller or shift it.
+        padded.setFillColor(red: 0.5, green: 0.1, blue: 0.9, alpha: 0.05)
+        padded.fill(CGRect(x: 229, y: 207, width: 1, height: 1))
+        let paddedPNG = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(paddedPNG, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, padded.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        let paddedIcon = AndroidAppIcons.parse("\(paddedPackage)\t\(paddedPNG.base64EncodedString())", packages: [paddedPackage])[paddedPackage]!
+        try! paddedIcon.write(to: paddedICNS)
+
         let fake = root.appendingPathComponent("fake-scrcpy")
         try! #"""
         #!/bin/sh
@@ -231,6 +250,7 @@ struct PhoneProfilesTests {
         let cases: [(ScreenMirror.Target, String, URL, ScreenMirror.IconOption)] = [
             (.app("com.example.first"), "modern-first", icns, .directory),
             (.app("com.example.second"), "modern-second", icns, .directory),
+            (.app(paddedPackage), "modern-padded", paddedICNS, .directory),
             (.app("com.example.legacy"), "legacy", icns, .file),
             (.app("com.example.missing"), "missing", root.appendingPathComponent("missing.icns"), .directory),
             (.screen, "screen", icns, .directory),
@@ -247,7 +267,6 @@ struct PhoneProfilesTests {
         }
         precondition(exits.count == cases.count && exits.values.allSatisfy { $0 == 0 })
 
-        let size = 256
         let midpoint = size / 2
         let center = (midpoint, midpoint)
         let inset = 25 // 206 px artwork on a 256 px canvas (824/1024 macOS grid).
@@ -299,6 +318,28 @@ struct PhoneProfilesTests {
             precondition(image.width == size && image.height == size, "\(name): expected a 256 × 256 macOS icon raster")
             let received = pixelSampler(in: image)
             precondition(received(canvasCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG canvas corners must be transparent")
+            if name == "modern-padded" {
+                var minX = size, minY = size, maxX = -1, maxY = -1
+                for y in 0..<size {
+                    let row = received((0..<size).map { ($0, y) })
+                    guard let left = row.firstIndex(where: { $0[3] >= 128 }),
+                          let right = row.lastIndex(where: { $0[3] >= 128 }) else { continue }
+                    minX = min(minX, left)
+                    minY = min(minY, y)
+                    maxX = max(maxX, right)
+                    maxY = max(maxY, y)
+                }
+                let width = maxX - minX + 1
+                let height = maxY - minY + 1
+                let expectedWidth = size - 2 * inset
+                let expectedHeight = Int(CGFloat(expectedWidth) * paddedArtwork.height / paddedArtwork.width)
+                let tolerance = 2 // Allow the resampled alpha edge to vary by a pixel or two.
+                precondition(abs(width - expectedWidth) <= tolerance && abs(height - expectedHeight) <= tolerance,
+                             "\(name): expected visible artwork of \(expectedWidth) × \(expectedHeight) px, got \(width) × \(height) px")
+                precondition(abs(minX + maxX - (size - 1)) <= 2 * tolerance && abs(minY + maxY - (size - 1)) <= 2 * tolerance,
+                             "\(name): visible artwork bounds (\(minX), \(minY))–(\(maxX), \(maxY)) must be centered")
+                continue
+            }
             precondition(received(marginMidpoints).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG must be transparent just outside every artwork edge")
             precondition(received(artworkMidpoints).allSatisfy { $0[3] == 255 }, "\(name): scrcpy PNG artwork must be opaque at each edge midpoint")
             precondition(received(artworkCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG must round the corners of the inset artwork")
