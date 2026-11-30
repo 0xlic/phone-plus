@@ -933,6 +933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let scrcpy = ScreenMirror.findScrcpy() else {
             done(.failure(ProjectionCatalogError(message: L("scrcpy가 필요해요", "scrcpy is required")))); return
         }
+        settingsModel.readingCatalog = true
         busy = true
         queue.async {
             var apps: [ProjectionApp]?
@@ -944,6 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 if let apps { done(.success(apps)) }
                 else { done(.failure(ProjectionCatalogError(message: L("앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요.", "Couldn’t read apps. Check the connection and scrcpy version.")))) }
+                self.settingsModel.readingCatalog = false
                 self.finishWork()
             }
         }

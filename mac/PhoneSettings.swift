@@ -3,8 +3,12 @@ import SwiftUI
 
 final class SettingsModel: ObservableObject {
     let store: PhoneStore
-    @Published var connectedID: UUID?
+    @Published var connectedID: UUID? {
+        didSet { if oldValue != connectedID { connectionGeneration = UUID() } }
+    }
+    private(set) var connectionGeneration = UUID()
     @Published var working = false
+    @Published var readingCatalog = false
     @Published var failedID: UUID?
     @Published var previousID: UUID?
     @Published var failure: String?
@@ -144,7 +148,7 @@ private struct PhoneSettingsView: View {
             .scrollContentBackground(.hidden)
             .accessibilityLabel(L("저장된 휴대폰", "Saved Phones"))
 
-            if model.working {
+            if model.working && !model.readingCatalog {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(L("연결하는 중…", "Connecting…")).foregroundStyle(.secondary)
@@ -524,18 +528,34 @@ private struct ProjectionAppPicker: View {
     @ObservedObject var store: PhoneStore
     let phoneID: UUID
     @State private var query = ""
-    @State private var apps: [ProjectionApp] = []
     @State private var selected: Set<String> = []
-    @State private var loadToken: UUID?
-    @State private var error: String?
+    @State private var catalog: CatalogState = .waiting
+    @State private var catalogGeneration: UUID?
 
-    private var online: Bool { !model.working && model.connectedID == phoneID }
-    private var saved: Set<String> { Set(store.phones.first { $0.id == phoneID }?.apps.map(\.package) ?? []) }
+    private enum CatalogState {
+        case waiting
+        case loading(UUID)
+        case loaded([ProjectionApp])
+        case failed(String)
+    }
+
+    private struct Availability: Equatable {
+        let generation: UUID?
+        let ready: Bool
+    }
+
+    private var availability: Availability {
+        let connected = model.connectedID == phoneID && store.phone(phoneID) != nil
+        return Availability(generation: connected ? model.connectionGeneration : nil,
+                            ready: connected && !model.working)
+    }
+    private var saved: Set<String> { Set(store.phone(phoneID)?.apps.map(\.package) ?? []) }
     private var selectedApps: [ProjectionApp] {
+        guard availability.generation == catalogGeneration, case .loaded(let apps) = catalog else { return [] }
         let savedPackages = saved
         return apps.filter { selected.contains($0.package) && !savedPackages.contains($0.package) }
     }
-    private var filteredApps: [ProjectionApp] {
+    private func filteredApps(_ apps: [ProjectionApp]) -> [ProjectionApp] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return apps }
         return apps.filter { $0.name.localizedStandardContains(term) || $0.package.localizedStandardContains(term) }
@@ -549,7 +569,7 @@ private struct ProjectionAppPicker: View {
                 .accessibilityAddTraits(.isHeader)
             TextField(L("앱 검색", "Search Apps"), text: $query)
                 .focused($searchFocused)
-                .disabled(!online)
+                .disabled(availability.generation == nil)
             listContent
                 .frame(maxWidth: .infinity, minHeight: 235)
             HStack {
@@ -558,100 +578,128 @@ private struct ProjectionAppPicker: View {
                 Button(L("취소", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(L("선택한 앱 추가", "Add Selected Apps"), action: addSelected)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!online || count == 0)
+                    .disabled(!availability.ready || count == 0)
             }
         }
         .padding(20)
         .frame(width: 490, height: 385)
-        .onAppear { searchFocused = online; load() }
-        .onDisappear { loadToken = nil }
-        .onChange(of: online) { isOnline in
-            if isOnline { load() }
-            else { loadToken = nil; apps = []; selected = []; error = nil }
+        .onAppear {
+            searchFocused = availability.generation != nil
+            reconcileAvailability(availability)
         }
+        .onDisappear {
+            catalog = .waiting
+            catalogGeneration = nil
+            selected.removeAll()
+        }
+        .onChange(of: availability, perform: reconcileAvailability)
     }
 
     @ViewBuilder private var listContent: some View {
-        let visibleApps = filteredApps
-        if !online {
+        if availability.generation == nil {
             message(L("설치된 앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps."))
-        } else if loadToken != nil {
-            ProgressView(L("앱을 불러오는 중…", "Loading apps…"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error {
-            VStack(spacing: 8) {
-                Text(L("앱을 불러오지 못했어요", "Couldn’t Load Apps")).font(.headline)
-                Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
-                Button(L("다시 시도", "Try again"), action: load)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if apps.isEmpty {
-            message(L("실행할 수 있는 앱이 없어요.", "No launchable apps found."))
-        } else if visibleApps.isEmpty {
-            message(L("검색 결과가 없어요.", "No matching apps."))
         } else {
-            let savedPackages = saved
-            List {
-                ForEach(visibleApps, id: \.package) { app in
-                    let alreadyAdded = savedPackages.contains(app.package)
-                    Toggle(isOn: Binding(
-                        get: { alreadyAdded || selected.contains(app.package) },
-                        set: { checked in
-                            if checked { selected.insert(app.package) } else { selected.remove(app.package) }
-                        }
-                    )) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(app.name).lineLimit(1)
-                                if app.name != app.package {
-                                    Text(app.package).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            if alreadyAdded { Text(L("추가됨", "Added")).font(.caption).foregroundStyle(.secondary) }
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-                    .disabled(alreadyAdded)
+            switch availability.generation == catalogGeneration ? catalog : .waiting {
+            case .waiting, .loading:
+                ProgressView(L("앱을 불러오는 중…", "Loading apps…"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(let error):
+                VStack(spacing: 8) {
+                    Text(L("앱을 불러오지 못했어요", "Couldn’t Load Apps")).font(.headline)
+                    Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
+                    Button(L("다시 시도", "Try again"), action: load).disabled(!availability.ready)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .loaded(let apps):
+                let visibleApps = filteredApps(apps)
+                if apps.isEmpty {
+                    message(L("실행할 수 있는 앱이 없어요.", "No launchable apps found."))
+                } else if visibleApps.isEmpty {
+                    message(L("검색 결과가 없어요.", "No matching apps."))
+                } else {
+                    appList(visibleApps)
                 }
             }
-            .listStyle(.plain)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)).allowsHitTesting(false) }
         }
+    }
+
+    private func appList(_ apps: [ProjectionApp]) -> some View {
+        let savedPackages = saved
+        return List {
+            ForEach(apps, id: \.package) { app in
+                let alreadyAdded = savedPackages.contains(app.package)
+                let hasName = !app.name.isEmpty && app.name != app.package
+                Toggle(isOn: Binding(
+                    get: { alreadyAdded || selected.contains(app.package) },
+                    set: { checked in
+                        if checked { selected.insert(app.package) } else { selected.remove(app.package) }
+                    }
+                )) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if hasName {
+                                Text(verbatim: app.name).lineLimit(1)
+                                Text(verbatim: app.package).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            } else {
+                                Text(verbatim: app.package).lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        if alreadyAdded { Text(L("추가됨", "Added")).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .disabled(alreadyAdded)
+            }
+        }
+        .listStyle(.plain)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)).allowsHitTesting(false) }
     }
 
     private func message(_ text: String) -> some View {
         Text(text).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func reconcileAvailability(_ availability: Availability) {
+        if catalogGeneration != availability.generation {
+            catalogGeneration = availability.generation
+            catalog = .waiting
+            selected.removeAll()
+        }
+        if availability.ready, case .waiting = catalog { load() }
+    }
+
     private func load() {
-        guard online else { return }
+        let current = availability
+        guard current.ready, let generation = current.generation, catalogGeneration == generation else { return }
+        if case .loading = catalog { return }
         let token = UUID()
-        loadToken = token
-        error = nil
+        catalog = .loading(token)
         model.catalog(phoneID) { result in
             DispatchQueue.main.async {
-                guard loadToken == token, online else { return }
-                loadToken = nil
+                // The catalog request can itself mark the model busy. Only a
+                // different connection or a replaced request makes its result stale.
+                guard availability.generation == generation, case .loading(token) = catalog else { return }
                 switch result {
                 case .success(let entries):
                     var seen: Set<String> = []
-                    apps = entries.filter { seen.insert($0.package).inserted }.sorted {
+                    catalog = .loaded(entries.filter { seen.insert($0.package).inserted }.sorted {
                         let order = $0.name.localizedStandardCompare($1.name)
                         return order == .orderedSame ? $0.package < $1.package : order == .orderedAscending
-                    }
+                    })
                 case .failure(let failure):
-                    error = failure.localizedDescription
+                    catalog = .failed(failure.localizedDescription)
                 }
             }
         }
     }
 
     private func addSelected() {
-        guard online else { return }
+        guard availability.ready else { return }
         let adding = selectedApps
+        guard !adding.isEmpty else { return }
         store.update(phoneID) { phone in
             let existing = Set(phone.apps.map(\.package))
             phone.apps.append(contentsOf: adding.filter { !existing.contains($0.package) })

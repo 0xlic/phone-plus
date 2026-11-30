@@ -29,18 +29,23 @@ struct PhoneProfilesTests {
         let output = """
         scrcpy 3.3.4
         [server] INFO: List of apps:
-         * 电影应用                           com.example.movies
+         * 系统应用                           com.example.system
+         - 电影应用                           com.example.movies
          - A rather long application label that wraps onto another line
                                           com.example.longapp
          - Duplicate                         com.example.movies
          - Invalid                           com.example;invalid
+         * Another system application with a long label
+                                          com.example.systemlong
         """
         let apps = ProjectionCatalog.parse(output)!
         precondition(apps.count == 2)
         precondition(apps.contains(.init(package: "com.example.movies", name: "电影应用")))
         precondition(apps.contains(.init(package: "com.example.longapp", name: "A rather long application label that wraps onto another line")))
+        precondition(ProjectionCatalog.parse(output.replacingOccurrences(of: "\n", with: "\r\n")) == apps)
         precondition(ProjectionCatalog.parse("[server] ERROR: device unavailable") == nil)
         precondition(ProjectionCatalog.parse("[server] INFO: List of apps:") == [])
+        precondition(ProjectionCatalog.parse("[server] INFO: List of apps:\n * Settings   com.android.settings") == [])
         precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app")!) == app.package)
         precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app&extra=1")!) == nil)
         print("Phone profiles, migration, catalog and app routing tests passed")

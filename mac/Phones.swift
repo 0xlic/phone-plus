@@ -101,10 +101,10 @@ struct ProjectionCatalogError: LocalizedError {
 }
 
 enum ProjectionCatalog {
-    /// scrcpy prints ` * Name <padding> package` for system apps and ` - `
-    /// for other apps. Names too wide for the column put the package on a new line.
+    /// Keep scrcpy's non-system (` - `) launchable apps and their Android labels.
+    /// Names too wide for the column put the package on a new line.
     static func parse(_ output: String) -> [ProjectionApp]? {
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let start = lines.firstIndex(where: { $0.hasSuffix("List of apps:") }) else { return nil }
         var apps: [ProjectionApp] = []
         var seen = Set<String>()
@@ -114,7 +114,7 @@ enum ProjectionCatalog {
             apps.append(ProjectionApp(package: package, name: name.isEmpty ? package : name))
         }
         for line in lines.dropFirst(start + 1) {
-            if line.hasPrefix(" * ") || line.hasPrefix(" - ") {
+            if line.hasPrefix(" - ") {
                 let row = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
                 if let space = row.lastIndex(where: { $0.isWhitespace }),
                    AndroidAppLaunch.isValidPackage(String(row[row.index(after: space)...])) {
