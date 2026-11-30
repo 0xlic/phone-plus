@@ -1,6 +1,9 @@
+import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // Compile with the same sources as PhoneProfiles.swift, replacing that test with this one.
 // Run with the built phone-plus-native-launcher and an .icns file as the two arguments.
@@ -164,9 +167,100 @@ struct AppShortcutsTests {
         precondition(linkDestination == reclaimed.path && fm.fileExists(atPath: sentinel.path))
         try verifySignature(foreignMapping)
         try verifySignature(legacy)
+        let androidProfile = UUID()
+        let androidName = "Android icon"
+        let rawIcon = makeAndroidIcon(package: package)
+        let androidIconURL = root.appendingPathComponent("android.icns")
+        try rawIcon.write(to: androidIconURL)
+        let androidApp = try install(androidProfile, androidName, refresh: true, iconURL: androidIconURL)
+        guard let roundedIcon = try iconData(androidProfile) else { preconditionFailure("Missing Android shortcut icon") }
+        precondition(roundedIcon != rawIcon, "Refresh should round a raw Android icon")
+        expectRoundedCorners(roundedIcon, preserving: rawIcon)
+        try verifySignature(androidApp)
+        let firstAndroidInode = try inode(androidApp)
+        let repeatedWithSource = try install(androidProfile, androidName, refresh: true, iconURL: androidIconURL)
+        let repeatedWithSourceInode = try inode(repeatedWithSource)
+        precondition(repeatedWithSource == androidApp && repeatedWithSourceInode == firstAndroidInode)
+        try expectIcon(repeatedWithSource, roundedIcon)
+
+        // Simulate a legacy resource without changing current mapping metadata. Matching the
+        // rounded icon's stored hash is not enough: refresh must replace the actual raw bytes.
+        try rawIcon.write(to: iconResource(androidApp))
+        try expectIcon(androidApp, rawIcon)
+        let migratedAndroid = try install(androidProfile, androidName, refresh: true, iconURL: missingIcon,
+                                          fallback: fallbackIcon)
+        let migratedAndroidInode = try inode(migratedAndroid)
+        precondition(migratedAndroid == androidApp && migratedAndroidInode != firstAndroidInode)
+        try expectIcon(migratedAndroid, roundedIcon)
+        try verifySignature(migratedAndroid)
+        let repeatedWithoutSource = try install(androidProfile, androidName, refresh: true)
+        let repeatedWithoutSourceInode = try inode(repeatedWithoutSource)
+        precondition(repeatedWithoutSource == androidApp && repeatedWithoutSourceInode == migratedAndroidInode)
+        try expectIcon(repeatedWithoutSource, roundedIcon)
+
         let entries = try fm.contentsOfDirectory(atPath: directory.path)
         precondition(!entries.contains { $0.hasPrefix(".phone-plus-mapping.") })
-        print("App shortcut naming, migration, signatures, icon retention, and ownership checks passed")
+        print("App shortcut naming, migration, signatures, icon retention and rounding, and ownership checks passed")
+    }
+
+    private static let iconSize = 256
+
+    private static func rgbaContext() -> CGContext {
+        CGContext(data: nil, width: iconSize, height: iconSize, bitsPerComponent: 8, bytesPerRow: iconSize * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+    }
+
+    private static func makeAndroidIcon(package: String) -> Data {
+        let context = rgbaContext()
+        context.setFillColor(red: 0.2, green: 0.35, blue: 0.75, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: iconSize, height: iconSize))
+        context.setFillColor(red: 0.9, green: 0.45, blue: 0.15, alpha: 1)
+        context.fill(CGRect(x: 96, y: 96, width: 64, height: 64))
+        let png = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination), "Could not encode Android icon fixture")
+        let line = package + "\t" + png.base64EncodedString()
+        return AndroidAppIcons.parse(line, packages: [package])[package]!
+    }
+
+    private static func expectRoundedCorners(_ icon: Data, preserving original: Data) {
+        func pixels(_ data: Data) -> [UInt8] {
+            func length(at index: Int) -> Int {
+                data.dropFirst(index).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            }
+            precondition(data.count > 16 && data.prefix(4) == Data("icns".utf8) && length(at: 4) == data.count &&
+                         data.dropFirst(8).prefix(4) == Data("ic08".utf8) && length(at: 12) == data.count - 8,
+                         "Expected exactly one ic08 representation")
+            let context = rgbaContext()
+            let source = CGImageSourceCreateWithData(Data(data.dropFirst(16)) as CFData, nil)!
+            precondition(CGImageSourceGetType(source) == UTType.png.identifier as CFString)
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+            precondition(image.width == iconSize && image.height == iconSize)
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: iconSize, height: iconSize))
+            let count = iconSize * iconSize * 4
+            let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+            return withExtendedLifetime(context) { Array(UnsafeBufferPointer(start: bytes, count: count)) }
+        }
+        func rgba(_ bytes: [UInt8], _ x: Int, _ y: Int) -> ArraySlice<UInt8> {
+            let index = (y * iconSize + x) * 4
+            return bytes[index..<index + 4]
+        }
+        let raw = pixels(original), rounded = pixels(icon)
+        let mid = iconSize / 2, last = iconSize - 1
+        for inset in [0, 8] {
+            for x in [inset, last - inset] {
+                for y in [inset, last - inset] {
+                    precondition(rgba(raw, x, y).last == 255 && rgba(rounded, x, y).last == 0, "Expected transparent corners")
+                }
+            }
+        }
+        for (x, y) in [(0, mid), (mid, 0), (last, mid), (mid, last), (mid, mid), (mid, mid - 40)] {
+            let before = rgba(raw, x, y)
+            precondition(before.last == 255 && rgba(rounded, x, y) == before, "Expected unchanged interior artwork and edges")
+        }
     }
 
     private static func inode(_ app: URL) throws -> ino_t {
@@ -180,8 +274,12 @@ struct AppShortcutsTests {
         return try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
     }
 
+    private static func iconResource(_ app: URL) -> URL {
+        app.appendingPathComponent("Contents/Resources/AppIcon.icns")
+    }
+
     private static func expectIcon(_ app: URL, _ expected: Data) throws {
-        let data = try Data(contentsOf: app.appendingPathComponent("Contents/Resources/AppIcon.icns"))
+        let data = try Data(contentsOf: iconResource(app))
         precondition(data == expected, "Shortcut icon was not preserved or updated as expected")
     }
 

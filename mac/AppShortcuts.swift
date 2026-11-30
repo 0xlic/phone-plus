@@ -47,7 +47,9 @@ enum AppShortcuts {
             default: throw Failure("The Phone Plus app shortcut helper is not a Mach-O executable.")
             }
             let existingIcon = try installed.flatMap { try installedIcon(at: parent, $0) }
-            let icon = iconURL.flatMap(readIcon) ?? existingIcon ?? fallbackIconURL.flatMap(readIcon)
+            // Normalize raw cached artwork, or migrate the installed copy if the cache is gone.
+            let icon = (iconURL.flatMap(readIcon) ?? existingIcon).map(AndroidAppIcons.roundedForMac)
+                ?? fallbackIconURL.flatMap(readIcon)
             let launcherHash = digest(launcher), iconHash = icon.map(digest) ?? ""
             if let installed, installed.name == name, installed.launcherHash == launcherHash,
                installed.iconHash == iconHash, existingIcon == icon {
