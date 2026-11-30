@@ -113,6 +113,7 @@ final class ScreenMirror {
             line.split(whereSeparator: { $0.isWhitespace || $0 == "[" || $0 == "=" }).first
         })
         return help.code == 0 && flags.contains("--new-display") && flags.contains("--start-app")
+            && flags.contains("--no-vd-system-decorations")
     }
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
@@ -137,7 +138,8 @@ final class ScreenMirror {
         case .app(let package):
             // Audio capture and display power are device-wide. Do not compete with screen mirroring.
             // The default SDK keyboard targets this virtual display, unlike UHID on older Android releases.
-            args += ["--new-display", "--start-app=\(package)", "--no-audio", "--no-power-on"]
+            // Keep the wallpaper service off the virtual display; it can disrupt the phone's home wallpaper.
+            args += ["--new-display", "--no-vd-system-decorations", "--start-app=\(package)", "--no-audio", "--no-power-on"]
         }
 
         let session = Session()
