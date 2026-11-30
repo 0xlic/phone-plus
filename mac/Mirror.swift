@@ -134,11 +134,27 @@ final class ScreenMirror {
     }
 
     private static func prepareIconDirectory(from iconURL: URL, option: IconOption) -> URL? {
-        guard let source = CGImageSourceCreateWithURL(iconURL as CFURL, nil),
+        guard let cachedIcon = try? Data(contentsOf: iconURL) else { return nil }
+        // SDL uses the PNG directly in the Dock, so bake in the same transparent corners as the shortcut.
+        let roundedIcon = AndroidAppIcons.roundedForMac(cachedIcon)
+        guard let source = CGImageSourceCreateWithData(roundedIcon as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        // Flatten the macOS icon grid (824 px of artwork on a 1024 px canvas, inset 100 px) at 256 px.
+        // scrcpy supplies a finished raster to the Dock, not an app icon asset the system can lay out.
+        let size = 256
+        let inset = CGFloat(size) * 100 / 1024
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        guard let canvas = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        canvas.clear(bounds)
+        canvas.interpolationQuality = .high
+        canvas.draw(image, in: bounds.insetBy(dx: inset, dy: inset))
         let png = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
+        guard let dockIcon = canvas.makeImage(),
+              let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, dockIcon, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
 
         let files = FileManager.default
@@ -157,6 +173,29 @@ final class ScreenMirror {
             try? files.removeItem(at: directory)
             return nil
         }
+    }
+
+    private static func prepareDockExecutable(_ scrcpy: URL, in directory: URL, package: String, title: String) -> URL? {
+        guard AndroidAppLaunch.isValidPackage(package),
+              let icon = NSImage(contentsOf: directory.appendingPathComponent("scrcpy.png")) else { return nil }
+        let bundle = directory.appendingPathComponent("Projection.app", isDirectory: true)
+        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        let binaries = contents.appendingPathComponent("MacOS", isDirectory: true)
+        let executable = binaries.appendingPathComponent("scrcpy")
+        let identifier = package.replacingOccurrences(of: "_", with: "-")
+        let info = ["CFBundleIdentifier": "io.github.0xlic.phone-plus.projection.\(identifier)",
+                    "CFBundleName": title, "CFBundleDisplayName": title,
+                    "CFBundleExecutable": "scrcpy", "CFBundlePackageType": "APPL", "CFBundleVersion": "1"]
+        do {
+            let files = FileManager.default
+            try files.createDirectory(at: binaries, withIntermediateDirectories: true)
+            // Use the installed executable directly; keep its signature, dependencies and resolved resource paths.
+            try files.createSymbolicLink(at: executable, withDestinationURL: scrcpy)
+            let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            try plist.write(to: contents.appendingPathComponent("Info.plist"))
+            // SDL registers the app before loading scrcpy.png. Give LaunchServices the same icon first.
+            return NSWorkspace.shared.setIcon(icon, forFile: bundle.path) ? executable : nil
+        } catch { return nil }
     }
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
@@ -198,9 +237,13 @@ final class ScreenMirror {
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         var iconDirectory: URL?
-        if case .app = target, let appIcon,
+        if case .app(let package) = target, let appIcon,
            let directory = Self.prepareIconDirectory(from: appIcon.url, option: appIcon.option) {
             iconDirectory = directory
+            if let bundled = Self.prepareDockExecutable(URL(fileURLWithPath: scrcpy), in: directory,
+                                                        package: package, title: title) {
+                p.executableURL = bundled
+            }
             env[appIcon.option.rawValue] = appIcon.option == .directory
                 ? directory.path : directory.appendingPathComponent("scrcpy.png").path
         }

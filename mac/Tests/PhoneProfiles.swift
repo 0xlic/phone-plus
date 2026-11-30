@@ -193,7 +193,13 @@ struct PhoneProfilesTests {
         for arg do
             case "$arg" in --window-title=*) receipt=${arg#*=} ;; esac
         done
-        printf '%s\n%s\n' "$SCRCPY_ICON_DIR" "$SCRCPY_ICON_PATH" > "$receipt"
+        printf '%s\n%s\n%s\n' "$SCRCPY_ICON_DIR" "$SCRCPY_ICON_PATH" "$0" > "$receipt"
+        case "$receipt" in
+            */modern-*|*/legacy)
+                contents=${0%/MacOS/scrcpy}
+                /usr/bin/plutil -lint "$contents/Info.plist" > /dev/null || exit 1
+                [ -f "$contents/../$(printf 'Icon\r')" ] || exit 1 ;;
+        esac
         case "$receipt" in
             */modern-*)
                 /bin/cp "$SCRCPY_ICON_DIR/scrcpy.png" "$receipt.png" &&
@@ -226,6 +232,37 @@ struct PhoneProfilesTests {
         }
         precondition(exits.count == cases.count && exits.values.allSatisfy { $0 == 0 })
 
+        let size = 256
+        let midpoint = size / 2
+        let center = (midpoint, midpoint)
+        let inset = 25 // 206 px artwork on a 256 px canvas (824/1024 macOS grid).
+        let last = size - inset - 1 // Inclusive artwork edge.
+        let canvasCorners = [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)]
+        let artworkCorners = [(inset, inset), (last, inset), (inset, last), (last, last)]
+        let marginMidpoints = [(inset - 1, midpoint), (last + 1, midpoint), (midpoint, inset - 1), (midpoint, last + 1)]
+        let artworkMidpoints = [(inset, midpoint), (last, midpoint), (midpoint, inset), (midpoint, last)]
+        func pixelSampler(in image: CGImage) -> ([(Int, Int)]) -> [[UInt8]] {
+            let bitmap = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                   bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+            bitmap.setBlendMode(.copy)
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+            return { points in
+                let bytes = bitmap.data!.assumingMemoryBound(to: UInt8.self)
+                return withExtendedLifetime(bitmap) {
+                    points.map { x, y in
+                        let offset = (y * size + x) * 4
+                        return Array(UnsafeBufferPointer(start: bytes + offset, count: 4))
+                    }
+                }
+            }
+        }
+        let originalSource = CGImageSourceCreateWithData(icon as CFData, nil)!
+        let original = pixelSampler(in: CGImageSourceCreateImageAtIndex(originalSource, 0, nil)!)
+        let originalCenter = original([center])[0]
+        let samplePoints = canvasCorners + artworkCorners + marginMidpoints + artworkMidpoints + [center]
+        precondition(original(samplePoints).allSatisfy { $0[3] == 255 }, "The input fixture must be opaque at every sample point")
+
         let env = ProcessInfo.processInfo.environment
         var directories = Set<URL>()
         for (_, name, _, option) in cases {
@@ -233,6 +270,7 @@ struct PhoneProfilesTests {
             let receipt = try! String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
             if name == "screen" || name == "missing" {
                 precondition(receipt[0] == (env["SCRCPY_ICON_DIR"] ?? "") && receipt[1] == (env["SCRCPY_ICON_PATH"] ?? ""))
+                precondition(receipt[2] == fake.path, "\(name): launch scrcpy directly when there is no app icon")
                 continue
             }
             let path = option == .directory ? receipt[0] : receipt[1]
@@ -242,7 +280,14 @@ struct PhoneProfilesTests {
             let pngURL = url.appendingPathExtension("png")
             let source = CGImageSourceCreateWithURL(pngURL as CFURL, nil)!
             precondition(CGImageSourceGetType(source) == UTType.png.identifier as CFString)
-            precondition(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == 128)
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+            precondition(image.width == size && image.height == size, "\(name): expected a 256 × 256 macOS icon raster")
+            let received = pixelSampler(in: image)
+            precondition(received(canvasCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG canvas corners must be transparent")
+            precondition(received(marginMidpoints).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG must be transparent just outside every artwork edge")
+            precondition(received(artworkMidpoints).allSatisfy { $0[3] == 255 }, "\(name): scrcpy PNG artwork must be opaque at each edge midpoint")
+            precondition(received(artworkCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG must round the corners of the inset artwork")
+            precondition(received([center])[0] == originalCenter, "\(name): scrcpy PNG must preserve the opaque center pixel")
         }
     }
 
