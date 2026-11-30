@@ -402,11 +402,12 @@ final class Reviver {
 
     // MARK: 메인 루틴
 
-    func revive() -> (ok: Bool, message: String) {
+    func revive(preservingMirrorSessions: Bool = false) -> (ok: Bool, message: String) {
         serverLock.lock(); defer { serverLock.unlock() }
         log(L("===== 다시 붙이기 시작", "===== Reconnect started"))
         causes = []
-        refreshAdb()
+        // Switching adb clients can also restart the server on a version mismatch.
+        if !preservingMirrorSessions { refreshAdb() }
         guard adb != nil else { return finish(false, L("adb를 찾을 수 없어요. 설정에서 adb를 설치해 주세요.", "adb not found. Install it from Settings.")) }
 
         // 1) 진단
@@ -439,9 +440,10 @@ final class Reviver {
         // 2) 시도 순서: 끊지 않는 방법 → 기억한 방법 → 나머지
         var order: [Strategy] = []
         if before.contains(where: { $0.state == "offline" }) { order.append(.reconnectOffline) }
-        if ownsServer, case .found = phone { order.append(.connectOnly) }
+        if ownsServer || (preservingMirrorSessions && owner != nil), case .found = phone { order.append(.connectOnly) }
         let quick = order.count
-        if phone != .permissionDenied { order += [.ownServer, .ownServerBonjour] }
+        // Replacing the adb server would terminate every running scrcpy session.
+        if phone != .permissionDenied, !preservingMirrorSessions { order += [.ownServer, .ownServerBonjour] }
         if let w = winner, let i = order.firstIndex(of: w), i > quick {
             order.remove(at: i); order.insert(w, at: quick)
         }
@@ -461,6 +463,10 @@ final class Reviver {
             }
         }
 
+        if preservingMirrorSessions, phone != .permissionDenied {
+            return finish(false, L("다른 미러링 창을 유지하기 위해 adb 서버를 다시 시작하지 않았어요. 창을 닫고 다시 시도해 주세요.",
+                                   "ADB was not restarted to protect other mirroring windows. Close them and try again."))
+        }
         return finish(false, causes.first ?? L("원인을 찾지 못했어요 — 진단 보기를 확인해 주세요", "Unknown cause — check Diagnostics"))
     }
 
@@ -589,6 +595,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let mirrorItem = NSMenuItem(title: L("화면 미러링 시작하기", "Start screen mirroring"), action: #selector(mirrorNow), keyEquivalent: "m")
     let mirrorOptions = NSMenu()
     var busy = false
+    // Open URLs may arrive before applicationDidFinishLaunching or during a reconnect.
+    private var readyForAppLaunches = false
+    private var pendingApps: [String] = []
+    private var openingApp: String?
     /// 권한 안내가 떠 있는 동안 refresh마다 권한이 다시 켜졌는지 본다
     private var checkingPermission = false
     var setupWindow: NSWindow?
@@ -632,7 +642,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
         Notifier.shared.onRetry = { [weak self] in self?.reviveNow() }
-        mirror.onExit = { [weak self] code, byUser in self?.mirrorDidExit(code: code, byUser: byUser) }
+        mirror.onExit = { [weak self] target, code, byUser in self?.mirrorDidExit(target, code: code, byUser: byUser) }
+        mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
         Notifier.shared.setup()
 
         // 옮긴 직후: 미리 고른 '로그인 시 자동 실행' 적용
@@ -642,7 +653,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 처음이거나(응용 프로그램 폴더 밖) adb가 없으면 설치 마법사, 옮긴 직후엔 이어서
         let firstRun = !AppInstall.isInApplications && !UserDefaults.standard.bool(forKey: "setupShown")
         if reviver.adb == nil || firstRun || CommandLine.arguments.contains("--after-move") { showSetup() }
-        if reviver.adb != nil, installedOrSetup() { reviveNow() }
+        readyForAppLaunches = true
+        if !pendingApps.isEmpty { openNextAndroidApp() }
+        else if reviver.adb != nil { reviveNow() }
         if CommandLine.arguments.contains("--network-help") { openSettings() }   // (개발용) 도우미 창 바로 열기
     }
 
@@ -657,10 +670,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // 이미 실행 중일 때 앱 아이콘을 다시 누르면 → 다시 붙이기
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        reviveNow(); return false
+        if readyForAppLaunches { reviveNow() }
+        return false
     }
 
-    func applicationWillTerminate(_ n: Notification) { mirror.stop(); reviver.shutdown() }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let package = AndroidAppLaunch.package(from: url) else {
+                log("Rejected malformed Android app launch URL") // Don't log untrusted URL contents.
+                continue
+            }
+            guard openingApp != package, !pendingApps.contains(package), !mirror.isRunning(.app(package)) else { continue }
+            pendingApps.append(package)
+        }
+        openNextAndroidApp()
+    }
+
+    func applicationWillTerminate(_ n: Notification) { mirror.stopAll(); reviver.shutdown() }
 
     // MARK: 화면 미러링 (scrcpy)
 
@@ -709,43 +735,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard installedOrSetup() else { return }
-        guard ScreenMirror.isInstalled else {
-            Toast.show(title: L("scrcpy가 필요해요", "scrcpy is required"),
-                       body: L("설정 창에서 '화면 미러링(scrcpy)도 설치'를 켜 주세요.", "Turn on 'Also install screen mirroring (scrcpy)' in Settings."), ok: false)
-            openSetup(step: .install)
+        guard !busy, let scrcpy = requireScrcpy() else { return }
+        startMirror(.screen, scrcpy: scrcpy)
+    }
+
+    private func requireScrcpy() -> String? {
+        if let scrcpy = ScreenMirror.findScrcpy() { return scrcpy }
+        Toast.show(title: L("scrcpy가 필요해요", "scrcpy is required"),
+                   body: L("설정 창에서 '화면 미러링(scrcpy)도 설치'를 켜 주세요.", "Turn on 'Also install screen mirroring (scrcpy)' in Settings."), ok: false)
+        openSetup(step: .install)
+        return nil
+    }
+
+    private func openNextAndroidApp() {
+        guard readyForAppLaunches, !busy, !pendingApps.isEmpty else { return }
+        guard installedOrSetup(), let scrcpy = requireScrcpy() else {
+            pendingApps.removeAll()
+            refresh()
             return
         }
-        guard !busy else { return }
+        let package = pendingApps.removeFirst()
+        openingApp = package
+        startMirror(.app(package), scrcpy: scrcpy)
+    }
+
+    private func startMirror(_ target: ScreenMirror.Target, scrcpy: String) {
         busy = true
-        mirrorItem.isEnabled = false
+        mirrorItem.isEnabled = mirror.isRunning // An open screen window can still be stopped.
         show(.working, L("미러링 준비 중…", "Preparing mirroring…"))
+        let preserve = mirror.hasActiveSessions
         queue.async {
-            var d = self.reviver.connected()
-            if d == nil {
+            if case .app(let package) = target, !ScreenMirror.supportsAppLaunch(scrcpy) {
+                DispatchQueue.main.async {
+                    self.appLaunchFailed(package, L("가상 화면으로 앱을 열려면 scrcpy 3.0 이상이 필요해요.",
+                                                    "Update to scrcpy 3.0 or later to open apps in a virtual display."))
+                    self.pendingApps.removeAll()
+                    self.finishConnectionWork()
+                }
+                return
+            }
+            var device = self.reviver.connected()
+            var failure: String?
+            if device == nil {
                 log(L("미러링 전 다시 붙이기", "Reconnecting before mirroring"))
-                let r = self.reviver.revive()
-                d = r.ok ? self.reviver.connected() : nil
-                if d == nil { Notifier.shared.post(ok: false, title: L("연결하지 못했어요", "Couldn't reconnect"), body: r.message) }
+                let r = self.reviver.revive(preservingMirrorSessions: preserve)
+                if r.ok { device = self.reviver.connected() } else { failure = r.message }
             }
-            if let d, let adb = self.reviver.adb {
-                let r = self.mirror.start(adb: adb, serial: d.serial, title: (d.model ?? L("휴대폰", "Phone")) + " · " + appName)
-                if !r.ok { Notifier.shared.post(ok: false, title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: r.message) }
-            }
+            let adb = self.reviver.adb
             DispatchQueue.main.async {
-                self.busy = false
-                self.mirrorItem.isEnabled = true
-                self.refresh()
+                guard let device, let adb else {
+                    self.reportConnectionFailure(failure ?? L("휴대폰의 무선 연결이 끊겼어요.", "The phone's wireless connection dropped."))
+                    self.finishConnectionWork()
+                    return
+                }
+                let name: String
+                switch target {
+                case .screen: name = device.model ?? L("휴대폰", "Phone")
+                case .app(let package): name = package
+                }
+                let r = self.mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial, title: name + " · " + appName) {
+                    self.finishConnectionWork()
+                }
+                if !r.ok {
+                    if case .app(let package) = target { self.appLaunchFailed(package, r.message) }
+                    else { Notifier.shared.post(ok: false, title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: r.message) }
+                    self.finishConnectionWork()
+                } else {
+                    self.mirrorItem.isEnabled = self.mirror.isRunning
+                    self.updateMirrorItem()
+                }
             }
         }
     }
 
-    func mirrorDidExit(code: Int32, byUser: Bool) {
+    private func finishConnectionWork() {
+        openingApp = nil
+        busy = false
+        mirrorItem.isEnabled = true
+        openNextAndroidApp()
+        refresh() // Skipped if the next app already started preparing.
+    }
+
+    private func reportConnectionFailure(_ message: String) {
+        // A single connection attempt serves URLs received during that attempt, too.
+        // Don't immediately repeat destructive or lengthy recovery; another click can retry.
+        if let package = openingApp ?? pendingApps.first { appLaunchFailed(package, message) }
+        else { Notifier.shared.post(ok: false, title: L("연결하지 못했어요", "Couldn't reconnect"), body: message) }
+        pendingApps.removeAll()
+    }
+
+    private func appLaunchFailed(_ package: String, _ message: String) {
+        log("Android app \(package): \(message)")
+        Toast.show(title: L("Android 앱을 열지 못했어요", "Couldn't open Android app"),
+                   body: "\(package) · \(message)", ok: false)
+    }
+
+    func mirrorDidExit(_ target: ScreenMirror.Target, code: Int32, byUser: Bool) {
         // 사용자가 창을 닫거나 메뉴에서 중지한 경우는 조용히. 그 밖(연결 끊김 등)은 알림.
         if !byUser && code != 0 {
-            Notifier.shared.post(ok: false, title: L("미러링이 끊겼어요", "Mirroring stopped"),
-                                 body: L("무선 연결이 끊겼을 수 있어요. ⌘M으로 다시 붙이고 미러링해요.", "Wireless debugging may have dropped. Press ⌘M to reconnect and mirror again."))
+            switch target {
+            case .screen:
+                Notifier.shared.post(ok: false, title: L("미러링이 끊겼어요", "Mirroring stopped"),
+                                     body: L("무선 연결이 끊겼을 수 있어요. ⌘M으로 다시 붙이고 미러링해요.", "Wireless debugging may have dropped. Press ⌘M to reconnect and mirror again."))
+            case .app(let package):
+                appLaunchFailed(package, L("scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요.", "scrcpy exited. See the mirroring log."))
+            }
         }
-        refresh()
+        if target == .screen { updateMirrorItem(); refresh() }
     }
 
     func updateMirrorItem() {
@@ -768,20 +864,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         busy = true
         show(.working, L("연결하는 중…", "Connecting…"))
         let started = Date()
+        let preserve = mirror.hasActiveSessions
         queue.async {
-            let r = self.reviver.revive()
+            let r = self.reviver.revive(preservingMirrorSessions: preserve)
             let d = self.reviver.connected()
             let denied = self.reviver.needsPermission
-            DispatchQueue.main.async { if denied { LocalNetwork.last = .denied } else if r.ok { LocalNetwork.last = .allowed } }
             let secs = max(1, Int(Date().timeIntervalSince(started).rounded()))
-            if r.ok {
-                Notifier.shared.post(ok: true, title: L("다시 연결됐어요", "Reconnected"), body: "\(d?.model ?? d?.serial ?? L("휴대폰", "Phone")) · " + L("{0}초 걸렸어요", "took {0}s", secs))
-            } else {
-                Notifier.shared.post(ok: false, title: L("연결하지 못했어요", "Couldn't reconnect"), body: r.message)
-            }
             DispatchQueue.main.async {
-                self.busy = false
-                self.refresh()
+                if denied { LocalNetwork.last = .denied } else if r.ok { LocalNetwork.last = .allowed }
+                if r.ok {
+                    Notifier.shared.post(ok: true, title: L("다시 연결됐어요", "Reconnected"), body: "\(d?.model ?? d?.serial ?? L("휴대폰", "Phone")) · " + L("{0}초 걸렸어요", "took {0}s", secs))
+                } else {
+                    self.reportConnectionFailure(r.message)
+                }
+                self.finishConnectionWork()
             }
         }
     }
