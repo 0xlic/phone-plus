@@ -196,8 +196,8 @@
 "Not connected yet" = "尚未連線";
 /* ko: 끊김 */
 "Disconnected" = "已中斷";
-/* ko: 끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 아이콘의 전파가 회색이면 연결, 빨강이면 끊김이에요. */
-"If it drops, click the menu bar icon or just open the app again. Gray waves = connected, red = disconnected." = "中斷時，按一下選單列圖示或重新開啟 App 即可。圖示的訊號波為灰色表示已連線，紅色表示已中斷。";
+/* ko: 끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 아이콘의 플러스가 회색이면 연결, 빨강이면 끊김이에요. */
+"If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected." = "中斷時，按一下選單列圖示或重新開啟 App 即可。圖示的加號為灰色表示已連線，紅色表示已中斷。";
 /* ko:  메뉴의 '화면 미러링 시작하기'(⌘M)으로 휴대폰 화면을 띄울 수 있어요. */
 " 'Start screen mirroring' (⌘M) in the menu shows your phone's screen." = "使用選單中的「開始螢幕鏡像」(⌘M) 可顯示手機螢幕。";
 /* ko: 휴대폰 페어링 · 이 Mac에서 처음 한 번 */
@@ -212,8 +212,6 @@
 "Try again" = "重試";
 /* ko: 진단 보기 */
 "Diagnostics" = "檢視診斷";
-/* ko: 알림 권한:  */
-"Notification permission: " = "通知權限: ";
 /* ko: 허용 */
 "allowed" = "已允許";
 /* ko: 없음 */

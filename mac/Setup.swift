@@ -16,12 +16,11 @@ extension Color {
     init(hex: UInt32) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
-    static let navy = Color(hex: 0x0F2233), navy2 = Color(hex: 0x1B3549), navyDone = Color(hex: 0x2A4A5F)
+    static let navy = Color(hex: 0x0F2233)
     static let brand = Color(hex: 0x3DDC84), onBrand = Color(hex: 0x0B1F14), brandText = Color(hex: 0x0F7A45)
     static let mint = Color(hex: 0xF1FCF6), mint2 = Color(hex: 0xE8F9F0)
     static let ink = Color(hex: 0x13202B), ink2 = Color(hex: 0x33424F), muted = Color(hex: 0x5B6874)
     static let line = Color(hex: 0xE3E8ED), line2 = Color(hex: 0xC9D2DA), soft = Color(hex: 0xF6F8FA)
-    static let side1 = Color(hex: 0xDCE6EE), side2 = Color(hex: 0x9FB2C2), side3 = Color(hex: 0x7F95A8), sideRing = Color(hex: 0x4A6378)
     static let danger = Color(hex: 0xC93A3A)
 }
 
@@ -407,16 +406,6 @@ struct AnyButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
-struct CheckBadge: View {
-    var filled = false
-    var body: some View {
-        ZStack {
-            Circle().fill(filled ? Color.brand : Color.navyDone).frame(width: 22, height: 22)
-            Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundColor(filled ? .onBrand : .brand)
-        }
-    }
-}
-
 struct PulseDot: View {
     @State private var on = false
     var color = Color.brand
@@ -458,27 +447,45 @@ struct Sidebar: View {
     @ObservedObject var m: SetupModel
     let titles: [(SetupModel.Step, String)] = [(.adb, L("adb 준비", "Get adb")), (.install, L("앱 설치", "Install")), (.network, L("네트워크 허용", "Local Network")), (.pair, L("휴대폰 페어링", "Pair phone")), (.done, L("완료", "Done"))]
 
+    private enum Palette {
+        static let surface = Color(hex: 0xF5F4F2)
+        static let divider = Color(hex: 0xDDD9D2)
+        static let selection = Color(hex: 0xE7E4DE)
+        static let secondary = Color(hex: 0x62615D)
+        static let pendingRing = Color(hex: 0x8E8B85)
+        static let completedFill = Color(hex: 0xD7EDE0)
+        static let completedMark = Color(hex: 0x165C35)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44).padding(-2)
+                if let phoneIcon = interfacePhoneIcon {
+                    Image(nsImage: phoneIcon).resizable().scaledToFit()
+                        .frame(width: 25, height: 44)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(appName).font(.system(size: 15, weight: .bold)).foregroundColor(.white)
-                    Text(L("무선 ADB 자동 재연결", "Auto-reconnect")).font(.system(size: 11)).foregroundColor(.side2)
+                    Text(appName).font(.system(size: 15, weight: .bold)).foregroundColor(.ink)
+                    Text(L("무선 ADB 자동 재연결", "Auto-reconnect")).font(.system(size: 11)).foregroundColor(Palette.secondary)
                 }
             }
+            .frame(minHeight: 44)
             VStack(spacing: 6) {
                 ForEach(titles, id: \.0) { step, title in row(step, title) }
             }
             Spacer(minLength: 0)
             Text(L("이미 있는 단계는 건너뜁니다", "Steps already done are skipped"))
-                .font(.system(size: 11)).foregroundColor(.side3)
+                .font(.system(size: 11)).foregroundColor(Palette.secondary)
                 .frame(height: 44, alignment: .leading)
         }
         .padding(EdgeInsets(top: 24, leading: 20, bottom: 28, trailing: 20))
         .frame(width: 216, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.navy)
+        .background(Palette.surface)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Palette.divider).frame(width: 1)
+        }
     }
 
     @ViewBuilder func row(_ step: SetupModel.Step, _ title: String) -> some View {
@@ -493,19 +500,31 @@ struct Sidebar: View {
                 }
             } else {
                 ZStack {
-                    Circle().stroke(Color.sideRing).frame(width: 21, height: 21)
-                    Text("\(step.rawValue + 1)").font(.system(size: 12)).foregroundColor(.side2)
+                    Circle().strokeBorder(Palette.pendingRing).frame(width: 22, height: 22)
+                    Text("\(step.rawValue + 1)").font(.system(size: 12)).foregroundColor(Palette.secondary)
                 }
             }
             Text(title).font(.system(size: 13, weight: current ? .semibold : .regular))
-                .foregroundColor(current ? .white : done ? .side1 : .side2)
+                .foregroundColor(current ? .ink : done ? .ink2 : Palette.secondary)
             Spacer(minLength: 0)
             if m.skipped.contains(step) && step != .done {
-                Text(L("건너뜀", "Skipped")).font(.system(size: 11)).foregroundColor(.side3)
+                Text(L("건너뜀", "Skipped")).font(.system(size: 11)).foregroundColor(Palette.secondary)
             }
         }
         .padding(.vertical, 9).padding(.horizontal, 10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(current ? Color.navy2 : .clear))
+        .background(RoundedRectangle(cornerRadius: 8).fill(current ? Palette.selection : .clear))
+    }
+
+    private struct CheckBadge: View {
+        let filled: Bool
+
+        var body: some View {
+            ZStack {
+                Circle().fill(filled ? Color.brand : Palette.completedFill).frame(width: 22, height: 22)
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy))
+                    .foregroundColor(filled ? .onBrand : Palette.completedMark)
+            }
+        }
     }
 }
 
@@ -807,7 +826,7 @@ struct DoneStep: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line))
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "info.circle").foregroundColor(.muted)
-                Text(L("끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 아이콘의 전파가 회색이면 연결, 빨강이면 끊김이에요.", "If it drops, click the menu bar icon or just open the app again. Gray waves = connected, red = disconnected.")
+                Text(L("끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요.", "If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected.")
                      + (ScreenMirror.isInstalled ? L(" 메뉴의 '화면 미러링 시작하기'(⌘M)으로 휴대폰 화면을 띄울 수 있어요.", " 'Start screen mirroring' (⌘M) in the menu shows your phone's screen.") : ""))
                     .font(.system(size: 12)).foregroundColor(.ink2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)

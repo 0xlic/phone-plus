@@ -4,7 +4,6 @@
 // (터미널/itda 데몬 등 권한 없는 프로그램이 띄운 서버는 휴대폰에 `No route to host`로 막힘)
 import AppKit
 import Network
-import UserNotifications
 
 // MARK: - 경로, 로그
 
@@ -44,69 +43,45 @@ func log(_ msg: String) {
     }
 }
 
-// MARK: - 알림 (macOS 기본 알림 = 앱 아이콘·이름으로 표시, 권한이 없으면 자체 팝업)
+// MARK: - Connection banners
 
-final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+// Notification Center owns its sender icon. Use an in-app banner so these
+// transient messages can use the same phone-only artwork as Settings.
+let interfacePhoneIcon = Bundle.main.image(forResource: "interface-phone")
+    ?? NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+
+final class Notifier {
     static let shared = Notifier()
     var onRetry: () -> Void = {}
 
-    func setup() {
-        let c = UNUserNotificationCenter.current()
-        c.delegate = self
-        let retry = UNNotificationAction(identifier: "retry", title: L("다시 시도", "Try again"))
-        let logs = UNNotificationAction(identifier: "log", title: L("진단 보기", "Diagnostics"))
-        c.setNotificationCategories([UNNotificationCategory(identifier: "fail", actions: [retry, logs], intentIdentifiers: [])])
-        c.requestAuthorization(options: [.alert, .sound]) { ok, err in
-            log(L("알림 권한: ", "Notification permission: ") + (ok ? L("허용", "allowed") : L("없음", "denied")) + " \(err.map { "\($0)" } ?? "")")
-        }
-    }
-
     func post(ok: Bool, title: String, body: String) {
-        UNUserNotificationCenter.current().getNotificationSettings { s in
-            guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else {
-                DispatchQueue.main.async { Toast.show(title: title, body: body, ok: ok) }
-                return
-            }
-            let c = UNMutableNotificationContent()
-            c.title = title
-            c.body = body
-            c.sound = ok ? nil : .default
-            if !ok { c.categoryIdentifier = "fail" }
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)) { err in
-                if err != nil { DispatchQueue.main.async { Toast.show(title: title, body: body, ok: ok) } }
-            }
-        }
-    }
-
-    // 메뉴 막대 앱이어도 배너가 뜨게
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler handler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        handler([.banner, .sound, .list])
-    }
-
-    // 실패 알림: "다시 시도" → 다시 붙이기, 알림 자체나 "진단 보기" → 진단 로그
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler handler: @escaping () -> Void) {
-        let failed = response.notification.request.content.categoryIdentifier == "fail"
         DispatchQueue.main.async {
-            if response.actionIdentifier == "retry" { self.onRetry() }
-            else if failed { NSWorkspace.shared.open(logURL) }
+            Toast.show(title: title, body: body, ok: ok,
+                       onRetry: ok ? nil : self.onRetry,
+                       onDiagnostics: ok ? nil : { NSWorkspace.shared.open(logURL) })
         }
-        handler()
     }
 }
 
-/// 화면 오른쪽 위에 앱 아이콘이 들어간 팝업을 잠깐 띄운다 (알림 권한이 없을 때)
+final class ToastButton: NSButton {
+    var onPress: () -> Void = {}
+    @objc func pressed() { onPress() }
+}
+
 enum Toast {
     static var panel: NSPanel?
 
-    static func show(title: String, body: String, ok: Bool) {
+    static func show(title: String, body: String, ok: Bool,
+                     onRetry: (() -> Void)? = nil, onDiagnostics: (() -> Void)? = nil) {
         panel?.close()
-        let w: CGFloat = 360, h: CGFloat = 80
+        let actions = [(L("다시 시도", "Try again"), onRetry), (L("진단 보기", "Diagnostics"), onDiagnostics)]
+            .compactMap { title, action in action.map { (title, $0) } }
+        let w: CGFloat = 360, h: CGFloat = actions.isEmpty ? 80 : 106
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = .statusBar
         p.isOpaque = false
+        p.isReleasedWhenClosed = false
         p.backgroundColor = .clear
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -117,17 +92,36 @@ enum Toast {
         bg.wantsLayer = true
         bg.layer?.cornerRadius = 16
         bg.layer?.masksToBounds = true
-        let icon = NSImageView(frame: NSRect(x: 14, y: 16, width: 48, height: 48))
-        icon.image = NSApp.applicationIconImage
+        let icon = NSImageView(frame: NSRect(x: 17, y: h - 62, width: 24, height: 46))
+        icon.image = interfacePhoneIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
         let t = NSTextField(labelWithString: title)
         t.font = .boldSystemFont(ofSize: 13)
-        t.frame = NSRect(x: 74, y: 46, width: w - 88, height: 18)
+        t.frame = NSRect(x: 54, y: h - 34, width: w - 68, height: 18)
         let b = NSTextField(wrappingLabelWithString: body)
         b.font = .systemFont(ofSize: 12)
         b.textColor = .secondaryLabelColor
         b.maximumNumberOfLines = 2
-        b.frame = NSRect(x: 74, y: 10, width: w - 88, height: 34)
+        b.frame = NSRect(x: 54, y: h - 70, width: w - 68, height: 34)
         [icon, t, b].forEach(bg.addSubview)
+        var actionX: CGFloat = 54
+        for (title, action) in actions {
+            let button = ToastButton(frame: .zero)
+            button.title = title
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.target = button
+            button.action = #selector(ToastButton.pressed)
+            button.onPress = { [weak p] in
+                p?.orderOut(nil)
+                if panel === p { panel = nil }
+                action()
+            }
+            button.sizeToFit()
+            button.setFrameOrigin(NSPoint(x: actionX, y: 10))
+            actionX += button.frame.width + 8
+            bg.addSubview(button)
+        }
         p.contentView = bg
 
         if let s = NSScreen.main?.visibleFrame { p.setFrameOrigin(NSPoint(x: s.maxX - w - 16, y: s.maxY - h - 12)) }
@@ -644,7 +638,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Notifier.shared.onRetry = { [weak self] in self?.reviveNow() }
         mirror.onExit = { [weak self] target, code, byUser in self?.mirrorDidExit(target, code: code, byUser: byUser) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
-        Notifier.shared.setup()
 
         // 옮긴 직후: 미리 고른 '로그인 시 자동 실행' 적용
         if CommandLine.arguments.contains("--after-move"), UserDefaults.standard.bool(forKey: "wantLogin") {
