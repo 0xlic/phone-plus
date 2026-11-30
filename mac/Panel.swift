@@ -98,20 +98,9 @@ private struct RowButtonStyle: ButtonStyle {
     }
 }
 
-/// 바닥의 작은 테두리 버튼 (설정·종료)
-struct SmallBorderButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0)))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.2), lineWidth: 1))
-            .contentShape(Rectangle())
-    }
-}
-
 private struct IconDisk<Glyph: View>: View {
     var tint: Color = .primary
+    var size: CGFloat = 28
     @ViewBuilder var glyph: Glyph
 
     var body: some View {
@@ -120,7 +109,7 @@ private struct IconDisk<Glyph: View>: View {
             glyph.font(.system(size: 12, weight: .medium))
         }
         .foregroundStyle(tint)
-        .frame(width: 28, height: 28)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
@@ -162,16 +151,17 @@ struct PanelView: View {
         let tint: Color = m.canCast ? .primary : .secondary
         return HStack(spacing: 4) {
             Button { m.act(.mirror) } label: {
-                HStack(spacing: 10) {
-                    IconDisk(tint: tint) { Image(systemName: m.mirroring ? "stop.fill" : "display") }
+                HStack(spacing: 12) {
+                    IconDisk(tint: tint, size: 24) { Image(systemName: m.mirroring ? "stop.fill" : "display") }
                     Text(m.mirroring ? L("미러링 중지", "Stop casting") : L("화면 미러링", "Cast screen"))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1)
                         .foregroundStyle(tint)
                 }
             }
-            .buttonStyle(RowButtonStyle())
+            .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10), fillsWidth: false))
             .disabled(!m.canCast)
 
+            Spacer(minLength: 0)
             latencyView
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -301,39 +291,43 @@ private struct PanelFooter: View {
     @ObservedObject var m: PanelModel
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text("v\(appVersion)" + (m.adbVersion.map { " · adb \($0)" } ?? ""))
-                .font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary).lineLimit(1)
-            Spacer(minLength: 0)
-            Button(L("설정", "Settings")) { m.act(.settings) }.buttonStyle(SmallBorderButton())
-            Button(L("종료", "Quit")) { m.act(.quit) }.buttonStyle(SmallBorderButton())
-                .help(L("종료 (adb 서버도 종료)", "Quit (stops adb server)"))
-        }
-        .padding(.horizontal, 14).padding(.top, 1).padding(.bottom, 8)
-        .frame(width: PanelView.width)
+        Text("v\(appVersion)" + (m.adbVersion.map { " · adb \($0)" } ?? ""))
+            .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            .padding(.leading, 14).padding(.trailing, 8).padding(.bottom, 4)
+            .fixedSize()
     }
 }
 
-/// Static approximation of the native menu row for offscreen screenshots.
+/// Static approximation of the native menu for offscreen screenshots.
 struct PanelPreview: View {
     var m: PanelModel
     var solid: Color
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             PanelView(m: m)
             PanelDivider()
+            Text(L("설정", "Settings")).modifier(PreviewMenuItem())
             HStack {
-                Text(PhoneLog.menuTitle).font(.system(size: 13))
+                Text(PhoneLog.menuTitle)
                 Spacer()
-                Text("›").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14).padding(.vertical, 3)
+            .modifier(PreviewMenuItem())
+            Text(L("종료", "Quit")).modifier(PreviewMenuItem())
             PanelDivider()
             PanelFooter(m: m)
         }
         .frame(width: PanelView.width)
         .background(solid)
+    }
+
+    private struct PreviewMenuItem: ViewModifier {
+        func body(content: Content) -> some View {
+            content.font(.system(size: 13)).padding(.horizontal, 14).padding(.vertical, 3)
+        }
     }
 }
 
@@ -363,7 +357,7 @@ final class MenuPanel: NSObject, NSMenuDelegate {
         addHostedItem(host)
         menu.addItem(.separator())
 
-        // A real AppKit item lets the submenu open on hover and work with keyboard navigation.
+        addActionItem(L("설정", "Settings"), action: #selector(selectSettings(_:)))
         let logs = NSMenuItem(title: PhoneLog.menuTitle, action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: logs.title)
         for log in PhoneLog.allCases {
@@ -374,7 +368,8 @@ final class MenuPanel: NSObject, NSMenuDelegate {
         }
         logs.submenu = submenu
         menu.addItem(logs)
-
+        addActionItem(L("종료", "Quit"), action: #selector(selectQuit(_:)))
+            .toolTip = L("종료 (adb 서버도 종료)", "Quit (stops adb server)")
         menu.addItem(.separator())
         addHostedItem(footer)
         sub = model.objectWillChange.sink { [weak self] _ in
@@ -410,14 +405,26 @@ final class MenuPanel: NSObject, NSMenuDelegate {
     }
 
     func dismiss(perform action: (() -> Void)? = nil) {
-        guard isShown else { action?(); return }
+        // Native items may send their action after menuDidClose but before performClick returns.
+        guard presenting else { action?(); return }
         afterDismiss = action
-        menu.cancelTracking()
+        if isShown { menu.cancelTracking() }
     }
+
+    @objc private func selectSettings(_ item: NSMenuItem) { model.act(.settings) }
+    @objc private func selectQuit(_ item: NSMenuItem) { model.act(.quit) }
 
     @objc private func selectLog(_ item: NSMenuItem) {
         guard let log = item.representedObject as? PhoneLog else { return }
         model.act(.openLog(log))
+    }
+
+    @discardableResult
+    private func addActionItem(_ title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return item
     }
 
     private func addHostedItem(_ view: NSView) {
