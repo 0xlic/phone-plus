@@ -3,7 +3,7 @@
 // 기기는 앱이 알고 있는 무선 serial을 `-s`로 지정 → USB가 같이 꽂혀 있어도 무선으로 미러링.
 import AppKit
 
-let mirrorLogURL = home.appendingPathComponent("Library/Logs/phone-plus-mirror.log")
+let mirrorLogURL = logDirectoryURL.appendingPathComponent("phone-plus-mirror.log")
 
 enum MirrorQuality: String, CaseIterable, Codable {
     case low = "4M", normal = "8M", high = "16M"
@@ -154,8 +154,7 @@ final class ScreenMirror {
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         p.environment = env
-        let fd = open(mirrorLogURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
-        let output = fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let output = openLogForAppending(mirrorLogURL)
         try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
         let pipe = Pipe()
         p.standardOutput = pipe; p.standardError = pipe

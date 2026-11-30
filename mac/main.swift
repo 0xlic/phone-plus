@@ -27,21 +27,28 @@ func L(_ ko: String, _ en: String, _ args: Any...) -> String {
     for (i, a) in args.enumerated() { s = s.replacingOccurrences(of: "{\(i)}", with: "\(a)") }
     return s
 }
-let logURL = home.appendingPathComponent("Library/Logs/phone-plus.log")
-let serverLogURL = home.appendingPathComponent("Library/Logs/phone-plus-server.log")
+let logDirectoryURL = home.appendingPathComponent("Library/Logs/PhonePlus", isDirectory: true)
+let logURL = logDirectoryURL.appendingPathComponent("phone-plus.log")
+let serverLogURL = logDirectoryURL.appendingPathComponent("phone-plus-server.log")
 let supportDir = home.appendingPathComponent("Library/Application Support/phone-plus")
 /// macOS 13~15는 로컬 네트워크 화면, macOS 27은 바로 가는 주소가 없어 '개인정보 보호 및 보안' 첫 화면이 열린다 (NetworkHelp가 안내)
 let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
 
+func openLogForAppending(_ url: URL) -> FileHandle? {
+    do {
+        try FileManager.default.createDirectory(at: logDirectoryURL, withIntermediateDirectories: true)
+    } catch {
+        return nil
+    }
+    let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+    return fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+}
+
 func log(_ msg: String) {
+    guard let output = openLogForAppending(logURL) else { return }
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    let data = "\(f.string(from: Date())) \(msg)\n".data(using: .utf8)!
-    if let h = try? FileHandle(forWritingTo: logURL) {
-        h.seekToEndOfFile(); h.write(data); try? h.close()
-    } else {
-        try? data.write(to: logURL)
-    }
+    try? output.write(contentsOf: Data("\(f.string(from: Date())) \(msg)\n".utf8))
 }
 
 // MARK: - Native alerts
@@ -362,11 +369,8 @@ final class Reviver {
             environment.merge(["ADB_MDNS": "0", "ADB_EMU": "0"]) { $1 }
         }
         p.environment = environment
-        if !FileManager.default.fileExists(atPath: serverLogURL.path) {
-            FileManager.default.createFile(atPath: serverLogURL.path, contents: nil)
-        }
-        if let h = try? FileHandle(forWritingTo: serverLogURL) {
-            h.seekToEndOfFile(); p.standardOutput = h; p.standardError = h
+        if let output = openLogForAppending(serverLogURL) {
+            p.standardOutput = output; p.standardError = output
         }
         do { try p.run() } catch { log("Failed to start managed ADB: \(error)"); return false }
         server = p
@@ -689,7 +693,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
-        settingsModel.mirrorLog = { [weak self] in self?.openMirrorLog() }
         mirror.onExit = { [weak self] target, code, user in self?.mirrorDidExit(target, code: code, byUser: user) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
         DispatchQueue.global().async { [weak self] in
@@ -1437,16 +1440,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(addr, forType: .string)
             }
         case .pair: panel.dismiss { self.addPhone() }
-        case .diagnostics: panel.dismiss { self.openLog() }
+        case .openLog(let log): panel.dismiss { self.openLog(log) }
         case .permission: panel.dismiss { self.openNetworkSettings() }
         case .settings: panel.dismiss { self.showPhoneSettings() }
         case .quit: panel.dismiss { NSApp.terminate(nil) }
-        case .mirrorLog: panel.dismiss { self.openMirrorLog() }
         }
     }
 
-    private func openLog() { NSWorkspace.shared.open(logURL) }
-    private func openMirrorLog() { NSWorkspace.shared.open(mirrorLogURL) }
+    private func openLog(_ log: PhoneLog = .app) {
+        guard NSWorkspace.shared.open(log.url) else {
+            AppAlert.show(title: L("로그를 열 수 없어요", "Couldn’t open log"), body: log.url.path)
+            return
+        }
+    }
     @objc private func openNetworkSettings() {
         NetworkHelp.shared.show { [weak self] in
             guard let self else { return }

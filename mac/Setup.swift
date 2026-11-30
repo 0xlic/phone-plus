@@ -1247,7 +1247,7 @@ func saveSnapshots(to dir: URL) {
             m.phones = [first, backup]
             m.activeID = first.id
             setup(m)
-            let view = PanelView(m: m, solid: dark ? Color(white: 0.17) : Color(white: 0.985))
+            let view = PanelPreview(m: m, solid: dark ? Color(white: 0.17) : Color(white: 0.985))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.12), lineWidth: 1))
                 .padding(20).background(dark ? Color(hex: 0x2B3440) : Color(hex: 0xC9DDF0))

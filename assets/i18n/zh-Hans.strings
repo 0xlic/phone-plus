@@ -318,8 +318,11 @@
 "Turn phone screen off" = "镜像时关闭手机屏幕";
 /* ko: 동영상으로 녹화 (Movies 폴더) */
 "Record to Movies folder" = "录制为视频 (“影片”文件夹)";
-/* ko: 미러링 로그 보기 */
-"Mirroring log" = "查看镜像日志";
+"Logs" = "日志";
+"Application log" = "应用日志";
+"ADB server log" = "ADB 服务日志";
+"Mirroring log" = "镜像日志";
+"Couldn’t open log" = "无法打开日志";
 /* ko: 옵션은 다음 미러링부터 적용돼요 */
 "Options apply to the next mirroring session" = "选项将从下次镜像开始生效";
 /* ko: scrcpy가 필요해요 */

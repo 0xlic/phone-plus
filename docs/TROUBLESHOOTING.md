@@ -24,7 +24,7 @@ USB 不需要 Wi‑Fi、无线调试或 macOS 本地网络权限。请在向导�
 | `doesn't match this client` 或重连后很快又掉线 | 退出上游应用和可能启动另一版本 ADB 服务的工具，再从 Phone Plus 重连。不要并行运行争用 `5037` 的多个工具。 |
 | 提示缺少 scrcpy | 安装 Homebrew 并运行 `brew install scrcpy`，或在安装向导里勾选同时安装屏幕镜像。 |
 | 镜像中途关闭 | 无线调试断开时 scrcpy 会退出。再次选择「开始屏幕镜像」，应用会先尝试重连；不会自动重新打开已有的镜像窗口。 |
-| 关闭了重连失败弹窗 | 手动重连失败时，macOS 原生弹窗提供「重试」和「查看诊断」。关闭弹窗后，仍可从菜单栏打开「查看诊断」看连接记录。 |
+| 关闭了重连失败弹窗 | 手动重连失败时，macOS 原生弹窗提供「重试」和「查看诊断」。关闭弹窗后，仍可从菜单栏的「日志 → 应用日志」查看连接记录。 |
 
 ## 本地网络权限（仅 Wi‑Fi）
 
@@ -56,9 +56,9 @@ dns-sd -G v4 '<主机名>'
 
 | 路径 | 内容 |
 |---|---|
-| `~/Library/Logs/phone-plus.log` | 应用和重连诊断 |
-| `~/Library/Logs/phone-plus-server.log` | ADB 服务日志 |
-| `~/Library/Logs/phone-plus-mirror.log` | scrcpy 输出 |
+| `~/Library/Logs/PhonePlus/phone-plus.log` | 应用和重连诊断 |
+| `~/Library/Logs/PhonePlus/phone-plus-server.log` | ADB 服务日志 |
+| `~/Library/Logs/PhonePlus/phone-plus-mirror.log` | scrcpy 输出 |
 | `~/Library/Application Support/phone-plus` | 应用支持目录 |
 
 分享日志前，检查并遮盖设备名称、序列号、IP 地址和本地路径。Phone Plus 使用现有用户级 ADB 密钥；不要把删除或重建密钥作为一般排障步骤，以免影响其他工具已建立的配对。

@@ -12,8 +12,31 @@ struct PhoneInfo: Equatable {
     var since: Date
 }
 
+enum PhoneLog: CaseIterable {
+    case app, server, mirror
+
+    var title: String {
+        switch self {
+        case .app: return L("앱 로그", "Application log")
+        case .server: return L("ADB 서버 로그", "ADB server log")
+        case .mirror: return L("미러링 로그", "Mirroring log")
+        }
+    }
+
+    var url: URL {
+        switch self {
+        case .app: return logURL
+        case .server: return serverLogURL
+        case .mirror: return mirrorLogURL
+        }
+    }
+
+    static var menuTitle: String { L("로그", "Logs") }
+}
+
 enum PanelAction {
-    case mirror, copyAddress, pair, diagnostics, permission, settings, quit, mirrorLog
+    case mirror, copyAddress, pair, permission, settings, quit
+    case openLog(PhoneLog)
     case switchPhone(UUID), launchApp(String), retryPrevious(UUID)
     case toggleLink(UUID), deviceSettings(UUID), moreDevices
 }
@@ -108,8 +131,7 @@ private struct PanelDivider: View {
 
 struct PanelView: View {
     @ObservedObject var m: PanelModel
-    /// 스냅샷: 반투명 재질 대신 단색 바탕
-    var solid: Color? = nil
+    static let width: CGFloat = 320
 
     private var working: Bool { m.working }
     private var visiblePhones: [PhoneProfile] {
@@ -131,12 +153,9 @@ struct PanelView: View {
             }
             actionRow(L("휴대폰 추가", "Add phone"), icon: "plus", trailing: "arrow.up.right", action: .pair)
                 .disabled(working)
-            PanelDivider()
-            footer
         }
-        .padding(.horizontal, 6).padding(.top, 8).padding(.bottom, 8)
-        .frame(width: 320)
-        .background(solid ?? .clear)
+        .padding(.horizontal, 6).padding(.top, 8)
+        .frame(width: Self.width)
     }
 
     private var mirrorRow: some View {
@@ -276,18 +295,45 @@ struct PanelView: View {
         .buttonStyle(RowButtonStyle())
     }
 
-    // 버전 · adb 버전 / 진단 · 설정 · 종료
-    private var footer: some View {
+}
+
+private struct PanelFooter: View {
+    @ObservedObject var m: PanelModel
+
+    var body: some View {
         HStack(spacing: 6) {
             Text("v\(appVersion)" + (m.adbVersion.map { " · adb \($0)" } ?? ""))
                 .font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary).lineLimit(1)
             Spacer(minLength: 0)
-            Button(L("진단 보기", "Diagnostics")) { m.act(.diagnostics) }.buttonStyle(SmallBorderButton())
             Button(L("설정", "Settings")) { m.act(.settings) }.buttonStyle(SmallBorderButton())
             Button(L("종료", "Quit")) { m.act(.quit) }.buttonStyle(SmallBorderButton())
                 .help(L("종료 (adb 서버도 종료)", "Quit (stops adb server)"))
         }
-        .padding(.horizontal, 8).padding(.top, 1)
+        .padding(.horizontal, 14).padding(.top, 1).padding(.bottom, 8)
+        .frame(width: PanelView.width)
+    }
+}
+
+/// Static approximation of the native menu row for offscreen screenshots.
+struct PanelPreview: View {
+    var m: PanelModel
+    var solid: Color
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PanelView(m: m)
+            PanelDivider()
+            HStack {
+                Text(PhoneLog.menuTitle).font(.system(size: 13))
+                Spacer()
+                Text("›").foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 3)
+            PanelDivider()
+            PanelFooter(m: m)
+        }
+        .frame(width: PanelView.width)
+        .background(solid)
     }
 }
 
@@ -296,8 +342,9 @@ struct PanelView: View {
 /// AppKit draws the background, outline and shadow; SwiftUI only draws the card contents.
 final class MenuPanel: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
-    private let cardItem = NSMenuItem()
+    private let model: PanelModel
     private let host: NSHostingView<PanelView>
+    private let footer: NSHostingView<PanelFooter>
     private var sub: AnyCancellable?
     private var afterDismiss: (() -> Void)?
     private var presenting = false
@@ -306,14 +353,30 @@ final class MenuPanel: NSObject, NSMenuDelegate {
     var didClose: () -> Void = {}
 
     init(model: PanelModel) {
+        self.model = model
         host = NSHostingView(rootView: PanelView(m: model))
+        footer = NSHostingView(rootView: PanelFooter(m: model))
         super.init()
         fit()
         menu.delegate = self
         menu.autoenablesItems = false
-        cardItem.isEnabled = true
-        cardItem.view = host
-        menu.addItem(cardItem)
+        addHostedItem(host)
+        menu.addItem(.separator())
+
+        // A real AppKit item lets the submenu open on hover and work with keyboard navigation.
+        let logs = NSMenuItem(title: PhoneLog.menuTitle, action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: logs.title)
+        for log in PhoneLog.allCases {
+            let item = NSMenuItem(title: log.title, action: #selector(selectLog(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = log
+            submenu.addItem(item)
+        }
+        logs.submenu = submenu
+        menu.addItem(logs)
+
+        menu.addItem(.separator())
+        addHostedItem(footer)
         sub = model.objectWillChange.sink { [weak self] _ in
             // Menu tracking uses its own run loop mode. AppKit resizes the menu when the item view's frame changes.
             RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
@@ -352,9 +415,23 @@ final class MenuPanel: NSObject, NSMenuDelegate {
         menu.cancelTracking()
     }
 
+    @objc private func selectLog(_ item: NSMenuItem) {
+        guard let log = item.representedObject as? PhoneLog else { return }
+        model.act(.openLog(log))
+    }
+
+    private func addHostedItem(_ view: NSView) {
+        let item = NSMenuItem()
+        item.isEnabled = true
+        item.view = view
+        menu.addItem(item)
+    }
+
     private func fit() {
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        host.setFrameSize(NSSize(width: ceil(size.width), height: ceil(size.height)))
+        for view in [host as NSView, footer as NSView] {
+            view.layoutSubtreeIfNeeded()
+            let size = view.fittingSize
+            view.setFrameSize(NSSize(width: ceil(size.width), height: ceil(size.height)))
+        }
     }
 }
