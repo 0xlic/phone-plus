@@ -24,14 +24,39 @@ enum MirrorQuality: String, CaseIterable {
     }
 }
 
-final class ScreenMirror {
-    private(set) var process: Process?
-    private var stoppedByUser = false
-    private let defaults = UserDefaults.standard
-    /// scrcpy가 끝났을 때 (코드, 사용자가 중지한 것인지)
-    var onExit: (Int32, Bool) -> Void = { _, _ in }
+enum AndroidAppLaunch {
+    static func package(from url: URL) -> String? {
+        // Only the canonical route is accepted, with no decoding or extra URL fields.
+        let prefix = "phoneplus://launch?package="
+        let raw = url.absoluteString
+        guard raw.hasPrefix(prefix) else { return nil }
+        let package = raw.dropFirst(prefix.count)
+        guard package.utf8.count <= 255,
+              package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
+                            options: .regularExpression) != nil else { return nil }
+        return String(package)
+    }
+}
 
-    var isRunning: Bool { process?.isRunning ?? false }
+final class ScreenMirror {
+    enum Target: Hashable { case screen, app(String) }
+
+    private final class Session {
+        let process = Process()
+        var stopRequested = false
+        var startupFinished: (() -> Void)?
+        var partialLine = Data()
+    }
+
+    // Session state and callbacks belong to the main queue.
+    private var sessions: [Target: Session] = [:]
+    private let defaults = UserDefaults.standard
+    var onExit: (Target, Int32, Bool) -> Void = { _, _, _ in }
+    var onAppLaunchError: (String, String) -> Void = { _, _ in }
+
+    var isRunning: Bool { isRunning(.screen) }
+    func isRunning(_ target: Target) -> Bool { sessions[target]?.process.isRunning == true }
+    var hasActiveSessions: Bool { sessions.values.contains { $0.process.isRunning } }
 
     // MARK: 설정 (UserDefaults)
 
@@ -87,28 +112,42 @@ final class ScreenMirror {
 
     // MARK: 실행 · 중지
 
+    static func supportsAppLaunch(_ scrcpy: String) -> Bool {
+        let help = run(scrcpy, ["--help"], timeout: 5)
+        let flags = Set(help.out.split(separator: "\n").compactMap { line in
+            line.split(whereSeparator: { $0.isWhitespace || $0 == "[" || $0 == "=" }).first
+        })
+        return help.code == 0 && flags.contains("--new-display") && flags.contains("--start-app")
+    }
+
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
-    func start(adb: String, serial: String, title: String) -> (ok: Bool, message: String) {
-        guard let scrcpy = ScreenMirror.findScrcpy() else {
-            return (false, L("scrcpy가 설치되어 있지 않아요. 설정 창에서 '화면 미러링도 설치'를 켜 주세요.", "scrcpy is not installed. Turn on 'Also install screen mirroring' in Settings."))
+    func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
+               onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
+        guard !isRunning(target) else {
+            DispatchQueue.main.async(execute: onStartupFinished)
+            return (true, "")
         }
-        if isRunning { return (true, L("이미 미러링 중이에요.", "Already mirroring.")) }
-
-        var args = ["-s", serial,
-                    "--video-bit-rate=\(quality.rawValue)",
-                    "--window-title=\(title)",
-                    "--stay-awake",
-                    "--keyboard=uhid"]            // HID 키보드: 한글 입력 호환
-        if !audio { args.append("--no-audio") }
+        var args = ["-s", serial, "--video-bit-rate=\(quality.rawValue)", "--window-title=\(title)"]
         if alwaysOnTop { args.append("--always-on-top") }
-        if turnScreenOff { args.append("--turn-screen-off") }
-        if record {
-            let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-            let file = recordDir.appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
-            args.append("--record=\(file.path)")
+        switch target {
+        case .screen:
+            args += ["--stay-awake", "--keyboard=uhid"]   // HID 키보드: 한글 입력 호환
+            if !audio { args.append("--no-audio") }
+            if turnScreenOff { args.append("--turn-screen-off") }
+            if record {
+                let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
+                let file = recordDir.appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
+                args.append("--record=\(file.path)")
+            }
+        case .app(let package):
+            // Audio capture and display power are device-wide. Do not compete with screen mirroring.
+            // The default SDK keyboard targets this virtual display, unlike UHID on older Android releases.
+            args += ["--new-display", "--start-app=\(package)", "--no-audio", "--no-power-on"]
         }
 
-        let p = Process()
+        let session = Session()
+        session.startupFinished = onStartupFinished
+        let p = session.process
         p.executableURL = URL(fileURLWithPath: scrcpy)
         p.arguments = args
         // ADB: 앱의 adb를 쓰게 함 (서버 버전 불일치 방지). PATH: scrcpy 폴더를 앞에 (scrcpy-server 탐색용)
@@ -116,35 +155,87 @@ final class ScreenMirror {
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         p.environment = env
-        if !FileManager.default.fileExists(atPath: mirrorLogURL.path) {
-            FileManager.default.createFile(atPath: mirrorLogURL.path, contents: nil)
+        let fd = open(mirrorLogURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        let output = fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
+        let pipe = Pipe()
+        p.standardOutput = pipe; p.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self, weak session] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
+            try? output?.write(contentsOf: data)
+            DispatchQueue.main.async { [weak self, weak session] in
+                guard let self, let session, self.sessions[target] === session else { return }
+                self.handleOutput(data, from: session, target: target)
+            }
         }
-        if let h = try? FileHandle(forWritingTo: mirrorLogURL) {
-            h.seekToEndOfFile()
-            h.write("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".data(using: .utf8)!)
-            p.standardOutput = h; p.standardError = h
-        }
-        stoppedByUser = false
-        p.terminationHandler = { [weak self] proc in
-            guard let self else { return }
+        p.terminationHandler = { [weak self, weak session] proc in
             let code = proc.terminationStatus
-            log(L("  미러링 종료, 코드 ", "  Mirroring ended, code ") + "\(code)" + (self.stoppedByUser ? L(" (사용자 중지)", " (stopped by user)") : ""))
-            let byUser = self.stoppedByUser
-            DispatchQueue.main.async { self.onExit(code, byUser) }
+            DispatchQueue.main.async { [weak self, weak session] in
+                guard let self, let session, self.sessions[target] === session else { return }
+                self.sessions.removeValue(forKey: target)
+                log(L("  미러링 종료, 코드 ", "  Mirroring ended, code ") + "\(code) · \(title)")
+                self.onExit(target, code, session.stopRequested)
+                self.finishStartup(session)
+            }
         }
         do { try p.run() } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
             log(L("  scrcpy 실행 실패: ", "  Failed to start scrcpy: ") + "\(error)")
             return (false, L("scrcpy를 실행하지 못했어요: ", "Couldn't start scrcpy: ") + error.localizedDescription)
         }
-        process = p
+        sessions[target] = session
+        // scrcpy instances share the same remote server-jar path. Wait for startup (not for
+        // the window to close) before letting another instance push its jar. Bound the wait
+        // in case a scrcpy build does not emit the expected startup log.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak session] in
+            if let session { self?.finishStartup(session) }
+        }
         log(L("▶ 미러링 시작 pid ", "▶ Mirroring started pid ") + "\(p.processIdentifier) · \(serial) · \(scrcpy) · ADB=\(adb)")
         return (true, "")
     }
 
-    func stop() {
-        guard let p = process, p.isRunning else { return }
-        stoppedByUser = true
+    private func handleOutput(_ data: Data, from session: Session, target: Target) {
+        session.partialLine.append(data)
+        while let newline = session.partialLine.firstIndex(of: 10) {
+            let line = String(decoding: session.partialLine[..<newline], as: UTF8.self)
+            session.partialLine.removeFirst(newline - session.partialLine.startIndex + 1)
+            if line.hasPrefix("INFO: Texture:") { finishStartup(session) }
+            if case .app(let package) = target, !session.stopRequested {
+                let failure: String?
+                if line.hasSuffix("No app found for package \"\(package)\"") || line.hasSuffix("Cannot create launch intent for app \(package)") {
+                    failure = L("휴대폰에 앱이 없거나 실행할 수 없어요.", "The app is missing or cannot be launched on the phone.")
+                } else if line.hasSuffix("No known display id to start app \"\(package)\"") {
+                    failure = L("가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요.", "The virtual display was not ready. See the mirroring log.")
+                } else { failure = nil }
+                if let failure {
+                    stop(target)
+                    onAppLaunchError(package, failure)
+                }
+            }
+        }
+        if session.partialLine.count > 4096 { session.partialLine.removeAll() }
+    }
+
+    private func finishStartup(_ session: Session) {
+        let callback = session.startupFinished
+        session.startupFinished = nil
+        callback?()
+    }
+
+    func stop(_ target: Target = .screen) {
+        guard let session = sessions[target], session.process.isRunning, !session.stopRequested else { return }
+        session.stopRequested = true
+        let p = session.process
         p.terminate()                       // SIGTERM → scrcpy가 정상 종료 (녹화 파일도 마무리)
-        if !waitUntil(3, { !p.isRunning }) { kill(p.processIdentifier, SIGKILL) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+    }
+
+    func stopAll() {
+        for target in sessions.keys { stop(target) }
+        // At app termination the main queue will not run the delayed SIGKILL.
+        if !waitUntil(3, { !hasActiveSessions }) {
+            for s in sessions.values where s.process.isRunning { kill(s.process.processIdentifier, SIGKILL) }
+        }
     }
 }
