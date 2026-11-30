@@ -44,6 +44,16 @@ final class SettingsModel: ObservableObject {
     @Published var failure: String?
     @Published var needsRepair = false
     @Published var requestedSelection: UUID?
+    @Published private(set) var appIcons: [UUID: [String: NSImage]] = [:]
+
+    func setAppIcon(_ data: Data?, profileID: UUID, package: String) {
+        let image = data.flatMap { NSImage(data: $0) }
+        if let image, image.isValid {
+            appIcons[profileID, default: [:]][package] = image
+        } else if var icons = appIcons[profileID], icons.removeValue(forKey: package) != nil {
+            appIcons[profileID] = icons.isEmpty ? nil : icons
+        }
+    }
 
     var add: () -> Void = {}
     var connect: (UUID) -> Void = { _ in }
@@ -410,8 +420,15 @@ private struct PhoneSettingsView: View {
 
     private func appRow(_ app: ProjectionApp, in phone: PhoneProfile, index: Int) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: "app.fill").font(.system(size: 21)).foregroundColor(.accentColor)
-                .accessibilityHidden(true)
+            Group {
+                if let icon = model.appIcons[phone.id]?[app.package] {
+                    Image(nsImage: icon).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "app.fill").font(.system(size: 21)).foregroundColor(.accentColor)
+                }
+            }
+            .frame(width: 24, height: 24)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.body.weight(.medium)).lineLimit(1)
                 if app.package != app.name {

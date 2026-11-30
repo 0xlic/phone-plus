@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ImageIO
 import Network
@@ -158,6 +159,7 @@ struct PhoneProfilesTests {
         let icon = icons[package]!
         precondition(String(decoding: icon.prefix(4), as: UTF8.self) == "icns")
         precondition(CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(icon as CFData, nil)!, 0, nil)?.width == 128)
+        precondition(NSImage(data: icon)?.isValid == true, "The settings list must be able to display Android ICNS data")
         let remote = commands[0].last!
         precondition(commands[0] == ["-s", "phone-123", "push", helper.path, remote])
         precondition(commands[2].contains("CLASSPATH=" + remote) && commands[2].last == package)

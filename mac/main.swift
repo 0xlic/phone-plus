@@ -766,10 +766,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for (key, name) in changed {
                 do { try Self.installShortcut(key, name: name) }
                 catch { record(error) }
+                self.publishShortcutIcon(key)
             }
             for key in removed {
                 do { _ = try AppShortcuts.remove(profileID: key.profileID, package: key.package) }
                 catch { record(error) }
+                DispatchQueue.main.async {
+                    self.settingsModel.setAppIcon(nil, profileID: key.profileID, package: key.package)
+                }
             }
             if let error = firstError {
                 DispatchQueue.main.async {
@@ -783,6 +787,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func installShortcut(_ key: ShortcutKey, name: String) throws {
         let icon = AndroidAppIcons.cachedIcon(profileID: key.profileID, package: key.package)
         try AppShortcuts.install(profileID: key.profileID, package: key.package, displayName: name, refresh: true, iconURL: icon)
+    }
+
+    // Called on shortcutQueue, after installation or refresh of the Finder icon.
+    private func publishShortcutIcon(_ key: ShortcutKey) {
+        let data = try? AppShortcuts.iconData(profileID: key.profileID, package: key.package)
+        DispatchQueue.main.async {
+            self.settingsModel.setAppIcon(data, profileID: key.profileID, package: key.package)
+        }
     }
 
     private func readShortcutIconsIfNeeded() {
@@ -822,6 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         try data.write(to: target, options: .atomic)
                     }
                     try Self.installShortcut(key, name: app.name)
+                    self.publishShortcutIcon(key)
                 } catch { log("Couldn’t update Mac app icon for \(app.package): \(error)") }
             }
         }

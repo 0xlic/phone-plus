@@ -94,6 +94,15 @@ enum AppShortcuts {
         return result
     }
 
+    /// Read the same icon resource Finder uses, even if the shortcut was renamed or the phone is offline.
+    static func iconData(profileID: UUID, package: String, directory: URL = defaultDirectory) throws -> Data? {
+        let mapping = try Mapping(profileID, package: package)
+        return try withDirectory(directory, create: false) { _, parent -> Data? in
+            guard let installed = try existingBundle(mapping, at: parent) else { return nil }
+            return try installedIcon(at: parent, installed)
+        } ?? nil
+    }
+
     /// Removes only a matching managed mapping. Missing directory/shortcut is a no-op.
     @discardableResult
     static func remove(profileID: UUID, package: String, directory: URL = defaultDirectory) throws -> Bool {

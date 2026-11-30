@@ -35,8 +35,13 @@ struct AppShortcutsTests {
             try AppShortcuts.remove(profileID: profile, package: package, directory: directory)
         }
 
+        func iconData(_ profile: UUID) throws -> Data? {
+            try AppShortcuts.iconData(profileID: profile, package: package, directory: directory)
+        }
+
         let absent = try remove(profile)
-        precondition(!absent && !fm.fileExists(atPath: directory.path))
+        let absentIcon = try iconData(profile)
+        precondition(!absent && absentIcon == nil && !fm.fileExists(atPath: directory.path))
         try fails {
             try AppShortcuts.install(profileID: profile, package: "com.bad.';echo hi", displayName: "Bad",
                                      directory: directory, launcherURL: helper, iconURL: icon)
@@ -105,13 +110,26 @@ struct AppShortcutsTests {
         precondition(otherApp == path("new name (2).app") && otherInfo["CFBundleIdentifier"] as? String != firstID)
         precondition(otherInfo["CFBundleDisplayName"] as? String == "new name")
         try expectIcon(otherApp, fallbackBytes)
+        let savedPrimaryIcon = try iconData(profile)
+        let savedOtherIcon = try iconData(otherProfile)
+        precondition(savedPrimaryIcon == sourceIcon && savedOtherIcon == fallbackBytes)
+        let defaults = UserDefaults(suiteName: "phone-plus-shortcut-tests.\(UUID())")!
+        let settings = SettingsModel(store: PhoneStore(defaults: defaults))
+        settings.setAppIcon(savedPrimaryIcon, profileID: profile, package: package)
+        settings.setAppIcon(nil, profileID: otherProfile, package: package)
+        precondition(settings.appIcons[profile]?[package]?.isValid == true && settings.appIcons[otherProfile] == nil)
         let refreshedOther = try install(otherProfile, "new name", refresh: true, iconURL: icon)
         let otherInode = try inode(refreshedOther)
         precondition(refreshedOther == otherApp)
         try expectIcon(refreshedOther, sourceIcon)
+        settings.setAppIcon(try iconData(otherProfile), profileID: otherProfile, package: package)
+        precondition(settings.appIcons[otherProfile]?[package]?.isValid == true)
         let removed = try remove(profile)
         let removedAgain = try remove(profile)
-        precondition(removed && !removedAgain && fm.fileExists(atPath: otherApp.path))
+        let removedIcon = try iconData(profile)
+        settings.setAppIcon(removedIcon, profileID: profile, package: package)
+        precondition(removed && !removedAgain && removedIcon == nil && fm.fileExists(atPath: otherApp.path))
+        precondition(settings.appIcons[profile] == nil && settings.appIcons[otherProfile]?[package]?.isValid == true)
         let reclaimed = try install(otherProfile, "new name", refresh: true, fallback: fallbackIcon)
         let reclaimedInode = try inode(reclaimed)
         precondition(reclaimed == migrated && reclaimedInode == otherInode && !fm.fileExists(atPath: otherApp.path))
