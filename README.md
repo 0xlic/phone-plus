@@ -4,7 +4,7 @@
 
 **在 Mac 上重新连接 Android 无线调试，并用 scrcpy 投屏和操控手机。**
 
-[快速开始](#快速开始) · [排障指南](docs/TROUBLESHOOTING.md) · [项目计划](docs/PLAN.md) · [验证基线](docs/BASELINE.md) · [한국어](README.ko.md)
+[快速开始](#快速开始) · [排障指南](docs/TROUBLESHOOTING.md) · [项目计划](docs/PLAN.md) · [验证基线](docs/BASELINE.md)
 
 Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上，优先在 Apple Silicon 上验证。已在 Apple Silicon 上完成构建和界面冒烟验证，用户已在 Android 真机上确认可连接。Android 的无线调试在 Wi‑Fi 切换或重新开启时可能换 IP 或端口。Phone Plus 会尝试重新发现当前选中的手机，不会在失败后自动切换到别的手机。
 
