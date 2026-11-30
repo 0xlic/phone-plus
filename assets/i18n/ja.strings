@@ -486,6 +486,12 @@
 "Quality" = "画質";
 /* ko: 프로젝션 앱 */
 "Projection Apps" = "投影アプリ";
+/* ko: Finder에서 보기 */
+"Show in Finder" = "Finder に表示";
+/* ko: 추가한 앱은 ~/Applications/Phone Plus에서도 열 수 있어요. */
+"Added apps are also available in ~/Applications/Phone Plus." = "追加したアプリは ~/Applications/Phone Plus からも開けます。";
+/* ko: Mac 앱을 업데이트하지 못했어요 */
+"Couldn’t update Mac apps" = "Mac アプリを更新できませんでした";
 /* ko: 앱 추가… */
 "Add Apps…" = "アプリを追加…";
 /* ko: 설치된 앱을 보려면 이 휴대폰을 연결하세요. */
@@ -524,6 +530,8 @@
 "Add Projection Apps" = "投影アプリを追加";
 /* ko: 앱 검색 */
 "Search Apps" = "アプリを検索";
+/* ko: 앱 새로고침 */
+"Refresh Apps" = "アプリ一覧を更新";
 /* ko: 선택: {0}개 */
 "Selected: {0}" = "{0} 件を選択中";
 /* ko: 선택한 앱 추가 */
@@ -630,6 +638,8 @@
 "Open in Phone Mirror" = "スマートフォンの画面ミラーリングで開く";
 /* ko: 앱을 시작하지 못했어요. */
 "The app could not be started on the phone." = "スマートフォンでアプリを起動できませんでした。";
+/* ko: 이 바로가기의 휴대폰이나 앱이 Phone Plus에서 삭제됐어요. */
+"This shortcut’s phone or app was removed from Phone Plus." = "このショートカットに対応するスマートフォンまたはアプリは、Phone Plus から削除されています。";
 /* ko: Android 앱을 열지 못했어요 */
 "Couldn't open Android app" = "Android アプリを開けませんでした";
 /* ko: 연결 상태와 미러링 로그를 확인하세요. */

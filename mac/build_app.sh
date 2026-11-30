@@ -17,7 +17,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/phone-plus-build.XXXXXXXX")"
 trap 'if [[ "$TMP" == /*/phone-plus-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
-        "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" "$ROOT/mac/Phones.swift" "$ROOT/mac/PhoneSettings.swift" -o "$TMP/$arch"
+        "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" "$ROOT/mac/Phones.swift" "$ROOT/mac/PhoneSettings.swift" "$ROOT/mac/AppShortcuts.swift" -o "$TMP/$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
         "$ROOT/mac/NativeLauncher/Installer.swift" -o "$TMP/installer-$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \

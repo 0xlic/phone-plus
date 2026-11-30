@@ -597,8 +597,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let menuLatencyProbe = MenuLatencyProbe()
     private var setupWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var pendingApps: [String] = []
-    private var openingApp: String?
+    private var pendingApps: [AndroidAppLaunch] = []
+    private var openingApp: AndroidAppLaunch?
+    private var catalogResult: Result<[ProjectionApp], Error>?
+    private var catalogReaders: [(Result<[ProjectionApp], Error>) -> Void] = []
+    private var needsCatalogRefresh = false
+    private struct ShortcutKey: Hashable {
+        let profileID: UUID
+        let package: String
+    }
+    private var shortcutNames: [ShortcutKey: String] = [:]
+    private let shortcutQueue = DispatchQueue(label: "phone-app-shortcuts", qos: .utility)
     private var ready = false
     private var busy = false {
         didSet { panelModel.busy = busy; settingsModel.working = busy }
@@ -617,16 +626,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.didOpen = { [weak self] in self?.measureMenuLatency() }
         panel.didClose = { [weak self] in self?.clearMenuLatency() }
         storeObserver = store.objectWillChange.sink { [weak self] in
-            DispatchQueue.main.async { self?.syncProfiles() }
+            DispatchQueue.main.async {
+                self?.syncProfiles()
+                self?.syncShortcuts()
+            }
         }
         syncProfiles()
+        syncShortcuts()
         settingsModel.add = { [weak self] in self?.addPhone() }
         settingsModel.connect = { [weak self] in self?.connect($0) }
         settingsModel.disconnect = { [weak self] in self?.disconnect() }
         settingsModel.remove = { [weak self] in self?.remove($0) }
         settingsModel.repair = { [weak self] in self?.addPhone(repair: $0) }
-        settingsModel.catalog = { [weak self] id, done in self?.loadCatalog(id, done: done) }
+        settingsModel.catalog = { [weak self] id, refresh, done in self?.loadCatalog(id, refresh: refresh, done: done) }
         settingsModel.launch = { [weak self] id, package in self?.openApp(id, package: package) }
+        settingsModel.revealShortcuts = { [weak self] in
+            self?.shortcutQueue.async {
+                DispatchQueue.main.async { NSWorkspace.shared.open(AppShortcuts.defaultDirectory) }
+            }
+        }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
         settingsModel.mirrorLog = { [weak self] in self?.openMirrorLog() }
         Notifier.shared.onRetry = { [weak self] in self?.reviveNow() }
@@ -642,12 +660,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         ready = true
         restingStatus()
-        if store.phones.isEmpty && (!UserDefaults.standard.bool(forKey: "setupShown") || CommandLine.arguments.contains("--after-move")) {
+        if !pendingApps.isEmpty { openNextAndroidApp() }
+        else if store.phones.isEmpty && (!UserDefaults.standard.bool(forKey: "setupShown") || CommandLine.arguments.contains("--after-move")) {
             addPhone()
         } else if CommandLine.arguments.contains("--after-move"), store.activeID != nil {
             reviveNow()
-        } else if !pendingApps.isEmpty { openNextAndroidApp() }
-        else { refresh() }
+        } else { refresh() }
         if CommandLine.arguments.contains("--network-help") { openNetworkSettings() }
     }
 
@@ -660,8 +678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            guard let package = AndroidAppLaunch.package(from: url) else { continue }
-            enqueueApp(package)
+            guard let request = AndroidAppLaunch.parse(url) else { continue }
+            enqueueApp(request)
         }
         openNextAndroidApp()
     }
@@ -676,6 +694,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if var info = panelModel.phone, let name = store.phone(settingsModel.connectedID)?.name, info.name != name {
             info.name = name
             panelModel.phone = info
+        }
+    }
+
+    private func syncShortcuts() {
+        var desired: [ShortcutKey: String] = [:]
+        for phone in store.phones {
+            for app in phone.apps { desired[ShortcutKey(profileID: phone.id, package: app.package)] = app.name }
+        }
+        let changed = desired.filter { shortcutNames[$0.key] != $0.value }
+        let removed = shortcutNames.keys.filter { desired[$0] == nil }
+        shortcutNames = desired
+        guard !changed.isEmpty || !removed.isEmpty else { return }
+        shortcutQueue.async {
+            var firstError: Error?
+            func record(_ error: Error) {
+                log("Mac app shortcut: \(error)")
+                if firstError == nil { firstError = error }
+            }
+            for (key, name) in changed {
+                do { _ = try AppShortcuts.install(profileID: key.profileID, package: key.package, displayName: name, refresh: true) }
+                catch { record(error) }
+            }
+            for key in removed {
+                do { _ = try AppShortcuts.remove(profileID: key.profileID, package: key.package) }
+                catch { record(error) }
+            }
+            if let error = firstError {
+                DispatchQueue.main.async {
+                    Toast.show(title: L("Mac 앱을 업데이트하지 못했어요", "Couldn’t update Mac apps"), body: error.localizedDescription, ok: false)
+                }
+            }
         }
     }
 
@@ -701,6 +750,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setConnected(_ id: UUID?, info: PhoneInfo? = nil) {
+        if settingsModel.connectedID != id || panelModel.phone?.serial != info?.serial {
+            catalogResult = nil
+            needsCatalogRefresh = id != nil
+        }
         if settingsModel.connectedID != id || panelModel.phone?.addr != info?.addr { clearMenuLatency() }
         settingsModel.connectedID = id
         panelModel.phone = info
@@ -731,7 +784,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.needsRepair = false
     }
 
-    private func connectionFailure(_ id: UUID, previous: UUID?, message: String, notify: Bool, denied: Bool, auth: Bool) {
+    private func connectionFailure(_ id: UUID, previous: UUID?, message: String, notify: Bool, denied: Bool, auth: Bool,
+                                   retry: (() -> Void)? = nil) {
         setConnected(nil)
         settingsModel.failedID = id
         settingsModel.previousID = previous
@@ -741,7 +795,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.needsRepair = auth
         panelModel.needsPermission = denied
         if denied { LocalNetwork.last = .denied }
-        if notify { Notifier.shared.post(ok: false, title: L("연결하지 못했어요", "Couldn't reconnect"), body: message) }
+        if notify {
+            let title = L("연결하지 못했어요", "Couldn't reconnect")
+            if let retry {
+                Toast.show(title: title, body: message, ok: false, onRetry: { [weak self] in
+                    guard self?.settingsModel.failedID == id else { return }
+                    retry()
+                }, onDiagnostics: { [weak self] in self?.openLog() })
+            } else {
+                Notifier.shared.post(ok: false, title: title, body: message)
+            }
+        }
     }
 
     private func finishWork() {
@@ -749,6 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         busy = false
         restingStatus()
         openNextAndroidApp()
+        refreshCatalogIfNeeded()
     }
 
     private func phoneDetails(_ device: Device) -> (info: PhoneInfo, hardware: String?, service: String?) {
@@ -791,7 +856,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = (different ? settingsModel.connectedID ?? store.activeID : settingsModel.previousID).flatMap { $0 == id ? nil : $0 }
         if (different || force) && !confirmEndingMirroring() { return }
         let preserve = !different && !force && mirror.hasActiveSessions
-        if different { pendingApps.removeAll() }
         lastPoll += 1
         busy = true
         store.select(id)
@@ -816,7 +880,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     self.autoRetry = automatic && previous == nil && !auth && !denied
                     self.retryAfter = Date().addingTimeInterval(30)
-                    self.pendingApps.removeAll()
                     self.connectionFailure(id, previous: previous, message: message, notify: !automatic, denied: denied, auth: auth)
                 }
                 self.finishWork()
@@ -1007,49 +1070,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showPhoneSettings()
     }
 
-    private func loadCatalog(_ id: UUID, done: @escaping (Result<[ProjectionApp], Error>) -> Void) {
-        guard !busy, settingsModel.connectedID == id else {
-            done(.failure(ProjectionCatalogError(message: L("앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps.")))); return
+    private func loadCatalog(_ id: UUID, refresh: Bool, done: @escaping (Result<[ProjectionApp], Error>) -> Void) {
+        guard settingsModel.connectedID == id else {
+            done(.failure(ProjectionCatalogError(message: L("앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps."))))
+            return
         }
+        if !refresh, let catalogResult, !settingsModel.readingCatalog { done(catalogResult); return }
+        catalogReaders.append(done)
+        if !settingsModel.readingCatalog { needsCatalogRefresh = true }
+        refreshCatalogIfNeeded()
+    }
+
+    private func refreshCatalogIfNeeded() {
+        guard !busy, needsCatalogRefresh, let serial = panelModel.phone?.serial else { return }
+        needsCatalogRefresh = false
         guard let scrcpy = ScreenMirror.findScrcpy() else {
-            done(.failure(ProjectionCatalogError(message: L("scrcpy가 필요해요", "scrcpy is required")))); return
+            completeCatalog(.failure(ProjectionCatalogError(message: L("scrcpy가 필요해요", "scrcpy is required"))))
+            return
         }
+        // Listing and mirroring startup share scrcpy's remote server jar. Serialize
+        // them and let an already queued projection launch go first.
         settingsModel.readingCatalog = true
         busy = true
         queue.async {
             var apps: [ProjectionApp]?
-            if let device = self.reviver.connected(), let adb = self.reviver.adb {
-                let result = run(scrcpy, ["-s", device.serial, "--list-apps"], env: Reviver.clientEnvironment.merging(["ADB": adb]) { $1 }, timeout: 35)
+            if let adb = self.reviver.adb {
+                let result = run(scrcpy, ["-s", serial, "--list-apps"], env: Reviver.clientEnvironment.merging(["ADB": adb]) { $1 }, timeout: 35)
                 if result.code == 0 { apps = ProjectionCatalog.parse(result.out) }
                 if apps == nil { log("scrcpy --list-apps failed: \(result.out.suffix(1500))") }
             }
             DispatchQueue.main.async {
-                if let apps { done(.success(apps)) }
-                else { done(.failure(ProjectionCatalogError(message: L("앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요.", "Couldn’t read apps. Check the connection and scrcpy version.")))) }
+                if let apps { self.completeCatalog(.success(apps)) }
+                else { self.completeCatalog(.failure(ProjectionCatalogError(message: L("앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요.", "Couldn’t read apps. Check the connection and scrcpy version.")))) }
                 self.settingsModel.readingCatalog = false
                 self.finishWork()
             }
         }
     }
 
+    private func completeCatalog(_ result: Result<[ProjectionApp], Error>) {
+        catalogResult = result
+        let readers = catalogReaders
+        catalogReaders.removeAll()
+        readers.forEach { $0(result) }
+    }
+
     private func openApp(_ id: UUID, package: String) {
-        // A shortcut is never allowed to change the selected connection.
-        guard id == store.activeID else { return }
-        enqueueApp(package)
+        enqueueApp(AndroidAppLaunch(package: package, profileID: id))
         openNextAndroidApp()
     }
 
-    private func enqueueApp(_ package: String) {
-        guard AndroidAppLaunch.isValidPackage(package), openingApp != package, !pendingApps.contains(package), !mirror.isRunning(.app(package)) else { return }
-        pendingApps.append(package)
+    private func enqueueApp(_ request: AndroidAppLaunch) {
+        guard AndroidAppLaunch.isValidPackage(request.package), openingApp != request, !pendingApps.contains(request) else { return }
+        pendingApps.append(request)
     }
 
     private func openNextAndroidApp() {
-        guard ready, !busy, let package = pendingApps.first else { return }
-        pendingApps.removeFirst()
-        guard let profile = store.phone(store.activeID) else { pendingApps.removeAll(); showPhoneSettings(); return }
-        openingApp = package
-        startMirror(.app(package), profile: profile)
+        guard ready, !busy, openingApp == nil else { return }
+        while !pendingApps.isEmpty {
+            let request = pendingApps.removeFirst()
+            let id = request.profileID ?? store.activeID
+            guard let profile = store.phone(id), request.profileID == nil || profile.apps.contains(where: { $0.package == request.package }) else {
+                if request.profileID != nil {
+                    appLaunchFailed(request.package, L("이 바로가기의 휴대폰이나 앱이 Phone Plus에서 삭제됐어요.", "This shortcut’s phone or app was removed from Phone Plus."))
+                } else { showPhoneSettings() }
+                continue
+            }
+            let target = ScreenMirror.Target.app(request.package)
+            if settingsModel.connectedID == id, mirror.focus(target) { continue }
+            openingApp = request
+            startMirror(target, profile: profile)
+            return
+        }
     }
 
     @objc private func mirrorNow() {
@@ -1068,12 +1160,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         busy = true
+        let different = store.activeID != profile.id
+        let previous = different ? settingsModel.connectedID ?? store.activeID : settingsModel.previousID
+        // After a failed switch, an old ADB transport may still exist. Don't
+        // reuse it for a launcher bound to a different phone.
+        let switchTransport = different || (settingsModel.connectedID == nil && previous != nil)
+        if switchTransport && !confirmEndingMirroring() { finishWork(); return }
+        lastPoll += 1
         store.select(profile.id)
+        clearFailure()
+        if switchTransport { setConnected(nil) }
         show(.working, L("미러링 준비 중…", "Preparing mirroring…"))
-        let preserve = mirror.hasActiveSessions
-        let previous = settingsModel.previousID
+        let preserve = !switchTransport && mirror.hasActiveSessions
         queue.async {
-            let r = self.reviver.connect(profile, preservingMirrorSessions: preserve)
+            let reusing = switchTransport ? nil : self.reviver.connected()
+            let r: (device: Device?, message: String)
+            if let reusing {
+                r = (reusing, "")
+            } else if switchTransport && !self.reviver.disconnect() {
+                r = (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone."))
+            } else {
+                r = self.reviver.connect(profile, preservingMirrorSessions: preserve)
+            }
             let details = r.device.map(self.phoneDetails)
             let denied = self.reviver.needsPermission, auth = self.reviver.authenticationFailed
             let adb = self.reviver.adb
@@ -1082,12 +1190,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { supported = true }
             DispatchQueue.main.async {
                 guard let device = r.device, let adb, let details else {
-                    self.pendingApps.removeAll()
+                    self.pendingApps.removeAll { $0.profileID == nil || $0.profileID == profile.id }
                     self.autoRetry = false
-                    self.connectionFailure(profile.id, previous: previous, message: r.message, notify: true, denied: denied, auth: auth)
+                    let request = self.openingApp
+                    let retry: (() -> Void)? = request.map { request in
+                        { [weak self] in
+                            self?.enqueueApp(request)
+                            self?.openNextAndroidApp()
+                        }
+                    }
+                    self.connectionFailure(profile.id, previous: previous, message: r.message, notify: true, denied: denied, auth: auth, retry: retry)
                     self.finishWork()
                     return
                 }
+                if reusing == nil { self.setConnected(nil) }
                 self.adopt(profile, device: device, details: details)
                 if !supported, case .app(let package) = target {
                     self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb)

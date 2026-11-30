@@ -50,10 +50,11 @@ final class SettingsModel: ObservableObject {
     var disconnect: () -> Void = {}
     var remove: (UUID) -> Void = { _ in }
     var repair: (UUID) -> Void = { _ in }
-    var catalog: (UUID, @escaping (Result<[ProjectionApp], Error>) -> Void) -> Void = { _, done in
+    var catalog: (UUID, Bool, @escaping (Result<[ProjectionApp], Error>) -> Void) -> Void = { _, _, done in
         done(.failure(CocoaError(.featureUnsupported)))
     }
     var launch: (UUID, String) -> Void = { _, _ in }
+    var revealShortcuts: () -> Void = {}
     var diagnostics: () -> Void = {}
     var mirrorLog: () -> Void = {}
 
@@ -382,13 +383,21 @@ private struct PhoneSettingsView: View {
                 } label: {
                     Label(L("앱 추가…", "Add Apps…"), systemImage: "plus")
                 }
-                .disabled(!connected || model.working)
+                .disabled(!connected || (model.working && !model.readingCatalog))
             }
             if !connected {
                 Text(model.connectedID == nil
                      ? L("설치된 앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps.")
                      : L("설치된 앱을 보려면 이 휴대폰으로 전환하세요.", "Switch to this phone to browse its installed apps."))
                     .font(.callout).foregroundStyle(.secondary)
+            }
+            if !phone.apps.isEmpty {
+                HStack {
+                    Text(L("추가한 앱은 ~/Applications/Phone Plus에서도 열 수 있어요.", "Added apps are also available in ~/Applications/Phone Plus."))
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Finder에서 보기", "Show in Finder"), action: model.revealShortcuts)
+                }
             }
             settingsCard {
                 if phone.apps.isEmpty {
@@ -422,7 +431,7 @@ private struct PhoneSettingsView: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 4)
             Button(L("열기", "Open")) { model.launch(phone.id, app.package) }
-                .disabled(model.working || model.connectedID != phone.id)
+                .disabled(model.working)
             Menu {
                 Button(L("앱 이름 변경…", "Rename App…")) { sheet = .renameApp(phone.id, app) }
                 Button(L("위로 이동", "Move Up")) { moveApp(app.package, on: phone.id, by: -1) }.disabled(index == 0)
@@ -599,9 +608,17 @@ private struct ProjectionAppPicker: View {
             Text(L("프로젝션 앱 추가", "Add Projection Apps"))
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            TextField(L("앱 검색", "Search Apps"), text: $query)
-                .focused($searchFocused)
-                .disabled(availability.generation == nil)
+            HStack {
+                TextField(L("앱 검색", "Search Apps"), text: $query)
+                    .focused($searchFocused)
+                    .disabled(availability.generation == nil)
+                Button { load(refresh: true) } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help(L("앱 새로고침", "Refresh Apps"))
+                .accessibilityLabel(L("앱 새로고침", "Refresh Apps"))
+                .disabled(!availability.ready)
+            }
             listContent
                 .frame(maxWidth: .infinity, minHeight: 235)
             HStack {
@@ -639,7 +656,7 @@ private struct ProjectionAppPicker: View {
                 VStack(spacing: 8) {
                     Text(L("앱을 불러오지 못했어요", "Couldn’t Load Apps")).font(.headline)
                     Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
-                    Button(L("다시 시도", "Try again"), action: load).disabled(!availability.ready)
+                    Button(L("다시 시도", "Try again")) { load(refresh: true) }.disabled(!availability.ready)
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -703,13 +720,13 @@ private struct ProjectionAppPicker: View {
         if availability.ready, case .waiting = catalog { load() }
     }
 
-    private func load() {
+    private func load(refresh: Bool = false) {
         let current = availability
         guard current.ready, let generation = current.generation, catalogGeneration == generation else { return }
         if case .loading = catalog { return }
         let token = UUID()
         catalog = .loading(token)
-        model.catalog(phoneID) { result in
+        model.catalog(phoneID, refresh) { result in
             DispatchQueue.main.async {
                 // The catalog request can itself mark the model busy. Only a
                 // different connection or a replaced request makes its result stale.

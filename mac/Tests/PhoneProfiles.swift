@@ -47,8 +47,13 @@ struct PhoneProfilesTests {
         precondition(ProjectionCatalog.parse("[server] ERROR: device unavailable") == nil)
         precondition(ProjectionCatalog.parse("[server] INFO: List of apps:") == [])
         precondition(ProjectionCatalog.parse("[server] INFO: List of apps:\n * Settings   com.android.settings") == [])
-        precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app")!) == app.package)
-        precondition(AndroidAppLaunch.package(from: URL(string: "phoneplus://launch?package=com.example.app&extra=1")!) == nil)
+        let launch = "phoneplus://launch?package=com.example.app"
+        precondition(AndroidAppLaunch.parse(URL(string: launch)!) == .init(package: app.package, profileID: nil))
+        let bound = launch + "&profile=" + backup.id.uuidString.lowercased()
+        precondition(AndroidAppLaunch.parse(URL(string: bound)!) == .init(package: app.package, profileID: backup.id))
+        for invalid in [launch + "&extra=1", launch + "&profile=no", bound + "&extra=1", bound + "#foo", bound + "&profile=" + primary.id.uuidString] {
+            precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
+        }
         testCastAvailability()
         testLatencyProbe()
         print("Phone profiles, migration, catalog, app routing and menu tests passed")

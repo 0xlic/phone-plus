@@ -24,14 +24,20 @@ enum MirrorQuality: String, CaseIterable, Codable {
     }
 }
 
-enum AndroidAppLaunch {
-    static func package(from url: URL) -> String? {
-        // Only the canonical route is accepted, with no decoding or extra URL fields.
+struct AndroidAppLaunch: Equatable {
+    let package: String
+    let profileID: UUID?
+
+    static func parse(_ url: URL) -> Self? {
+        // Accept the legacy package-only route and the profile-bound route.
         let prefix = "phoneplus://launch?package="
         let raw = url.absoluteString
         guard raw.hasPrefix(prefix) else { return nil }
-        let package = raw.dropFirst(prefix.count)
-        return isValidPackage(String(package)) ? String(package) : nil
+        let fields = raw.dropFirst(prefix.count).components(separatedBy: "&profile=")
+        guard fields.count <= 2, isValidPackage(fields[0]) else { return nil }
+        if fields.count == 1 { return Self(package: fields[0], profileID: nil) }
+        guard let id = UUID(uuidString: fields[1]), id.uuidString.lowercased() == fields[1].lowercased() else { return nil }
+        return Self(package: fields[0], profileID: id)
     }
 
     static func isValidPackage(_ package: String) -> Bool {
@@ -57,8 +63,18 @@ final class ScreenMirror {
     var onAppLaunchError: (String, String) -> Void = { _, _ in }
 
     var isRunning: Bool { isRunning(.screen) }
-    func isRunning(_ target: Target) -> Bool { sessions[target]?.process.isRunning == true }
+    func isRunning(_ target: Target) -> Bool {
+        guard let session = sessions[target] else { return false }
+        return session.process.isRunning && !session.stopRequested
+    }
     var hasActiveSessions: Bool { sessions.values.contains { $0.process.isRunning } }
+
+    @discardableResult
+    func focus(_ target: Target) -> Bool {
+        guard isRunning(target), let session = sessions[target] else { return false }
+        activateWindow(for: target, session: session, until: .now() + 2)
+        return true
+    }
 
     var isRecording: Bool { sessions[.screen]?.recording == true && isRunning }
 

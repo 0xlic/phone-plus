@@ -81,7 +81,13 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         var components = URLComponents()
         components.scheme = "phoneplus"
         components.host = "launch"
-        components.queryItems = [URLQueryItem(name: "package", value: package)]
+        var items = [URLQueryItem(name: "package", value: package)]
+        if let value = Bundle.main.object(forInfoDictionaryKey: "PhonePlusProfileID") {
+            guard let raw = value as? String, let id = UUID(uuidString: raw),
+                  raw.lowercased() == id.uuidString.lowercased() else { throw LaunchError.invalidPackage }
+            items.append(URLQueryItem(name: "profile", value: id.uuidString.lowercased()))
+        }
+        components.queryItems = items
         guard let url = components.url else { throw LaunchError.invalidPackage }
         return url
     }
