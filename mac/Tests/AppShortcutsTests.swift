@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -17,11 +18,19 @@ struct AppShortcutsTests {
         defer { try? fm.removeItem(at: root) }
         let directory = root.appendingPathComponent("Phone Plus", isDirectory: true)
         let profile = UUID(), otherProfile = UUID(), package = "com.example.Test_App"
+        let sourceIcon = try Data(contentsOf: icon)
+        let missingIcon = root.appendingPathComponent("missing.icns")
+        let fallbackIcon = root.appendingPathComponent("fallback.icns")
+        let fallbackBytes = Data("distinct fallback fixture".utf8)  // These checks compare resource bytes, not rendering.
+        try fallbackBytes.write(to: fallbackIcon)
 
-        func install(_ profile: UUID, _ name: String, refresh: Bool = false, launcher: URL? = nil) throws -> URL {
+        func install(_ profile: UUID, _ name: String, refresh: Bool = false, launcher: URL? = nil,
+                     iconURL: URL? = nil, fallback: URL? = nil) throws -> URL {
             try AppShortcuts.install(profileID: profile, package: package, displayName: name, refresh: refresh,
-                                     directory: directory, launcherURL: launcher ?? helper, iconURL: icon)
+                                     directory: directory, launcherURL: launcher ?? helper,
+                                     iconURL: iconURL, fallbackIconURL: fallback)
         }
+        func path(_ name: String) -> URL { directory.appendingPathComponent(name, isDirectory: true) }
         func remove(_ profile: UUID) throws -> Bool {
             try AppShortcuts.remove(profileID: profile, package: package, directory: directory)
         }
@@ -33,74 +42,113 @@ struct AppShortcutsTests {
                                      directory: directory, launcherURL: helper, iconURL: icon)
         }
         let name = "应用 / Example: & \"wow\""
-        let app = try install(profile, name)
+        let app = try install(profile, name, iconURL: icon, fallback: fallbackIcon)
         let firstInfo = try plist(app)
-        let firstID = firstInfo["CFBundleIdentifier"] as? String
+        let firstID = firstInfo["CFBundleIdentifier"] as! String
         let firstInode = try inode(app)
-        precondition(!app.lastPathComponent.contains(":"))
-        precondition(app.deletingLastPathComponent().path == directory.path)
-        precondition(firstInfo["CFBundleDisplayName"] as? String == name)
+        precondition(app == path("应用 - Example- & \"wow\".app"))
+        precondition(firstInfo["CFBundleName"] as? String == name && firstInfo["CFBundleDisplayName"] as? String == name)
         precondition(firstInfo["PhonePlusProfileID"] as? String == profile.uuidString.lowercased())
         precondition(firstInfo["PhonePlusAndroidPackage"] as? String == package)
         precondition(firstInfo["CFBundleURLTypes"] == nil && firstInfo["LSUIElement"] as? Bool == true)
         precondition(fm.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/phone-plus-native-launcher").path))
-        let copiedIcon = try Data(contentsOf: app.appendingPathComponent("Contents/Resources/AppIcon.icns"))
-        let sourceIcon = try Data(contentsOf: icon)
-        precondition(copiedIcon == sourceIcon)
+        try expectIcon(app, sourceIcon)
         try verifySignature(app)
 
         let unchanged = try install(profile, "New name")
         let unchangedInfo = try plist(app)
         let sameInode = try inode(app)
         precondition(unchanged == app && unchangedInfo["CFBundleDisplayName"] as? String == name && sameInode == firstInode)
-        let explicitUnchanged = try install(profile, name, refresh: true)
+        let withoutIcon = try install(profile, name, refresh: true, fallback: fallbackIcon)
         let stillSameInode = try inode(app)
-        precondition(explicitUnchanged == app && stillSameInode == firstInode)
-        let updated = try install(profile, "New name", refresh: true)
-        let updatedInfo = try plist(app)
-        let updatedInode = try inode(app)
-        precondition(updated == app && updatedInfo["CFBundleDisplayName"] as? String == "New name")
+        precondition(withoutIcon == app && stillSameInode == firstInode)
+        let updated = try install(profile, "New name", refresh: true, iconURL: missingIcon, fallback: fallbackIcon)
+        let updatedInfo = try plist(updated)
+        let updatedInode = try inode(updated)
+        precondition(updated == path("New name.app") && !fm.fileExists(atPath: app.path))
+        precondition(updatedInfo["CFBundleDisplayName"] as? String == "New name")
         precondition(updatedInfo["CFBundleIdentifier"] as? String == firstID && updatedInode != firstInode)
-        try verifySignature(app)
+        try expectIcon(updated, sourceIcon)
+        try verifySignature(updated)
 
+        let caseRenamed = try install(profile, "new name", refresh: true)
+        precondition(caseRenamed == path("new name.app"))
+        let caseRenamedInfo = try plist(caseRenamed)
+        let caseRenamedInode = try inode(caseRenamed)
+        precondition(caseRenamedInfo["CFBundleDisplayName"] as? String == "new name")
+        precondition(caseRenamedInfo["CFBundleIdentifier"] as? String == firstID)
+        try expectIcon(caseRenamed, sourceIcon)
+
+        // Metadata of a legacy shortcut is the same; only its filename had the mapping hash.
+        let legacyHash = SHA256.hash(data: Data("\(profile.uuidString.lowercased())\n\(package)".utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        precondition(firstID == "io.github.0xlic.phone-plus.mapping.\(legacyHash)")
+        let legacy = path("new name [\(legacyHash.prefix(16))].app")
+        try fm.moveItem(at: caseRenamed, to: legacy)
         let brokenHelper = root.appendingPathComponent("broken-launcher")
         try Data().write(to: brokenHelper)
         try fails { try install(profile, "Do not commit", refresh: true, launcher: brokenHelper) }
-        let rollbackInode = try inode(app)
-        precondition(rollbackInode == updatedInode)
-        try verifySignature(app)
+        let rollbackInode = try inode(legacy)
+        precondition(rollbackInode == caseRenamedInode && !fm.fileExists(atPath: path("Do not commit.app").path))
+        try verifySignature(legacy)
+        let migrated = try install(profile, "Ignored without refresh", launcher: brokenHelper)
+        let migratedInode = try inode(migrated)
+        let migratedInfo = try plist(migrated)
+        precondition(migrated == caseRenamed && !fm.fileExists(atPath: legacy.path))
+        precondition(migratedInode == caseRenamedInode && migratedInfo["CFBundleIdentifier"] as? String == firstID)
+        try expectIcon(migrated, sourceIcon)
+        try verifySignature(migrated)
 
-        let otherApp = try install(otherProfile, name)
+        // A second phone's mapping uses a readable suffix only while there is a conflict.
+        let otherApp = try install(otherProfile, "new name", iconURL: missingIcon, fallback: fallbackIcon)
         let otherInfo = try plist(otherApp)
-        precondition(otherApp != app && otherInfo["CFBundleIdentifier"] as? String != firstID)
+        precondition(otherApp == path("new name (2).app") && otherInfo["CFBundleIdentifier"] as? String != firstID)
+        precondition(otherInfo["CFBundleDisplayName"] as? String == "new name")
+        try expectIcon(otherApp, fallbackBytes)
+        let refreshedOther = try install(otherProfile, "new name", refresh: true, iconURL: icon)
+        let otherInode = try inode(refreshedOther)
+        precondition(refreshedOther == otherApp)
+        try expectIcon(refreshedOther, sourceIcon)
         let removed = try remove(profile)
         let removedAgain = try remove(profile)
         precondition(removed && !removedAgain && fm.fileExists(atPath: otherApp.path))
+        let reclaimed = try install(otherProfile, "new name", refresh: true, fallback: fallbackIcon)
+        let reclaimedInode = try inode(reclaimed)
+        precondition(reclaimed == migrated && reclaimedInode == otherInode && !fm.fileExists(atPath: otherApp.path))
+        try expectIcon(reclaimed, sourceIcon)
 
-        // A symlink to another owned bundle is not itself owned.
-        try fm.createSymbolicLink(at: app, withDestinationURL: otherApp)
-        try fails { try install(profile, name, refresh: true) }
-        try fails { try remove(profile) }
-        let linkDestination = try fm.destinationOfSymbolicLink(atPath: app.path)
-        precondition(linkDestination == otherApp.path)
-        try fm.removeItem(at: app)
-        // A valid Phone Plus bundle for a different profile is foreign at this path.
-        try fm.copyItem(at: otherApp, to: app)
-        try fails { try install(profile, name, refresh: true) }
-        try fails { try remove(profile) }
-        try verifySignature(app)
-        try fm.removeItem(at: app)
-        // A user bundle with the expected pathname is not owned either.
-        try fm.createDirectory(at: app, withIntermediateDirectories: false)
-        let sentinel = app.appendingPathComponent("sentinel")
+        // Treat directories, symlinks, and bundles from other profiles as foreign occupants.
+        let foreign = path("Foreign.app"), symlink = path("Foreign (2).app"), foreignMapping = path("Foreign (3).app")
+        try fm.createDirectory(at: foreign, withIntermediateDirectories: false)
+        let sentinel = foreign.appendingPathComponent("sentinel")
         try Data("user file".utf8).write(to: sentinel)
-        try fails { try install(profile, "Different display name", refresh: true) }
+        try fm.createSymbolicLink(at: symlink, withDestinationURL: reclaimed)
+        try fm.moveItem(at: reclaimed, to: foreignMapping)
+        try fm.copyItem(at: foreignMapping, to: legacy)  // A hash in a filename proves nothing about ownership.
+        let notOwned = try remove(profile)
+        precondition(!notOwned)
+        let contended = try install(profile, "Foreign")
+        let contendedInfo = try plist(contended)
+        precondition(contended == path("Foreign (4).app") && contendedInfo["CFBundleIdentifier"] as? String == firstID)
+        precondition(contendedInfo["CFBundleIconFile"] == nil)
+        let renamedByUser = path("Custom shortcut name.app")
+        try fm.moveItem(at: contended, to: renamedByUser)
+        let duplicate = path("Duplicate.app")
+        try fm.copyItem(at: renamedByUser, to: duplicate)
+        try fails { try install(profile, "Foreign", refresh: true) }
         try fails { try remove(profile) }
-        precondition(fm.fileExists(atPath: sentinel.path))
-        try verifySignature(otherApp)
+        try verifySignature(renamedByUser)
+        try verifySignature(duplicate)
+        try fm.removeItem(at: duplicate)
+        let removedCustom = try remove(profile)
+        precondition(removedCustom && !fm.fileExists(atPath: renamedByUser.path))
+        let linkDestination = try fm.destinationOfSymbolicLink(atPath: symlink.path)
+        precondition(linkDestination == reclaimed.path && fm.fileExists(atPath: sentinel.path))
+        try verifySignature(foreignMapping)
+        try verifySignature(legacy)
         let entries = try fm.contentsOfDirectory(atPath: directory.path)
         precondition(!entries.contains { $0.hasPrefix(".phone-plus-mapping.") })
-        print("App shortcut packaging, signatures, stable identity, refresh and ownership checks passed")
+        print("App shortcut naming, migration, signatures, icon retention, and ownership checks passed")
     }
 
     private static func inode(_ app: URL) throws -> ino_t {
@@ -112,6 +160,11 @@ struct AppShortcutsTests {
     private static func plist(_ app: URL) throws -> [String: Any] {
         let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         return try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+    }
+
+    private static func expectIcon(_ app: URL, _ expected: Data) throws {
+        let data = try Data(contentsOf: app.appendingPathComponent("Contents/Resources/AppIcon.icns"))
+        precondition(data == expected, "Shortcut icon was not preserved or updated as expected")
     }
 
     private static func verifySignature(_ app: URL) throws {

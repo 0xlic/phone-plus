@@ -16,19 +16,28 @@ enum AppShortcuts {
 
     static var defaultIconURL: URL? { Bundle.main.url(forResource: "AppIcon", withExtension: "icns") }
 
-    /// An existing mapping is untouched unless refreshing and the generated metadata has changed.
-    /// The initial filename is kept on refresh to preserve Finder and Dock references.
+    /// Refresh updates an existing shortcut and its filename. A legacy hash-suffixed name is
+    /// migrated even without refresh. Use `iconURL` for a new icon: if it can't be read, reuse
+    /// the installed icon before trying `fallbackIconURL`. Pass a nil fallback to skip the default.
     @discardableResult
     static func install(profileID: UUID, package: String, displayName: String, refresh: Bool = false,
                         directory: URL = defaultDirectory, launcherURL: URL = defaultLauncherURL,
-                        iconURL: URL? = defaultIconURL) throws -> URL {
+                        iconURL: URL? = nil, fallbackIconURL: URL? = defaultIconURL) throws -> URL {
         let mapping = try Mapping(profileID, package: package)
         let result: URL? = try withDirectory(directory, create: true) { directory, parent in
-            let name = displayLabel(displayName, fallback: package)
-            let filename = try existingFilename(mapping, in: directory) ?? mapping.filename(for: name)
+            let installed = try existingBundle(mapping, at: parent)
+            let requestedName = displayLabel(displayName, fallback: package)
+            if let installed, !refresh, !installed.filename.lowercased().hasSuffix(mapping.legacySuffix) {
+                return directory.appendingPathComponent(installed.filename, isDirectory: true)
+            }
+            let previousName = installed?.name.map { displayLabel($0, fallback: package) }
+            let name = refresh ? requestedName : (previousName ?? requestedName)
+            let filename = try availableFilename(for: name, at: parent, installed: installed)
             let target = directory.appendingPathComponent(filename, isDirectory: true)
-            let installed = try ownedBundle(mapping, at: parent, filename)
-            if installed != nil, !refresh { return target }
+            if let installed, !refresh {
+                try relocate(mapping, installed, to: filename, in: directory, parent: parent)
+                return target
+            }
 
             // Copy bytes rather than copying signatures/resource xattrs from the host app.
             let launcher = try Data(contentsOf: launcherURL)
@@ -37,10 +46,14 @@ enum AppShortcuts {
             case [0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf]: break
             default: throw Failure("The Phone Plus app shortcut helper is not a Mach-O executable.")
             }
-            let icon = try iconURL.map { try Data(contentsOf: $0) }
+            let existingIcon = try installed.flatMap { try installedIcon(at: parent, $0) }
+            let icon = iconURL.flatMap(readIcon) ?? existingIcon ?? fallbackIconURL.flatMap(readIcon)
             let launcherHash = digest(launcher), iconHash = icon.map(digest) ?? ""
             if let installed, installed.name == name, installed.launcherHash == launcherHash,
-               installed.iconHash == iconHash { return target }
+               installed.iconHash == iconHash, existingIcon == icon {
+                try relocate(mapping, installed, to: filename, in: directory, parent: parent)
+                return target
+            }
 
             try withStage(in: directory, parent: parent) { stage, stageFD, preserve in
                 let pending = "Shortcut.app"
@@ -49,8 +62,8 @@ enum AppShortcuts {
                 guard let staged = try ownedBundle(mapping, at: stageFD, pending) else {
                     throw Failure("The staged app shortcut is missing.")
                 }
-                if let installed {
-                    // True replacement: the destination never disappears while refreshing.
+                if let installed, installed.filename == filename {
+                    // True replacement: the destination never disappears while refreshing in place.
                     guard try ownedBundle(mapping, at: parent, filename)?.identity == installed.identity else {
                         throw conflict(filename)
                     }
@@ -66,6 +79,11 @@ enum AppShortcuts {
                         throw recoveryError(stage, pending)
                     }
                     preserve = false
+                } else if let installed {
+                    try withRetired(mapping, installed, parent: parent, stage: stage, stageFD: stageFD,
+                                    preserve: &preserve) { _ in
+                        try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_EXCL))
+                    }
                 } else {
                     try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_EXCL))
                 }
@@ -81,20 +99,10 @@ enum AppShortcuts {
     static func remove(profileID: UUID, package: String, directory: URL = defaultDirectory) throws -> Bool {
         let mapping = try Mapping(profileID, package: package)
         return try withDirectory(directory, create: false) { directory, parent in
-            guard let filename = try existingFilename(mapping, in: directory),
-                  let installed = try ownedBundle(mapping, at: parent, filename) else { return false }
+            guard let installed = try existingBundle(mapping, at: parent) else { return false }
             try withStage(in: directory, parent: parent) { stage, stageFD, preserve in
-                let retired = "Previous.app"
-                try rename(parent, filename, stageFD, retired, flags: UInt32(RENAME_EXCL))
-                preserve = true
-                guard (try? ownedBundle(mapping, at: stageFD, retired)?.identity) == installed.identity else {
-                    if (try? rename(stageFD, retired, parent, filename, flags: UInt32(RENAME_EXCL))) != nil {
-                        preserve = false
-                        throw conflict(filename)
-                    }
-                    throw recoveryError(stage, retired)
-                }
-                preserve = false
+                try withRetired(mapping, installed, parent: parent, stage: stage, stageFD: stageFD,
+                                preserve: &preserve) { _ in }
             }
             return true
         } ?? false
@@ -117,14 +125,8 @@ enum AppShortcuts {
             self.hash = AppShortcuts.digest(Data((profile + "\n" + package).utf8))
         }
 
-        var suffix: String { " [\(hash.prefix(16))].app" }
+        var legacySuffix: String { " [\(hash.prefix(16))].app" }
         var bundleID: String { "io.github.0xlic.phone-plus.mapping.\(hash)" }
-
-        func filename(for displayName: String) -> String {
-            let label = displayName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            let visible = String(label.drop(while: { $0 == "." || $0.isWhitespace }))
-            return AppShortcuts.limited(visible.isEmpty ? "Android app" : visible, bytes: 120) + suffix
-        }
     }
 
     private struct Identity: Equatable {
@@ -134,10 +136,12 @@ enum AppShortcuts {
     }
 
     private struct Installed {
+        let filename: String
         let identity: Identity
         let name: String?
         let launcherHash: String?
         let iconHash: String?
+        let hasIcon: Bool
     }
 
     private static let markerKey = "PhonePlusMappingFormat"
@@ -198,19 +202,18 @@ enum AppShortcuts {
 
     private static func ownedBundle(_ mapping: Mapping, at parent: Int32, _ filename: String) throws -> Installed? {
         guard let status = try info(at: parent, filename) else { return nil }
-        let error = conflict(filename)
-        guard status.st_mode & S_IFMT == S_IFDIR, status.st_uid == geteuid() else { throw error }
+        guard status.st_mode & S_IFMT == S_IFDIR, status.st_uid == geteuid() else { return nil }
         let bundle = openat(parent, filename, directoryFlags)
-        guard bundle >= 0 else { throw error }
+        guard bundle >= 0 else { return nil }
         defer { close(bundle) }
         var opened = stat()
         let identity = Identity(status)
-        guard fstat(bundle, &opened) == 0, Identity(opened) == identity else { throw error }
+        guard fstat(bundle, &opened) == 0, Identity(opened) == identity else { return nil }
         let contents = openat(bundle, "Contents", directoryFlags)
-        guard contents >= 0 else { throw error }
+        guard contents >= 0 else { return nil }
         defer { close(contents) }
         let plist = openat(contents, "Info.plist", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard plist >= 0 else { throw error }
+        guard plist >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: plist, closeOnDealloc: true)
         var plistStatus = stat()
         guard fstat(plist, &plistStatus) == 0, plistStatus.st_mode & S_IFMT == S_IFREG,
@@ -220,16 +223,122 @@ enum AppShortcuts {
               p[markerKey] as? String == markerValue, p[profileKey] as? String == mapping.profile,
               p[packageKey] as? String == mapping.package, p["CFBundleIdentifier"] as? String == mapping.bundleID,
               p["CFBundlePackageType"] as? String == "APPL", p["CFBundleExecutable"] as? String == executable else {
-            throw error
+            return nil
         }
-        return Installed(identity: identity, name: p["CFBundleDisplayName"] as? String,
-                         launcherHash: p[launcherHashKey] as? String, iconHash: p[iconHashKey] as? String)
+        return Installed(filename: filename, identity: identity, name: p["CFBundleDisplayName"] as? String,
+                         launcherHash: p[launcherHashKey] as? String, iconHash: p[iconHashKey] as? String,
+                         hasIcon: p["CFBundleIconFile"] as? String == "AppIcon.icns")
     }
 
-    private static func existingFilename(_ mapping: Mapping, in directory: URL) throws -> String? {
-        let names = try fm.contentsOfDirectory(atPath: directory.path).filter { $0.lowercased().hasSuffix(mapping.suffix) }
-        guard names.count <= 1 else { throw Failure("Multiple items match this Phone Plus shortcut in \(directory.path).") }
-        return names.first
+    private static func existingBundle(_ mapping: Mapping, at parent: Int32) throws -> Installed? {
+        // Enumerate the locked directory itself, not a path that could have been replaced.
+        let fd = openat(parent, ".", directoryFlags)
+        guard fd >= 0 else { throw posix("Could not list app shortcuts") }
+        guard let entries = fdopendir(fd) else {
+            let code = errno
+            close(fd)
+            throw posix("Could not list app shortcuts", code)
+        }
+        defer { closedir(entries) }
+        var installed: Installed?
+        while true {
+            errno = 0
+            guard let entry = readdir(entries) else {
+                if errno != 0 { throw posix("Could not list app shortcuts") }
+                return installed
+            }
+            let length = Int(entry.pointee.d_namlen)
+            let name = withUnsafeBytes(of: &entry.pointee.d_name) { bytes in
+                String(bytes: bytes.prefix(length), encoding: .utf8)
+            }
+            guard let name, name.lowercased().hasSuffix(".app"),
+                  let bundle = try ownedBundle(mapping, at: parent, name) else { continue }
+            guard installed == nil else { throw Failure("Multiple app shortcuts match this Phone Plus mapping.") }
+            installed = bundle
+        }
+    }
+
+    private static func availableFilename(for displayName: String, at parent: Int32, installed: Installed?) throws -> String {
+        let label = displayName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let visible = String(label.drop(while: { $0 == "." || $0.isWhitespace }))
+        let stem = limited(visible.isEmpty ? "Android app" : visible, bytes: 120)
+        for number in 1...Int.max {
+            let filename = stem + (number == 1 ? "" : " (\(number))") + ".app"
+            // Let the filesystem resolve case and normalization when checking for conflicts.
+            let occupant = try identity(at: parent, filename)
+            if occupant == nil || occupant == installed?.identity { return filename }
+        }
+        throw Failure("Could not find an available app shortcut filename.")
+    }
+
+    private static func readIcon(_ url: URL) -> Data? {
+        guard url.isFileURL else {
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+            return data
+        }
+        return readIcon(at: AT_FDCWD, url.path, flags: 0)
+    }
+
+    private static func readIcon(at parent: Int32, _ filename: String, flags: Int32) -> Data? {
+        let fd = openat(parent, filename, O_RDONLY | O_NONBLOCK | O_CLOEXEC | flags)
+        guard fd >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var status = stat()
+        guard fstat(fd, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
+              status.st_size > 0, status.st_size <= 64 * 1024 * 1024,
+              let data = try? handle.read(upToCount: Int(status.st_size)), data.count == status.st_size else { return nil }
+        return data
+    }
+
+    private static func installedIcon(at parent: Int32, _ installed: Installed) throws -> Data? {
+        guard installed.hasIcon else { return nil }
+        let bundle = openat(parent, installed.filename, directoryFlags)
+        guard bundle >= 0 else { throw conflict(installed.filename) }
+        defer { close(bundle) }
+        var status = stat()
+        guard fstat(bundle, &status) == 0, Identity(status) == installed.identity else { throw conflict(installed.filename) }
+        let contents = openat(bundle, "Contents", directoryFlags)
+        guard contents >= 0 else { return nil }
+        defer { close(contents) }
+        let resources = openat(contents, "Resources", directoryFlags)
+        guard resources >= 0 else { return nil }
+        defer { close(resources) }
+        // Fixed bundle-relative path; don't copy arbitrary resources from a symlink or plist path.
+        return readIcon(at: resources, "AppIcon.icns", flags: O_NOFOLLOW)
+    }
+
+    private static func relocate(_ mapping: Mapping, _ installed: Installed, to filename: String,
+                                 in directory: URL, parent: Int32) throws {
+        guard installed.filename != filename else { return }
+        // Move via staging to support a case-only rename on case-insensitive volumes.
+        try withStage(in: directory, parent: parent) { stage, stageFD, preserve in
+            try withRetired(mapping, installed, parent: parent, stage: stage, stageFD: stageFD,
+                            preserve: &preserve) { retired in
+                try rename(stageFD, retired, parent, filename, flags: UInt32(RENAME_EXCL))
+            }
+        }
+    }
+
+    private static func withRetired(_ mapping: Mapping, _ installed: Installed, parent: Int32,
+                                    stage: URL, stageFD: Int32, preserve: inout Bool,
+                                    finish: (String) throws -> Void) throws {
+        let filename = installed.filename
+        let retired = "Previous.app"
+        guard try ownedBundle(mapping, at: parent, filename)?.identity == installed.identity else { throw conflict(filename) }
+        try rename(parent, filename, stageFD, retired, flags: UInt32(RENAME_EXCL))
+        preserve = true
+        do {
+            guard try ownedBundle(mapping, at: stageFD, retired)?.identity == installed.identity else { throw conflict(filename) }
+            try finish(retired)
+        } catch {
+            // Restore the previous app if publication failed. Never overwrite a racing foreign item.
+            guard (try? rename(stageFD, retired, parent, filename, flags: UInt32(RENAME_EXCL))) != nil else {
+                throw recoveryError(stage, retired)
+            }
+            preserve = false
+            throw error
+        }
+        preserve = false
     }
 
     private static func withDirectory<T>(_ requested: URL, create: Bool, _ body: (URL, Int32) throws -> T) throws -> T? {
