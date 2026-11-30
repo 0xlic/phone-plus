@@ -170,6 +170,80 @@ struct PhoneProfilesTests {
             return (1, "offline")
         }, helper: helper)
         precondition(failure.isEmpty && commands.count == 2 && commands[1].contains("rm"))
+        testMirrorIcons(icon)
+    }
+
+    private static func testMirrorIcons(_ icon: Data) {
+        let flags = "  --new-display[=size]\r\n  --start-app=name\r\n  --no-vd-system-decorations\r\n"
+        typealias Support = ScreenMirror.AppLaunchSupport
+        precondition(Support(help: flags + "  SCRCPY_ICON_DIR", exitCode: 0).iconOption == .directory)
+        precondition(Support(help: flags + "  SCRCPY_ICON_PATH", exitCode: 0).iconOption == .file)
+        precondition(Support(help: flags, exitCode: 0).canLaunch && Support(help: flags, exitCode: 0).iconOption == nil)
+        precondition(!Support(help: flags + "  SCRCPY_ICON_DIR", exitCode: 1).canLaunch)
+
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("phone-plus-mirror-tests-\(UUID())")
+        try! files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let icns = root.appendingPathComponent("app.icns")
+        try! icon.write(to: icns)
+        let fake = root.appendingPathComponent("fake-scrcpy")
+        try! #"""
+        #!/bin/sh
+        for arg do
+            case "$arg" in --window-title=*) receipt=${arg#*=} ;; esac
+        done
+        printf '%s\n%s\n' "$SCRCPY_ICON_DIR" "$SCRCPY_ICON_PATH" > "$receipt"
+        case "$receipt" in
+            */modern-*)
+                /bin/cp "$SCRCPY_ICON_DIR/scrcpy.png" "$receipt.png" &&
+                /usr/bin/cmp -s "$SCRCPY_ICON_DIR/scrcpy.png" "$SCRCPY_ICON_DIR/disconnected.png" ;;
+            */legacy)
+                /bin/cp "$SCRCPY_ICON_PATH" "$receipt.png" ;;
+        esac
+        """#.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        let mirror = ScreenMirror()
+        var exits: [ScreenMirror.Target: Int32] = [:]
+        mirror.onExit = { target, code, _ in exits[target] = code }
+        let cases: [(ScreenMirror.Target, String, URL, ScreenMirror.IconOption)] = [
+            (.app("com.example.first"), "modern-first", icns, .directory),
+            (.app("com.example.second"), "modern-second", icns, .directory),
+            (.app("com.example.legacy"), "legacy", icns, .file),
+            (.app("com.example.missing"), "missing", root.appendingPathComponent("missing.icns"), .directory),
+            (.screen, "screen", icns, .directory),
+        ]
+        for (target, receipt, url, option) in cases {
+            let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "test",
+                                      title: root.appendingPathComponent(receipt).path, preferences: MirrorPreferences(),
+                                      appIcon: (url, option)) {}
+            precondition(result.ok, result.message)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while exits.count < cases.count && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(exits.count == cases.count && exits.values.allSatisfy { $0 == 0 })
+
+        let env = ProcessInfo.processInfo.environment
+        var directories = Set<URL>()
+        for (_, name, _, option) in cases {
+            let url = root.appendingPathComponent(name)
+            let receipt = try! String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
+            if name == "screen" || name == "missing" {
+                precondition(receipt[0] == (env["SCRCPY_ICON_DIR"] ?? "") && receipt[1] == (env["SCRCPY_ICON_PATH"] ?? ""))
+                continue
+            }
+            let path = option == .directory ? receipt[0] : receipt[1]
+            precondition(!path.isEmpty)
+            let directory = option == .directory ? URL(fileURLWithPath: path) : URL(fileURLWithPath: path).deletingLastPathComponent()
+            precondition(directories.insert(directory).inserted && !files.fileExists(atPath: directory.path))
+            let pngURL = url.appendingPathExtension("png")
+            let source = CGImageSourceCreateWithURL(pngURL as CFURL, nil)!
+            precondition(CGImageSourceGetType(source) == UTType.png.identifier as CFString)
+            precondition(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == 128)
+        }
     }
 
     private static func testCastAvailability() {

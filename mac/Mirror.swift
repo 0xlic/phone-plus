@@ -2,6 +2,8 @@
 // scrcpy를 `ADB=<앱이 찾은 adb>` 환경변수로 실행해, 다른 adb(Homebrew 등)가 버전 불일치로 서버를 죽이는 일을 막는다.
 // 기기는 앱이 알고 있는 무선 serial을 `-s`로 지정 → USB가 같이 꽂혀 있어도 무선으로 미러링.
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 let mirrorLogURL = logDirectoryURL.appendingPathComponent("phone-plus-mirror.log")
 
@@ -107,18 +109,60 @@ final class ScreenMirror {
 
     // MARK: 실행 · 중지
 
-    static func supportsAppLaunch(_ scrcpy: String) -> Bool {
+    struct AppLaunchSupport {
+        let canLaunch: Bool
+        let iconOption: IconOption?
+
+        init(help: String, exitCode: Int32) {
+            let flags = Set(help.split(whereSeparator: \.isNewline).compactMap { line in
+                line.split(whereSeparator: { $0.isWhitespace || $0 == "[" || $0 == "=" }).first
+            })
+            canLaunch = exitCode == 0 && flags.contains("--new-display") && flags.contains("--start-app")
+                && flags.contains("--no-vd-system-decorations")
+            iconOption = canLaunch ? IconOption.allCases.first { flags.contains(Substring($0.rawValue)) } : nil
+        }
+    }
+
+    enum IconOption: String, CaseIterable {
+        case directory = "SCRCPY_ICON_DIR"
+        case file = "SCRCPY_ICON_PATH"
+    }
+
+    static func appLaunchSupport(_ scrcpy: String) -> AppLaunchSupport {
         let help = run(scrcpy, ["--help"], timeout: 5)
-        let flags = Set(help.out.split(separator: "\n").compactMap { line in
-            line.split(whereSeparator: { $0.isWhitespace || $0 == "[" || $0 == "=" }).first
-        })
-        return help.code == 0 && flags.contains("--new-display") && flags.contains("--start-app")
-            && flags.contains("--no-vd-system-decorations")
+        return AppLaunchSupport(help: help.out, exitCode: help.code)
+    }
+
+    private static func prepareIconDirectory(from iconURL: URL, option: IconOption) -> URL? {
+        guard let source = CGImageSourceCreateWithURL(iconURL as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("phone-plus-mirror-icon-\(UUID())", isDirectory: true)
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch { return nil }
+        do {
+            try png.write(to: directory.appendingPathComponent("scrcpy.png"), options: .withoutOverwriting)
+            // Newer scrcpy can switch the app icon when the device disconnects. Keep this app identifiable.
+            if option == .directory {
+                try png.write(to: directory.appendingPathComponent("disconnected.png"), options: .withoutOverwriting)
+            }
+            return directory
+        } catch {
+            try? files.removeItem(at: directory)
+            return nil
+        }
     }
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
-               preferences: MirrorPreferences, onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
+               preferences: MirrorPreferences, appIcon: (url: URL, option: IconOption)? = nil,
+               onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
         guard !isRunning(target) else {
             DispatchQueue.main.async(execute: onStartupFinished)
             return (true, "")
@@ -153,6 +197,13 @@ final class ScreenMirror {
         env.merge(Reviver.clientEnvironment) { _, new in new }
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        var iconDirectory: URL?
+        if case .app = target, let appIcon,
+           let directory = Self.prepareIconDirectory(from: appIcon.url, option: appIcon.option) {
+            iconDirectory = directory
+            env[appIcon.option.rawValue] = appIcon.option == .directory
+                ? directory.path : directory.appendingPathComponent("scrcpy.png").path
+        }
         p.environment = env
         let output = openLogForAppending(mirrorLogURL)
         try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
@@ -167,7 +218,8 @@ final class ScreenMirror {
                 self.handleOutput(data, from: session, target: target)
             }
         }
-        p.terminationHandler = { [weak self, weak session] proc in
+        p.terminationHandler = { [weak self, weak session, iconDirectory] proc in
+            if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
             let code = proc.terminationStatus
             DispatchQueue.main.async { [weak self, weak session] in
                 guard let self, let session, self.sessions[target] === session else { return }
@@ -178,6 +230,7 @@ final class ScreenMirror {
             }
         }
         do { try p.run() } catch {
+            if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
             pipe.fileHandleForReading.readabilityHandler = nil
             log(L("  scrcpy 실행 실패: ", "  Failed to start scrcpy: ") + "\(error)")
             return (false, L("scrcpy를 실행하지 못했어요: ", "Couldn't start scrcpy: ") + error.localizedDescription)

@@ -1331,9 +1331,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let details = r.device.map(self.phoneDetails)
             let denied = self.reviver.needsPermission, auth = self.reviver.authenticationFailed
             let adb = self.reviver.adb
-            let supported: Bool
-            if case .app = target, r.device != nil { supported = ScreenMirror.supportsAppLaunch(scrcpy) }
-            else { supported = true }
+            let appSupport: ScreenMirror.AppLaunchSupport?
+            if case .app = target, r.device != nil { appSupport = ScreenMirror.appLaunchSupport(scrcpy) }
+            else { appSupport = nil }
             DispatchQueue.main.async {
                 guard let device = r.device, let adb, let details else {
                     self.pendingApps.removeAll { $0.profileID == nil || $0.profileID == profile.id }
@@ -1351,11 +1351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if reusing == nil { self.setConnected(nil) }
                 self.adopt(profile, device: device, details: details)
-                if !supported, case .app(let package) = target {
+                if case .app(let package) = target, appSupport?.canLaunch != true {
                     self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb)
                     return
                 }
-                self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb)
+                self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb, iconOption: appSupport?.iconOption)
             }
         }
     }
@@ -1380,15 +1380,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func launchMirror(_ target: ScreenMirror.Target, phone: PhoneProfile, device: Device, scrcpy: String, adb: String) {
+    private func launchMirror(_ target: ScreenMirror.Target, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
+                              iconOption: ScreenMirror.IconOption? = nil) {
         let current = store.phone(phone.id) ?? phone
         let title: String
+        var appIcon: (url: URL, option: ScreenMirror.IconOption)?
         switch target {
         case .screen: title = current.name
-        case .app(let package): title = current.apps.first { $0.package == package }?.name ?? package
+        case .app(let package):
+            title = current.apps.first { $0.package == package }?.name ?? package
+            if let iconOption {
+                appIcon = (AndroidAppIcons.cachedIcon(profileID: current.id, package: package), iconOption)
+            }
         }
         let result = mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial,
-                                  title: title + " · " + appName, preferences: current.mirror) { [weak self] in self?.finishWork() }
+                                  title: title + " · " + appName, preferences: current.mirror,
+                                  appIcon: appIcon) { [weak self] in self?.finishWork() }
         panelModel.mirroring = mirror.isRunning
         if !result.ok {
             if case .app(let package) = target { appLaunchFailed(package, result.message) }
