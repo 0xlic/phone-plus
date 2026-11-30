@@ -17,7 +17,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/phone-plus-build.XXXXXXXX")"
 trap 'if [[ "$TMP" == /*/phone-plus-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
-        "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" "$ROOT/mac/Phones.swift" "$ROOT/mac/PhoneSettings.swift" "$ROOT/mac/AppShortcuts.swift" -o "$TMP/$arch"
+        "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" "$ROOT/mac/Phones.swift" "$ROOT/mac/PhoneSettings.swift" "$ROOT/mac/AppShortcuts.swift" "$ROOT/mac/AndroidAppIcons.swift" -o "$TMP/$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
         "$ROOT/mac/NativeLauncher/Installer.swift" -o "$TMP/installer-$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
@@ -26,7 +26,7 @@ done
 lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE"
 lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/phone-plus-native-installer"
 lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/phone-plus-native-launcher"
-cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$APP/Contents/Resources/"
+cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
 cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-waves.png" "$APP/Contents/Resources/"
 

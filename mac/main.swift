@@ -549,6 +549,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var shortcutNames: [ShortcutKey: String] = [:]
     private let shortcutQueue = DispatchQueue(label: "phone-app-shortcuts", qos: .utility)
+    private var pendingIconPackages: Set<String> = []
+    private var readingIcons = false
     private var ready = false
     private var busy = false {
         didSet { panelModel.busy = busy; settingsModel.working = busy }
@@ -644,6 +646,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let changed = desired.filter { shortcutNames[$0.key] != $0.value }
         let removed = shortcutNames.keys.filter { desired[$0] == nil }
+        if let connectedID = settingsModel.connectedID {
+            for key in changed.keys where key.profileID == connectedID && shortcutNames[key] == nil {
+                pendingIconPackages.insert(key.package)
+            }
+            for key in removed where key.profileID == connectedID { pendingIconPackages.remove(key.package) }
+        }
         shortcutNames = desired
         guard !changed.isEmpty || !removed.isEmpty else { return }
         shortcutQueue.async {
@@ -653,7 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if firstError == nil { firstError = error }
             }
             for (key, name) in changed {
-                do { _ = try AppShortcuts.install(profileID: key.profileID, package: key.package, displayName: name, refresh: true) }
+                do { try Self.installShortcut(key, name: name) }
                 catch { record(error) }
             }
             for key in removed {
@@ -664,6 +672,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     AppAlert.show(title: L("Mac 앱을 업데이트하지 못했어요", "Couldn’t update Mac apps"), body: error.localizedDescription)
                 }
+            }
+        }
+        readShortcutIconsIfNeeded()
+    }
+
+    private static func installShortcut(_ key: ShortcutKey, name: String) throws {
+        let icon = AndroidAppIcons.cachedIcon(profileID: key.profileID, package: key.package)
+        try AppShortcuts.install(profileID: key.profileID, package: key.package, displayName: name, refresh: true, iconURL: icon)
+    }
+
+    private func readShortcutIconsIfNeeded() {
+        guard !busy, !readingIcons, !pendingIconPackages.isEmpty, let id = settingsModel.connectedID,
+              let serial = panelModel.phone?.serial else { return }
+        let generation = settingsModel.connectionGeneration
+        let packages = Array(pendingIconPackages.sorted().prefix(AndroidAppIcons.batchSize))
+        pendingIconPackages.subtract(packages)
+        readingIcons = true
+        queue.async {
+            let icons = AndroidAppIcons.fetch(packages, serial: serial) { args, timeout in
+                self.reviver.adbCommand(args, timeout: timeout)
+            }
+            DispatchQueue.main.async {
+                self.readingIcons = false
+                if self.settingsModel.connectedID == id, self.settingsModel.connectionGeneration == generation,
+                   self.panelModel.phone?.serial == serial {
+                    self.applyShortcutIcons(icons, profileID: id)
+                }
+                self.readShortcutIconsIfNeeded()
+            }
+        }
+    }
+
+    private func applyShortcutIcons(_ icons: [String: Data], profileID: UUID) {
+        // Use current membership and names, not the selection from before the ADB request.
+        guard !icons.isEmpty, let phone = store.phone(profileID) else { return }
+        let updates = phone.apps.compactMap { app in icons[app.package].map { (app, $0) } }
+        guard !updates.isEmpty else { return }
+        shortcutQueue.async {
+            for (app, data) in updates {
+                let key = ShortcutKey(profileID: profileID, package: app.package)
+                let target = AndroidAppIcons.cachedIcon(profileID: profileID, package: app.package)
+                do {
+                    if (try? Data(contentsOf: target)) != data {
+                        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try data.write(to: target, options: .atomic)
+                    }
+                    try Self.installShortcut(key, name: app.name)
+                } catch { log("Couldn’t update Mac app icon for \(app.package): \(error)") }
             }
         }
     }
@@ -693,6 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsModel.connectedID != id || panelModel.phone?.serial != info?.serial {
             catalogResult = nil
             needsCatalogRefresh = id != nil
+            pendingIconPackages = Set(store.phone(id)?.apps.map(\.package) ?? [])
         }
         if settingsModel.connectedID != id || panelModel.phone?.addr != info?.addr { clearMenuLatency() }
         settingsModel.connectedID = id
@@ -756,6 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         restingStatus()
         openNextAndroidApp()
         refreshCatalogIfNeeded()
+        readShortcutIconsIfNeeded()
     }
 
     private func phoneDetails(_ device: Device) -> (info: PhoneInfo, hardware: String?, service: String?) {
@@ -1018,9 +1076,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if !refresh, let catalogResult, !settingsModel.readingCatalog { done(catalogResult); return }
+        if refresh, let phone = store.phone(id) { pendingIconPackages.formUnion(phone.apps.map(\.package)) }
         catalogReaders.append(done)
         if !settingsModel.readingCatalog { needsCatalogRefresh = true }
         refreshCatalogIfNeeded()
+        readShortcutIconsIfNeeded()
     }
 
     private func refreshCatalogIfNeeded() {

@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Network
+import UniformTypeIdentifiers
 
 @main
 struct PhoneProfilesTests {
@@ -54,9 +56,44 @@ struct PhoneProfilesTests {
         for invalid in [launch + "&extra=1", launch + "&profile=no", bound + "&extra=1", bound + "#foo", bound + "&profile=" + primary.id.uuidString] {
             precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
         }
+        testAndroidAppIcons()
         testCastAvailability()
         testLatencyProbe()
-        print("Phone profiles, migration, catalog, app routing and menu tests passed")
+        print("Phone profiles, migration, catalog, app routing, icon transfer and menu tests passed")
+    }
+
+    private static func testAndroidAppIcons() {
+        let image = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        image.setFillColor(red: 0.5, green: 0.1, blue: 0.9, alpha: 1)
+        image.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+        let png = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        let valid = png.base64EncodedString()
+        let package = "com.example.app"
+        let output = "warning\n\(package)\tnot-base64!\r\ncom.other.app\t\(valid)\r\n\(package)\t\(valid)\r\n"
+        let helper = URL(fileURLWithPath: "/tmp/phone-plus-test-icon-reader.jar")
+        var commands: [[String]] = []
+        let icons = AndroidAppIcons.fetch([package, "foo;echo"], serial: "phone-123", command: { args, _ in
+            commands.append(args)
+            return (0, args.contains("app_process") ? output : "")
+        }, helper: helper)
+        precondition(icons.count == 1 && commands.count == 4)
+        let icon = icons[package]!
+        precondition(String(decoding: icon.prefix(4), as: UTF8.self) == "icns")
+        precondition(CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(icon as CFData, nil)!, 0, nil)?.width == 128)
+        let remote = commands[0].last!
+        precondition(commands[0] == ["-s", "phone-123", "push", helper.path, remote])
+        precondition(commands[2].contains("CLASSPATH=" + remote) && commands[2].last == package)
+        precondition(commands[3] == ["-s", "phone-123", "shell", "rm", "-f", remote])
+        commands.removeAll()
+        let failure = AndroidAppIcons.fetch([package], serial: "phone-123", command: { args, _ in
+            commands.append(args)
+            return (1, "offline")
+        }, helper: helper)
+        precondition(failure.isEmpty && commands.count == 2 && commands[1].contains("rm"))
     }
 
     private static func testCastAvailability() {
