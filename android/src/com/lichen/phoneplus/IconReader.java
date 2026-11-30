@@ -3,7 +3,10 @@ package com.lichen.phoneplus;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.AdaptiveIconDrawable;
@@ -98,12 +101,28 @@ public final class IconReader {
             Intent launch = packages.getLaunchIntentForPackage(name);
             ComponentName component = launch == null ? null : launch.getComponent();
             if (component != null && name.equals(component.getPackageName())) {
-                return render(packages.getActivityIcon(component));
+                ActivityInfo activity = packages.getActivityInfo(component, 0);
+                if (activity.icon != 0) {
+                    return renderResource(packages, activity.applicationInfo, activity.icon);
+                }
             }
         } catch (PackageManager.NameNotFoundException | RuntimeException | LinkageError ignored) {
             // The launcher component may be unavailable or change independently of its package.
         }
-        return render(packages.getApplicationIcon(name));
+        ApplicationInfo app = packages.getApplicationInfo(name, 0);
+        if (app.icon == 0) {
+            throw new Resources.NotFoundException("No application icon declared");
+        }
+        return renderResource(packages, app, app.icon);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String renderResource(PackageManager packages, ApplicationInfo app, int iconId)
+            throws PackageManager.NameNotFoundException {
+        // Some OEM loadIcon() implementations consult theme settings through the system
+        // context's "android" package, which is not owned by app_process's shell UID.
+        // Load the declared resource directly instead of invoking the OEM theme hook.
+        return render(packages.getResourcesForApplication(app).getDrawable(iconId));
     }
 
     private static String render(Drawable icon) {
