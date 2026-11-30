@@ -53,6 +53,13 @@ cat > "$APP/Contents/Info.plist" <<EOF
             <key>CFBundleURLSchemes</key><array><string>phoneplus</string></array>
         </dict>
     </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>$BUNDLE_ID.projection-app</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+        </dict>
+    </array>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string><string>ja</string><string>zh-Hans</string><string>zh-Hant</string></array>
     <!-- 앱이 띄운 adb 서버가 같은 Wi-Fi의 휴대폰에 붙으려면 로컬 네트워크 권한이 필요 -->

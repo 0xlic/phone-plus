@@ -505,16 +505,18 @@
 "No apps added yet." = "まだアプリが追加されていません。";
 /* ko: 열기 */
 "Open" = "開く";
-/* ko: 앱 이름 변경… */
-"Rename App…" = "アプリの名前を変更…";
 /* ko: 위로 이동 */
 "Move Up" = "上に移動";
 /* ko: 아래로 이동 */
 "Move Down" = "下に移動";
 /* ko: 목록에서 삭제 */
 "Remove from List" = "リストから削除";
-/* ko: 앱 메뉴 */
-"App Actions" = "アプリの操作メニュー";
+/* ko: 드래그하여 순서 변경 */
+"Drag to Reorder" = "ドラッグして並べ替え";
+/* ko: 두 번 클릭하여 이름 변경 */
+"Double-click to rename" = "ダブルクリックして名前を変更";
+/* ko: 목록에서 ‘{0}’ 삭제 */
+"Remove “{0}” from List" = "「{0}」をリストから削除";
 /* ko: 휴대폰 이름 변경 */
 "Rename Phone" = "スマートフォンの名前を変更";
 /* ko: 앱 이름 변경 */

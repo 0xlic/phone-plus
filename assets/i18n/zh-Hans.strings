@@ -505,16 +505,18 @@
 "No apps added yet." = "尚未添加应用。";
 /* ko: 열기 */
 "Open" = "打开";
-/* ko: 앱 이름 변경… */
-"Rename App…" = "重命名应用…";
 /* ko: 위로 이동 */
 "Move Up" = "上移";
 /* ko: 아래로 이동 */
 "Move Down" = "下移";
 /* ko: 목록에서 삭제 */
 "Remove from List" = "从列表中移除";
-/* ko: 앱 메뉴 */
-"App Actions" = "应用操作";
+/* ko: 드래그하여 순서 변경 */
+"Drag to Reorder" = "拖动以重新排序";
+/* ko: 두 번 클릭하여 이름 변경 */
+"Double-click to rename" = "双击以重命名";
+/* ko: 목록에서 ‘{0}’ 삭제 */
+"Remove “{0}” from List" = "从列表中移除“{0}”";
 /* ko: 휴대폰 이름 변경 */
 "Rename Phone" = "重命名手机";
 /* ko: 앱 이름 변경 */

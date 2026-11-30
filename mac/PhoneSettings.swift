@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Shared styling for the settings window and its setup flow.
 enum PhoneWindowLayout {
@@ -72,13 +73,11 @@ final class SettingsModel: ObservableObject {
 
 private enum PhoneSettingsSheet: Identifiable {
     case renamePhone(PhoneProfile)
-    case renameApp(UUID, ProjectionApp)
     case appPicker(UUID)
 
     var id: String {
         switch self {
         case .renamePhone(let phone): return "rename-phone-\(phone.id)"
-        case .renameApp(let id, let app): return "rename-app-\(id)-\(app.package)"
         case .appPicker(let id): return "app-picker-\(id)"
         }
     }
@@ -409,53 +408,18 @@ private struct PhoneSettingsView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(phone.apps.enumerated()), id: \.element.package) { index, app in
                             if index > 0 { Divider() }
-                            appRow(app, in: phone, index: index)
+                            ProjectionAppRow(
+                                app: app, phoneID: phone.id, store: store,
+                                icon: model.appIcons[phone.id]?[app.package],
+                                canMoveUp: index > 0, canMoveDown: index < phone.apps.count - 1,
+                                canOpen: !model.working, open: { model.launch(phone.id, app.package) }
+                            )
                         }
                     }
                     .padding(.horizontal, 12)
                 }
             }
         }
-    }
-
-    private func appRow(_ app: ProjectionApp, in phone: PhoneProfile, index: Int) -> some View {
-        HStack(spacing: 9) {
-            Group {
-                if let icon = model.appIcons[phone.id]?[app.package] {
-                    Image(nsImage: icon).resizable().scaledToFit()
-                } else {
-                    Image(systemName: "app.fill").font(.system(size: 21)).foregroundColor(.accentColor)
-                }
-            }
-            .frame(width: 24, height: 24)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(app.name).font(.body.weight(.medium)).lineLimit(1)
-                if app.package != app.name {
-                    Text(app.package).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 4)
-            Button(L("열기", "Open")) { model.launch(phone.id, app.package) }
-                .disabled(model.working)
-            Menu {
-                Button(L("앱 이름 변경…", "Rename App…")) { sheet = .renameApp(phone.id, app) }
-                Button(L("위로 이동", "Move Up")) { moveApp(app.package, on: phone.id, by: -1) }.disabled(index == 0)
-                Button(L("아래로 이동", "Move Down")) { moveApp(app.package, on: phone.id, by: 1) }.disabled(index == phone.apps.count - 1)
-                Divider()
-                Button(L("목록에서 삭제", "Remove from List"), role: .destructive) {
-                    store.update(phone.id) { $0.apps.removeAll { $0.package == app.package } }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .menuIndicator(.hidden)
-            .help(L("앱 메뉴", "App Actions"))
-            .accessibilityLabel(L("앱 메뉴", "App Actions"))
-        }
-        .controlSize(.small)
-        .padding(.vertical, 7)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -467,13 +431,6 @@ private struct PhoneSettingsView: View {
         case .renamePhone(let phone):
             SettingsRenameSheet(title: L("휴대폰 이름 변경", "Rename Phone"), name: phone.name) { name in
                 store.update(phone.id) { $0.name = name }
-            }
-        case .renameApp(let id, let app):
-            SettingsRenameSheet(title: L("앱 이름 변경", "Rename App"), name: app.name) { name in
-                store.update(id) { phone in
-                    guard let index = phone.apps.firstIndex(where: { $0.package == app.package }) else { return }
-                    phone.apps[index].name = name
-                }
             }
         case .appPicker(let id):
             ProjectionAppPicker(model: model, store: store, phoneID: id)
@@ -527,12 +484,163 @@ private struct PhoneSettingsView: View {
         if model.failedID == id { return .orange }
         return .secondary
     }
+}
 
-    private func moveApp(_ package: String, on id: UUID, by offset: Int) {
-        store.update(id) { phone in
+private struct ProjectionAppDrag: Codable {
+    static let type = UTType(exportedAs: "io.github.0xlic.phone-plus.projection-app", conformingTo: .data)
+    let phoneID: UUID
+    let package: String
+
+    func itemProvider() -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: Self.type.identifier, visibility: .ownProcess) { done in
+            do { done(try JSONEncoder().encode(self), nil) }
+            catch { done(nil, error) }
+            return nil
+        }
+        return provider
+    }
+}
+
+private struct ProjectionAppDrop: DropDelegate {
+    @Binding var targeted: Bool
+    let receive: (ProjectionAppDrag) -> Void
+
+    func dropEntered(info: DropInfo) { targeted = true }
+    func dropExited(info: DropInfo) { targeted = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        guard let provider = info.itemProviders(for: [ProjectionAppDrag.type]).first else { return false }
+        provider.loadDataRepresentation(forTypeIdentifier: ProjectionAppDrag.type.identifier) { data, _ in
+            guard let data, let source = try? JSONDecoder().decode(ProjectionAppDrag.self, from: data) else { return }
+            DispatchQueue.main.async { receive(source) }
+        }
+        return true
+    }
+}
+
+private struct ProjectionAppRow: View {
+    let app: ProjectionApp
+    let phoneID: UUID
+    let store: PhoneStore
+    let icon: NSImage?
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let canOpen: Bool
+    let open: () -> Void
+
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var nameFocused: Bool
+    @State private var targeted = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            if canMoveUp || canMoveDown { dragHandle }
+            Group {
+                if let icon {
+                    Image(nsImage: icon).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "app.fill").font(.system(size: 21)).foregroundColor(.accentColor)
+                }
+            }
+            .frame(width: 24, height: 24)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                appName
+                if app.package != app.name {
+                    Text(app.package).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            Button(L("열기", "Open"), action: open).disabled(!canOpen)
+            Button(role: .destructive) {
+                editing = false
+                store.update(phoneID) { $0.apps.removeAll { $0.package == app.package } }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .help(L("목록에서 삭제", "Remove from List"))
+            .accessibilityLabel(L("목록에서 ‘{0}’ 삭제", "Remove “{0}” from List", app.name))
+        }
+        .controlSize(.small)
+        .padding(.vertical, 7)
+        .background {
+            if targeted { RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.14)) }
+        }
+        .contentShape(Rectangle())
+        .onDrop(of: [ProjectionAppDrag.type], delegate: ProjectionAppDrop(targeted: $targeted) { source in
+            guard source.phoneID == phoneID, source.package != app.package else { return }
+            move(source.package, to: app.package)
+        })
+    }
+
+    private var dragHandle: some View {
+        let label = L("드래그하여 순서 변경", "Drag to Reorder")
+        return Image(systemName: "line.3.horizontal")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 18, height: 26)
+            .contentShape(Rectangle())
+            .onDrag { ProjectionAppDrag(phoneID: phoneID, package: app.package).itemProvider() }
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityActions {
+                if canMoveUp { Button(L("위로 이동", "Move Up")) { moveBy(-1) } }
+                if canMoveDown { Button(L("아래로 이동", "Move Down")) { moveBy(1) } }
+            }
+    }
+
+    @ViewBuilder private var appName: some View {
+        if editing {
+            TextField(L("이름", "Name"), text: $draft)
+                .font(.body.weight(.medium))
+                .focused($nameFocused)
+                .onAppear { nameFocused = true }
+                .onSubmit { finishRename() }
+                .onExitCommand { editing = false; nameFocused = false }
+                .onChange(of: nameFocused) { if !$0 { finishRename() } }
+        } else {
+            Text(app.name).font(.body.weight(.medium)).lineLimit(1)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2, perform: beginRename)
+                .help(L("두 번 클릭하여 이름 변경", "Double-click to rename"))
+                .accessibilityAction(named: Text(L("앱 이름 변경", "Rename App")), beginRename)
+        }
+    }
+
+    private func beginRename() {
+        draft = app.name
+        editing = true
+    }
+
+    private func finishRename() {
+        guard editing else { return }
+        editing = false
+        nameFocused = false
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != app.name else { return }
+        store.update(phoneID) { phone in
+            guard let index = phone.apps.firstIndex(where: { $0.package == app.package }) else { return }
+            phone.apps[index].name = name
+        }
+    }
+
+    private func moveBy(_ offset: Int) {
+        guard let apps = store.phone(phoneID)?.apps,
+              let index = apps.firstIndex(where: { $0.package == app.package }),
+              apps.indices.contains(index + offset) else { return }
+        move(app.package, to: apps[index + offset].package)
+    }
+
+    private func move(_ package: String, to target: String) {
+        store.update(phoneID) { phone in
             guard let from = phone.apps.firstIndex(where: { $0.package == package }),
-                  phone.apps.indices.contains(from + offset) else { return }
-            phone.apps.swapAt(from, from + offset)
+                  let to = phone.apps.firstIndex(where: { $0.package == target }), from != to else { return }
+            let moving = phone.apps.remove(at: from)
+            phone.apps.insert(moving, at: to)
         }
     }
 }
