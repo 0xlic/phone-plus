@@ -3,7 +3,7 @@
 // 기기는 앱이 알고 있는 무선 serial을 `-s`로 지정 → USB가 같이 꽂혀 있어도 무선으로 미러링.
 import AppKit
 
-let mirrorLogURL = home.appendingPathComponent("Library/Logs/wireless-adb-reconnect-mirror.log")
+let mirrorLogURL = home.appendingPathComponent("Library/Logs/phone-plus-mirror.log")
 
 enum MirrorQuality: String, CaseIterable {
     case low = "4M", normal = "8M", high = "16M"

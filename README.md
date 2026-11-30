@@ -1,145 +1,48 @@
-<p align="center">
-  <img src="docs/images/icon.png" width="128" alt="Wireless ADB Reconnect icon">
-</p>
+# phone-plus
 
-<h1 align="center">Wireless ADB Reconnect</h1>
+**在 Mac 上重新连接 Android 无线调试，并用 scrcpy 投屏和操控手机。**
 
-<p align="center">
-  <b>Auto-reconnect wireless debugging (ADB over Wi‑Fi) on macOS &amp; Windows.</b><br>
-  A menu bar / tray app that finds <i>why</i> your wireless adb dropped, tries the fixes in order, and remembers what worked.
-</p>
+[快速开始](#快速开始) · [排障指南](docs/TROUBLESHOOTING.md) · [项目计划](docs/PLAN.md) · [验证基线](docs/BASELINE.md) · [한국어](README.ko.md)
 
-<p align="center">
-  <a href="../../releases/latest">Download</a> ·
-  <a href="README.ko.md">한국어</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#troubleshooting">Troubleshooting</a>
-</p>
+phone-plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上，优先在 Apple Silicon 上验证。已在 Apple Silicon 上完成构建和界面冒烟验证，真机连接仍待验收。Android 的无线调试在 Wi‑Fi 切换或重新开启时可能换 IP 或端口；IDE 和投屏工具也可能用不同版本的 ADB 抢占服务。phone-plus 会诊断断连原因，按顺序尝试恢复连接，并优先复用上次成功的方法。
 
----
+## 目前可用
 
-## Why
+- **无线配对与重连**：需要手机具备 Android 11 起提供的无线调试功能；这不是已验证的 Android 版本范围。应用默认显示配对二维码，也可在配对界面切换到配对码。菜单栏提供连接状态、手动重连、IP 与端口复制和诊断。
+- **屏幕镜像**：通过 [scrcpy](https://github.com/Genymobile/scrcpy) 无线投屏和操作手机。启动镜像时如已断连，应用会先尝试重连。保留既有的码率档位、声音、窗口置顶、关闭手机屏幕和录制选项。
+- **安装向导**：可安装 Google 官方 Android SDK Platform-Tools（ADB），并在已有 Homebrew 时选择同时安装 scrcpy。
 
-Android 11+ **wireless debugging** is great until it isn't:
+**尚未完成**：高清镜像配置、启动器、多窗口。现有镜像码率档位不等于新的高清配置。应用内更新检查和自动更新暂时禁用。
 
-- the connection drops and `adb devices` is empty again,
-- the **port changes** every time wireless debugging restarts,
-- the phone's **IP changes** when it hops between Wi‑Fi networks or bands,
-- another tool's adb (Android Studio, scrcpy, vendor tools) kills your server with a **version mismatch**,
-- on macOS, an adb server started by the wrong process gets `No route to host` because of **Local Network privacy**.
+## 快速开始
 
-The usual fix is `adb kill-server`, start it again, look up the new IP:port, `adb connect …` — over and over.
-**Wireless ADB Reconnect does that for you in one click (or automatically at login) and tells you the cause.**
+1. 从 [0xlic/phone-plus](https://github.com/0xlic/phone-plus) 的[发布页](https://github.com/0xlic/phone-plus/releases)获取构建产物（如有），或[从源码构建](#从源码构建)。打开 `phone-plus.app`，按向导安装到 `/Applications`。
+2. 当 macOS 提示时允许访问本地网络；如果曾拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」开启。应用只在 `/Applications` 中运行时进行配对、连接和镜像。
+3. 将 Mac 和手机连到同一 Wi‑Fi。在手机上打开「设置 → 开发者选项 → 无线调试」，选择「使用配对码配对设备」。在应用配对窗口点「改用配对码」，填入手机弹窗显示的 IP:端口和六位配对码。这是推荐的方式，无需打开终端。也可以在手机上选择「使用二维码配对设备」，扫描应用默认显示的二维码。
+4. 要投屏，确认已安装 scrcpy，然后在菜单栏选择「开始屏幕镜像」或从应用菜单按 `⌘M`。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
 
-## Features
+> phone-plus 沿用用户级 ADB 密钥，并保留通过默认端口 `5037` 恢复 ADB 服务的行为。请勿同时运行上游应用或让其他工具反复启动不同版本的 ADB 服务，以免互相替换服务并引发断连。
 
-- **One click to reconnect** — *Reconnect* in the menu bar panel (macOS) or a click on the tray icon (Windows), or just open the app again.
-- **Status at a glance** — the menu bar / tray icon shows ⚪ gray waves when connected, 🔴 red waves when disconnected (gray stays readable on both light and dark menu bars and taskbars).
-- **Menu bar panel (macOS)** — click the icon for a card-style panel: status and the phone's IP:port (one-click copy), the connected phone's name and Android version, *Screen mirroring* with its options, *Pair phone* and *Diagnostics*. Right-click (or Control-click) the icon for the full menu with shortcuts.
-- **Diagnoses the cause** — who owns the adb server, Local Network permission (macOS), phone visible over mDNS, current IP:port, `offline` / `unauthorized` devices, adb version conflicts, Public network profile (Windows), pairing lost.
-- **Tries fixes in order, learns** — stops at the first one that works and tries it first next time.
-- **QR pairing** like Android Studio, plus pairing-code fallback. Retries automatically if the phone's IP changes mid-pairing.
-- **Screen mirroring** — *Start screen mirroring* (macOS ⌘M, Windows tray menu or `WirelessADBReconnect.exe --mirror`) shows and controls your phone on the computer via [scrcpy](https://github.com/Genymobile/scrcpy). It reuses the wireless connection and adb server the app keeps alive, so scrcpy never kills the server. If the phone is disconnected it reconnects first. Options: quality, audio, always on top, turn phone screen off, record.
-- **Setup wizard** — installs Google's official **platform-tools (~15 MB)** if adb is missing (or Android Studio, if you prefer), installs the app, sets launch-at-login, and asks whether to also install scrcpy for screen mirroring (Windows: GitHub release zip ~11 MB; macOS: Homebrew). Steps already done are skipped.
-- **In-app updates** — checks for a new version once a week; choose *Update* in the menu to download, replace and relaunch. The download is installed only if its checksum and signature (same developer; Apple notarization on macOS) match.
-- **Native and tiny**
-  - macOS 13+: Swift / SwiftUI, signed & notarized
-  - Windows 10/11: single signed `.exe` (~0.7 MB) on built-in .NET Framework 4.8, **x64 and ARM64**
+## 截图
 
-> The UI follows your OS language: **English, Korean, Japanese, Simplified Chinese, Traditional Chinese**. Any other language shows English.
+以下为上游 macOS 界面示意，应用名称和部分界面可能与当前版本不同。
 
-## Screenshots
+<img src="docs/images/mac-en-panel.png" width="360" alt="上游 macOS 菜单栏面板">
 
-<img src="docs/images/mac-en-panel.png" width="360" alt="macOS menu bar panel">
+## 从源码构建
 
-| macOS | Windows |
-|---|---|
-| ![macOS setup — adb](docs/images/mac-en-setup-1.png) | ![Windows setup — adb](docs/images/windows-en-setup-1.png) |
-| ![macOS setup — QR pairing](docs/images/mac-en-setup-4.png) | ![Windows setup — QR pairing](docs/images/windows-en-setup-3.png) |
-| ![macOS setup — connected](docs/images/mac-en-setup-5.png) | ![Windows setup — connected](docs/images/windows-en-setup-4.png) |
+安装 Xcode 命令行工具后，在仓库根目录运行：
 
-## Install
-
-Download from [**Releases**](../../releases/latest).
-
-### macOS (13 Ventura or later)
-1. Unzip `WirelessADBReconnect-x.y.z-mac.zip` and open **Wireless ADB Reconnect**.
-2. Follow the wizard → **Install & continue** moves it to `/Applications` and relaunches.
-3. On the **Local Network** step, click **Allow** when macOS asks (needed to reach your phone).
-   - If you chose *Don't Allow* before, click **Turn on in System Settings**. A small guide opens next to Settings showing where the switch is, and the app reconnects as soon as you turn it on.
-   - The app uses the network only from the Applications folder — running it from another location would add a second entry for the same app to the permission list. Updates keep the same entry, and after uninstalling and reinstalling there is still only one.
-
-### Windows (10 / 11, x64 or ARM64)
-1. Run `WirelessADBReconnect-x.y.z-windows.exe` (code-signed with an EV certificate, publisher **LaonCross Inc.**).
-2. Follow the wizard → installs to `%LOCALAPPDATA%\Programs\Wireless ADB Reconnect`, Start menu, optional desktop shortcut and launch at login.
-3. Uninstall from **Settings → Apps**.
-
-### First time on a computer: pair your phone
-On the phone: **Settings › Developer options › Wireless debugging › Pair device with QR code**, then scan the QR shown by the app. Same Wi‑Fi required.
-
-## How it works
-
-The app owns its adb server (`adb nodaemon server` as a child process), so the server always has the app's network permission. When you reconnect:
-
-1. **Diagnose** — devices and their states, who owns port 5037, phone discovery over mDNS and a TCP reachability test, network profile.
-2. **Try, in order, stop at the first success:**
-
-   | # | Strategy | Fixes |
-   |---|---|---|
-   | 1 | `adb reconnect offline` | device stuck `offline` |
-   | 2 | keep server, `adb connect <IP:port from mDNS>` | port / IP changed |
-   | 3 | restart the app-owned server, wait for auto-connect, then connect | stale or foreign server, version mismatch |
-   | 4 | restart with the other mDNS backend | adb's mDNS not finding the phone |
-
-   *(macOS)* Without Local Network permission it doesn't try, and shows where to turn it on in System Settings.
-
-3. **Remember** the strategy that worked and try it first next time.
-4. **Tell you** — a notification with the result, or the most likely cause and what to do.
-
-**Screen mirroring**: scrcpy is launched with `ADB=<the adb this app uses>` and `-s <wireless device>`. So it mirrors over Wi‑Fi even when USB is also plugged in, and scrcpy's own adb (a different version) cannot kill the server. If scrcpy is missing, turn on *Also install screen mirroring (scrcpy)* in the Settings wizard: Windows downloads the official release zip to `%LOCALAPPDATA%\Wireless ADB Reconnect\scrcpy`, macOS runs `brew install scrcpy`. On Windows, `WirelessADBReconnect.exe --mirror` starts (or stops) mirroring — handy for a desktop shortcut.
-
-Logs: macOS `~/Library/Logs/wireless-adb-reconnect.log` (mirroring: `-mirror.log`) · Windows `%LOCALAPPDATA%\Wireless ADB Reconnect\adb-revive.log` (mirroring: `mirror.log`)
-
-## Troubleshooting
-
-| Symptom | Likely cause | What to do |
-|---|---|---|
-| `No route to host` on macOS, phone visible | adb server started by a process without **Local Network** permission | Let the app own the server (reconnect from the app); allow it in *System Settings › Privacy & Security › Local Network* |
-| "Phone not visible" | wireless debugging off, screen off / power saving, different Wi‑Fi, mDNS blocked | Open *Wireless debugging* on the phone; same Wi‑Fi; on Windows set the network to **Private** |
-| `failed to authenticate` / `CERTIFICATE_UNKNOWN` | this computer isn't paired | Menu › *Pair phone* and scan the QR |
-| keeps dropping after the phone switches Wi‑Fi | phone IP changes (randomized MAC) | Use the phone's device MAC for that Wi‑Fi, or a DHCP reservation |
-| `doesn't match this client` | another adb (Android Studio, scrcpy…) | The app uses the Android SDK's adb first to avoid this |
-| Mirroring ends suddenly | wireless debugging dropped during mirroring | Start mirroring again: it reconnects first, then mirrors |
-| "scrcpy is required" | scrcpy not installed | Settings › step 2 › *Also install screen mirroring (scrcpy)* (macOS needs Homebrew) |
-
-More (in Korean): [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
-
-## Build from source
-
-**macOS** (Xcode command line tools)
 ```bash
-./mac/build_app.sh                                  # → dist/Wireless ADB Reconnect.app
-NOTARY_PROFILE=<notarytool profile> ./mac/build_app.sh   # sign with Developer ID + notarize
+./mac/build_app.sh
 ```
 
-**Windows** (.NET SDK on Windows)
-```powershell
-dotnet build windows\WirelessAdbReconnect\WirelessAdbReconnect.csproj -c Release
-```
+产物为 `dist/phone-plus.app`。首次打开后按安装向导继续；不要把构建目录中的副本用于本地网络权限验证。本地构建如果使用临时签名，重新构建后 macOS 可能再次要求授权。
 
-```
-mac/        Swift menu bar app (main.swift: diagnosis & strategies, Setup.swift: SwiftUI wizard & pairing, Mirror.swift: scrcpy mirroring, Panel.swift: menu bar panel, Permission.swift: Local Network permission check & guide)
-windows/    C# tray app (Reviver.cs: diagnosis & strategies, WPF wizard & pairing, Mirror.cs: scrcpy mirroring)
-assets/     icons (regenerate all with ./assets/make_icons.sh)
-docs/       plan, troubleshooting, screenshots
-```
+## 数据与网络
 
-## Privacy
+配对、重连和镜像在 Mac 与手机之间进行。选择安装依赖时，会联网获取 Google 的 Platform-Tools 或 Homebrew 的 scrcpy。录制文件和诊断日志保存在本机；分享日志前请按[排障指南](docs/TROUBLESHOOTING.md)遮盖设备信息。
 
-Everything runs locally. The only network access besides your phone is downloading Google's platform-tools and scrcpy's release zip (GitHub), and only if you choose to install them.
+## 上游与许可证
 
-## License
-
-[MIT](LICENSE)
-
-<sub>Keywords: wireless adb, adb wifi, adb over wifi, wireless debugging, auto reconnect, adb disconnect, adb connect port changed, android, macOS menu bar, Windows tray, scrcpy</sub>
+本项目基于 [da-itda/wireless-adb-reconnect](https://github.com/da-itda/wireless-adb-reconnect) 的提交 [`bbba28b91fecc43134f0de657b3734dbd0ff5842`](https://github.com/da-itda/wireless-adb-reconnect/commit/bbba28b91fecc43134f0de657b3734dbd0ff5842)。保留上游版权声明和 [MIT 许可证](LICENSE)。

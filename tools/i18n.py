@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""앱 문구 번역 점검: 코드의 L("한국어", "English")·XAML {local:T Ko=…, En=…}에서 영어 문구(키)를 모아
+"""앱 문구 번역 점검: macOS 코드의 L("한국어", "English")에서 영어 문구(키)를 모아
 assets/i18n/<lang>.strings 에 빠진 번역·쓰지 않는 번역이 있는지 본다.
 
   python3 tools/i18n.py check          # 빠진 것이 있으면 종료 코드 1
   python3 tools/i18n.py keys > k.json  # [{"en", "ko", "where"}] — 번역할 때 참고
 """
-import html
 import json
 import re
 import sys
@@ -13,8 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LANGS = ["ja", "zh-Hans", "zh-Hant"]
-SOURCES = sorted(ROOT.glob("mac/*.swift")) + sorted(ROOT.glob("windows/WirelessAdbReconnect/*.cs"))
-XAML = sorted(ROOT.glob("windows/WirelessAdbReconnect/*.xaml"))
+SOURCES = sorted(ROOT.glob("mac/*.swift"))
 CALL = re.compile(r"(?<![\w.])L\(")
 ESC = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "'": "'", "0": "\0"}
 
@@ -62,7 +60,7 @@ def extract():
         src = f.read_text(encoding="utf-8")
         for m in CALL.finditer(src):
             line_start = src.rfind("\n", 0, m.start()) + 1
-            if re.search(r"(func|string)\s+$", src[line_start:m.start()]):
+            if re.search(r"\bfunc\s+$", src[line_start:m.start()]):
                 continue  # 정의
             where = f"{f.relative_to(ROOT)}:{src.count(chr(10), 0, m.start()) + 1}"
             a = args_of(src, m.end())
@@ -71,12 +69,6 @@ def extract():
                 errors.append(f"{where}: 영어 문구가 리터럴이 아님 → {{0}} 자리표시 사용")
                 continue
             keys.setdefault(en, {"en": en, "ko": literal(a[0]) or a[0], "where": where})
-    for f in XAML:
-        src = f.read_text(encoding="utf-8")
-        for m in re.finditer(r"local:T Ko='([^']*)',\s*En='([^']*)'", src):
-            en = html.unescape(m.group(2))
-            where = f"{f.relative_to(ROOT)}:{src.count(chr(10), 0, m.start()) + 1}"
-            keys.setdefault(en, {"en": en, "ko": html.unescape(m.group(1)), "where": where})
     keys.pop("", None)
     return keys, errors
 

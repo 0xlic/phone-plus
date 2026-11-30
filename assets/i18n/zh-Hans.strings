@@ -110,8 +110,6 @@
 "Steps already done are skipped" = "已完成的步骤会被跳过";
 /* ko: 건너뜀 */
 "Skipped" = "已跳过";
-/* ko: 1 / 3단계 */
-"Step 1 of 3" = "第 1 步，共 3 步";
 /* ko: adb를 준비할게요 */
 "Let's get adb" = "先来准备 adb";
 /* ko: 이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요. */
@@ -130,8 +128,6 @@
 "Already installed · Check again" = "已安装 · 重新检查";
 /* ko: 설치하고 계속 */
 "Install & continue" = "安装并继续";
-/* ko: 2 / 3단계 */
-"Step 2 of 3" = "第 2 步，共 3 步";
 /* ko: 설치되어 있어요 */
 "Installed" = "已安装";
 /* ko: 앱을 설치할게요 */
@@ -176,8 +172,6 @@
 "6-digit code" = "6 位配对码";
 /* ko: 페어링 */
 "Pair" = "配对";
-/* ko: 3 / 3단계 · 처음 한 번만 */
-"Step 3 of 3 · first time only" = "第 3 步，共 3 步 · 仅首次";
 /* ko: 휴대폰으로 QR을 찍어 주세요 */
 "Scan the QR with your phone" = "请用手机扫描二维码";
 /* ko: QR로 하기 */
@@ -212,32 +206,6 @@
 " Settings" = " 设置";
 /* ko: 휴대폰 페어링 —  */
 "Pair phone — " = "配对手机 — ";
-/* ko: 업데이트 확인 실패:  */
-"Update check failed: " = "检查更新失败: ";
-/* ko: 업데이트 확인: 지금  */
-"Update check: current " = "检查更新: 当前 ";
-/* ko: , 최신  */
-", latest " = "，最新 ";
-/* ko: 업데이트 실패:  */
-"Update failed: " = "更新失败: ";
-/* ko: 업데이트하지 못했어요 */
-"Couldn't update" = "无法更新";
-/* ko: 업데이트 받는 중:  */
-"Downloading update: " = "正在下载更新: ";
-/* ko: 받은 파일의 체크섬이 맞지 않아요 */
-"Checksum of the download doesn't match" = "下载文件的校验和不匹配";
-/* ko: 압축을 풀지 못했어요 */
-"Couldn't unzip the update" = "无法解压更新";
-/* ko: 서명이 이 앱과 같은 개발자가 아니에요 */
-"The update isn't signed by the same developer" = "更新的签名与本应用的开发者不同";
-/* ko: Apple 공증을 확인하지 못했어요 */
-"Couldn't verify Apple notarization" = "无法验证 Apple 公证";
-/* ko: 앱을 바꿀 수 없어요 (폴더 권한):  */
-"Can't replace the app (folder permission): " = "无法替换应用 (文件夹权限): ";
-/* ko: 새 앱을 넣지 못해 원래대로 되돌렸어요 */
-"Couldn't place the new app; restored the old one" = "无法放入新版应用，已恢复原版";
-/* ko: 업데이트 설치:  */
-"Update installed: " = "已安装更新: ";
 /* ko: 다시 시도 */
 "Try again" = "重试";
 /* ko: 진단 보기 */
@@ -384,133 +352,6 @@
 " · Mirroring" = " · 镜像中";
 /* ko: 기기 다시 연결하기 */
 "Reconnect device" = "重新连接设备";
-/* ko: 업데이트 확인 ({0}) */
-"Check for updates ({0})" = "检查更新 ({0})";
-/* ko: 최신 버전 ({0}) */
-"Up to date ({0})" = "已是最新版本 ({0})";
-/* ko: 업데이트 ({0} → {1}) */
-"Update ({0} → {1})" = "更新 ({0} → {1})";
-/* ko: 업데이트 확인 중… */
-"Checking for updates…" = "正在检查更新…";
-/* ko: 업데이트하는 중… ({0}) */
-"Updating… ({0})" = "正在更新… ({0})";
-/* ko: 설치 완료:  */
-"Installed: " = "安装完成: ";
-/* ko: {0}를 제거할까요?
-(설치한 adb와 기록은 남겨 둡니다) */
-"Uninstall {0}?\n(adb and logs are kept)" = "要卸载 {0} 吗？\n(已安装的 adb 和日志会保留)";
-/* ko: 제거 완료 */
-"Uninstalled" = "已卸载";
-/* ko: 제거했습니다. */
-"Uninstalled." = "已卸载。";
-/* ko: 옛 ADB Revive 정리 */
-"Removed old ADB Revive" = "已清除旧版 ADB Revive";
-/* ko: AppInfo.Korean + " — 무선 디버깅이 끊기면 다시 붙여 줍니다" */
-"Auto-reconnect wireless debugging (ADB over Wi-Fi)" = "无线调试断开时自动重新连接 (ADB over Wi-Fi)";
-/* ko: 설치가 끝나면 Android Studio를 한 번 실행해 설정 마법사를 마치세요 (그때 adb가 설치됩니다). */
-"When done, open Android Studio once and finish the setup wizard (that installs adb)." = "完成后请运行一次 Android Studio 并完成设置向导 (届时会安装 adb)。";
-/* ko: scrcpy 받는 중:  */
-"Downloading scrcpy: " = "正在下载 scrcpy: ";
-/* ko: zip 안에 scrcpy.exe가 없어요 */
-"scrcpy.exe not found in the zip" = "zip 中没有 scrcpy.exe";
-/* ko: scrcpy 설치 완료:  */
-"scrcpy installed: " = "scrcpy 安装完成: ";
-/* ko: QR 생성 실패:  */
-"QR generation failed: " = "二维码生成失败: ";
-/* ko: adb를 찾을 수 없어요. */
-"adb not found." = "找不到 adb。";
-/* ko: 페어링은 됐지만 아직 연결되지 않았어요. 트레이 메뉴의 '기기 다시 연결하기'를 눌러 주세요. */
-"Paired, but not connected yet. Choose 'Reconnect device' in the tray menu." = "已配对，但尚未连接。请在托盘菜单中选择“重新连接设备”。";
-/* ko: 앱이 adb 서버 재시작 (openscreen mDNS) */
-"Restart adb server (openscreen mDNS)" = "由应用重启 adb 服务器 (openscreen mDNS)";
-/* ko: adb 버전 불일치 → 다른 adb(Android Studio·scrcpy 등)가 서버를 띄움 */
-"adb version mismatch → another adb (Android Studio, scrcpy, etc.) started the server" = "adb 版本不一致 → 其他 adb (Android Studio、scrcpy 等) 启动了服务器";
-/* ko: 진단: adb =  */
-"Diagnosis: adb = " = "诊断: adb = ";
-/* ko: 진단: adb 서버 =  */
-"Diagnosis: adb server = " = "诊断: adb 服务器 = ";
-/* ko: 다른 adb({0})가 서버를 띄움 → 버전이 다르면 서로 서버를 죽여 연결이 끊김 (Android Studio·scrcpy 등) */
-"Another adb ({0}) started the server → different versions kill each other's server (Android Studio, scrcpy, etc.)" = "其他 adb ({0}) 启动了服务器 → 版本不同会互相结束对方的服务器而断开连接 (Android Studio、scrcpy 等)";
-/* ko: 원인을 찾지 못했어요 */
-"Unknown cause" = "未找到原因";
-/* ko:  (눌러서 진단 보기) */
-" (click for diagnostics)" = " (点击查看诊断)";
-/* ko: 진단: 네트워크 프로필 =  */
-"Diagnosis: network profile = " = "诊断: 网络配置文件 = ";
-/* ko: 네트워크가 '공용'으로 설정됨 → mDNS가 막혀 휴대폰을 못 찾음. 설정 > 네트워크 > 속성에서 '개인'으로 바꾸세요 */
-"Network is set to Public → mDNS is blocked. Change it to Private in Settings > Network > Properties" = "网络设置为“公用” → mDNS 被阻止，找不到手机。请在“设置 > 网络 > 属性”中改为“专用”";
-/* ko: 휴대폰이 보이지 않음 → 휴대폰 무선 디버깅 꺼짐 / 화면 꺼짐·절전 / 다른 Wi‑Fi, 또는 방화벽이 mDNS(UDP 5353)를 막음 */
-"Phone not visible → wireless debugging off / screen off or power saving / different Wi‑Fi, or a firewall blocks mDNS (UDP 5353)" = "看不到手机 → 无线调试已关闭 / 屏幕关闭或省电 / 不同的 Wi‑Fi，或防火墙阻止了 mDNS (UDP 5353)";
-/* ko: 휴대폰({0})은 보이지만 접속 안 됨 → 방화벽·VPN·다른 네트워크 확인 */
-"Phone ({0}) is visible but unreachable → check firewall, VPN, network" = "能看到手机 ({0})，但无法连接 → 请检查防火墙、VPN、网络";
-/* ko: 휴대폰({0})은 보이고 네트워크도 정상이지만 adb 연결이 거부됨 → 이 PC와 페어링이 안 됨. 트레이 메뉴 '휴대폰 페어링'으로 페어링하세요 */
-"Phone ({0}) is reachable but adb refused → this PC isn't paired. Use 'Pair phone' in the tray menu" = "可以连接手机 ({0})，但 adb 被拒绝 → 这台电脑尚未配对。请使用托盘菜单中的“配对手机”进行配对";
-/* ko:   mDNS 휴대폰 =  */
-"  mDNS phone = " = "  mDNS 手机 = ";
-/* ko: 없음 */
-"none" = "无";
-/* ko: 인증 실패 → 이 PC와 페어링이 안 됨. 트레이 메뉴 '휴대폰 페어링'으로 다시 페어링 */
-"Authentication failed → this PC isn't paired. Use 'Pair phone' in the tray menu" = "认证失败 → 这台电脑尚未配对。请使用托盘菜单中的“配对手机”重新配对";
-/* ko: 경로 없음 → 휴대폰과 PC가 다른 네트워크 */
-"No route → phone and PC are on different networks" = "无路由 → 手机和电脑不在同一网络";
-/* ko:   (앱의 adb 서버 종료) */
-"  (app's adb server exited)" = "  (应用的 adb 服务器已退出)";
-/* ko: 내 프로그램 폴더 · 이미 설치됨 */
-"Programs folder · already installed" = "程序文件夹 · 已安装";
-/* ko: 내 프로그램 폴더 (AppData\Local\Programs) */
-"Programs folder (AppData\\Local\\Programs)" = "程序文件夹 (AppData\\Local\\Programs)";
-/* ko: 이미 설치됨 · 트레이 메뉴 '화면 미러링 시작하기' */
-"Already installed · tray menu 'Start screen mirroring'" = "已安装 · 托盘菜单中的“开始屏幕镜像”";
-/* ko: 이 PC에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요. */
-"adb wasn't found on this PC. The app only needs adb, so the lightweight install is recommended." = "在这台电脑上找不到 adb。本应用只需要 adb，因此推荐轻量安装。";
-/* ko: 자동 실행·바로가기를 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요. */
-"Change launch at login and the shortcut, or add screen mirroring (scrcpy)." = "可以更改自动启动和快捷方式，或另外安装屏幕镜像 (scrcpy)。";
-/* ko: 설치하면 작업 표시줄 트레이에 머물면서 무선 연결이 끊기면 바로 다시 붙여요. */
-"It stays in the system tray and reconnects as soon as wireless debugging drops." = "安装后常驻任务栏通知区域，无线调试断开时会立即重新连接。";
-/* ko: Android Studio를 설치하고 있어요. 끝나면 Android Studio를 한 번 실행해 설정을 마친 뒤 '다시 확인'을 눌러 주세요. */
-"Installing Android Studio. When done, open it once to finish setup, then press 'Check again'." = "正在安装 Android Studio。完成后请运行一次完成设置，然后按“重新检查”。";
-/* ko: adb를 받는 중이에요…  */
-"Downloading adb… " = "正在下载 adb… ";
-/* ko: scrcpy를 받는 중이에요… */
-"Downloading scrcpy…" = "正在下载 scrcpy…";
-/* ko: scrcpy를 받는 중이에요…  */
-"Downloading scrcpy… " = "正在下载 scrcpy… ";
-/* ko: 설치 실패:  */
-"Install failed: " = "安装失败: ";
-/* ko: 휴대폰 페어링 · 이 PC에서 처음 한 번 */
-"Pair phone · once per PC" = "配对手机 · 每台电脑仅需一次";
-/* ko: 무선 연결이 끊겼을 수 있어요. '화면 미러링 시작하기'를 다시 누르면 먼저 다시 붙이고 미러링해요. */
-"Wireless debugging may have dropped. Choose 'Start screen mirroring' again to reconnect and mirror." = "无线调试可能已断开。再次选择“开始屏幕镜像”会先重新连接再镜像。";
-/* ko: 동영상으로 녹화 (비디오 폴더) */
-"Record to Videos folder" = "录制为视频 (“视频”文件夹)";
-/* ko: 오류:  */
-"Error: " = "错误: ";
-/* ko: 더블클릭 */
-"Double-click" = "双击";
-/* ko:  — 연결됨 */
-" — connected" = " — 已连接";
-/* ko:  — 끊김 (더블클릭: 다시 붙이기) */
-" — disconnected (double-click to reconnect)" = " — 已断开 (双击重新连接)";
-/* ko: 새 버전 실행 실패:  */
-"Failed to start new version: " = "新版本启动失败: ";
-/* ko: 서명이 이 앱의 게시자가 아니에요 */
-"The update isn't signed by this app's publisher" = "更新的签名不是本应用的发布者";
-/* ko: 휴대폰과 이 PC를 **같은 Wi‑Fi**에 연결 */
-"Connect your phone and this PC to the **same Wi‑Fi**" = "将手机和这台电脑连接到**同一个 Wi‑Fi**";
-/* ko: 코드 */
-"Code" = "配对码";
-/* ko: Google 공식 platform-tools · 약 15MB · 1분 이내 */
-"Official Google platform-tools · ~15 MB · under a minute" = "Google 官方 platform-tools · 约 15 MB · 1 分钟内";
-/* ko: PC를 켜면 알아서 휴대폰을 붙여요 */
-"Connects your phone automatically when you sign in" = "登录电脑后自动连接手机";
-/* ko: 바탕화면 바로가기 */
-"Desktop shortcut" = "桌面快捷方式";
-/* ko: 더블클릭하면 바로 다시 붙이기 */
-"Double-click to reconnect" = "双击即可重新连接";
-/* ko: 휴대폰 화면을 PC에 띄우고 조작 · 약 11MB · 오픈소스(Genymobile) */
-"See and control your phone on this PC · ~11 MB · open source (Genymobile)" = "在电脑上显示并操作手机屏幕 · 约 11 MB · 开源 (Genymobile)";
-/* ko: 끊기면 작업 표시줄 트레이의 아이콘을 더블클릭하거나, 바탕화면 바로가기를 다시 열기만 하면 돼요. 아이콘의 전파가 회색이면 연결, 빨강이면 끊김이에요. */
-"If it drops, double-click the tray icon or open the desktop shortcut again. Gray waves = connected, red = disconnected." = "断开时，双击通知区域图标或重新打开桌面快捷方式即可。图标的信号波为灰色表示已连接，红色表示已断开。";
 /* ko: 낮음 */
 "Low" = "低";
 /* ko: 보통 */
@@ -545,12 +386,6 @@
 "Local Network permission needed" = "需要本地网络权限";
 /* ko: 시스템 설정에서 이 앱을 허용 */
 "Allow this app in System Settings" = "在系统设置中允许此应用";
-/* ko: 업데이트 {0} */
-"Update {0}" = "更新 {0}";
-/* ko: 받아서 바꾼 뒤 다시 실행해요 */
-"Downloads, replaces and relaunches" = "下载、替换并重新启动";
-/* ko: 업데이트하는 중… */
-"Updating…" = "正在更新…";
 /* ko: 설정 */
 "Settings" = "设置";
 /* ko: 종료 */

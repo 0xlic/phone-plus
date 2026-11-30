@@ -8,14 +8,15 @@ labels: bug
 
 
 **Environment / 환경**
-- OS: macOS __ / Windows __ (x64 / ARM64)
+- macOS version / macOS 버전:
+- Mac hardware / Mac 하드웨어: Apple silicon / Intel
 - App version / 앱 버전:
 - Phone & Android version / 휴대폰·Android 버전:
 - adb from / adb 출처: Android Studio / platform-tools / other
 
 **Diagnosis log / 진단 기록** (last ~30 lines, remove anything private)
-- macOS: `~/Library/Logs/wireless-adb-reconnect.log`
-- Windows: `%LOCALAPPDATA%\Wireless ADB Reconnect\adb-revive.log`
+- `~/Library/Logs/phone-plus.log`
+- For mirroring issues / 미러링 문제: `~/Library/Logs/phone-plus-mirror.log`
 
 ```
 paste here

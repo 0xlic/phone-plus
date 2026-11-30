@@ -1,12 +1,12 @@
 #!/bin/bash
-# "Wireless ADB Reconnect.app"(메뉴 막대 앱)을 dist/ 에 만든다. 사용: ./mac/build_app.sh
+# "phone-plus.app"(메뉴 막대 앱)을 dist/ 에 만든다. 사용: ./mac/build_app.sh
 # 서명: Developer ID가 있으면 그것으로(알림·권한이 다시 빌드해도 유지), 없으면 ad-hoc.
 #       다른 인증서를 쓰려면 SIGN_ID="..." ./mac/build_app.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-NAME="Wireless ADB Reconnect"
+NAME="phone-plus"
 APP="$ROOT/dist/$NAME.app"
-BUNDLE_ID="io.github.da-itda.wireless-adb-reconnect"
+BUNDLE_ID="io.github.0xlic.phone-plus"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -16,7 +16,7 @@ for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target $arch-apple-macos13 \
         "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" -o "$TMP/$arch"
 done
-lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/WirelessADBReconnect"
+lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$NAME"
 rm -rf "$TMP"
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
@@ -27,13 +27,13 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>ADB Reconnect</string>
+    <key>CFBundleName</key><string>$NAME</string>
     <key>CFBundleDisplayName</key><string>$NAME</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleVersion</key><string>1.4.1</string>
-    <key>CFBundleShortVersionString</key><string>1.4.1</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleExecutable</key><string>WirelessADBReconnect</string>
+    <key>CFBundleExecutable</key><string>$NAME</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
@@ -78,7 +78,7 @@ echo "빌드 완료: $APP"
 # 공증(선택): NOTARY_PROFILE=<notarytool 키체인 프로필> ./mac/build_app.sh
 # 배포용: 받은 사람이 Gatekeeper 경고 없이 열 수 있다 (※ 공증해도 macOS 기본 알림 문제는 그대로 — TROUBLESHOOTING)
 if [ -n "$NOTARY_PROFILE" ]; then
-    ZIP="$ROOT/dist/WirelessADBReconnect-$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)-mac.zip"
+    ZIP="$ROOT/dist/$NAME-$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)-mac.zip"
     rm -f "$ZIP"
     ditto -c -k --keepParent "$APP" "$ZIP"
     xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait

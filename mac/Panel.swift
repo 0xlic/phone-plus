@@ -14,7 +14,7 @@ struct PhoneInfo: Equatable {
     var since: Date
 }
 
-enum PanelAction { case mirror, reconnect, copyAddress, pair, diagnostics, permission, update, settings, quit, mirrorLog, optionsChanged }
+enum PanelAction { case mirror, reconnect, copyAddress, pair, diagnostics, permission, settings, quit, mirrorLog, optionsChanged }
 
 final class PanelModel: ObservableObject {
     @Published var link: LinkState = .working
@@ -25,10 +25,8 @@ final class PanelModel: ObservableObject {
     @Published var lastName: String?
     @Published var mirroring = false
     @Published var needsPermission = false
-    @Published var update: Updater.State = .unknown
     @Published var showOptions = false
     @Published var now = Date()
-    var appVersion = ""
     @Published var adbVersion: String?
     let mirror: ScreenMirror
     var act: (PanelAction) -> Void = { _ in }
@@ -160,9 +158,9 @@ struct PanelView: View {
             header
             PanelDivider()
             deviceSection
-            if m.needsPermission || isUpdateShown {
+            if m.needsPermission {
                 PanelDivider()
-                notices
+                permissionNotice
             }
             PanelDivider()
             SectionTitle(text: L("도구", "Tools"))
@@ -289,39 +287,17 @@ struct PanelView: View {
         }
     }
 
-    var isUpdateShown: Bool {
-        switch m.update {
-        case .available, .installing: return true
-        default: return false
-        }
-    }
-
-    // 필요할 때만: 로컬 네트워크 권한, 업데이트
-    @ViewBuilder var notices: some View {
-        if m.needsPermission {
-            Button { m.act(.permission) } label: {
-                PanelRow(icon: RowIcon(symbol: "exclamationmark.triangle.fill", tint: Color(hex: 0xE8890C)), title: L("로컬 네트워크 권한이 필요해요", "Local Network permission needed"),
-                         detail: L("시스템 설정에서 이 앱을 허용", "Allow this app in System Settings")) { Image(systemName: "arrow.up.right") }
-            }.buttonStyle(RowButtonStyle())
-        }
-        switch m.update {
-        case .available(let v):
-            Button { m.act(.update) } label: {
-                PanelRow(icon: RowIcon(symbol: "arrow.down.circle", tint: Color(nsColor: .linkColor)), title: L("업데이트 {0}", "Update {0}", v),
-                         detail: L("받아서 바꾼 뒤 다시 실행해요", "Downloads, replaces and relaunches")) { Image(systemName: "arrow.down") }
-            }.buttonStyle(RowButtonStyle())
-        case .installing(let v):
-            PanelRow(icon: RowIcon(symbol: "arrow.down.circle", tint: Color(nsColor: .linkColor)), title: L("업데이트 {0}", "Update {0}", v),
-                     detail: L("업데이트하는 중…", "Updating…")) { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14, height: 14) }
-                .padding(.horizontal, 8).padding(.vertical, 5)
-        default: EmptyView()
-        }
+    var permissionNotice: some View {
+        Button { m.act(.permission) } label: {
+            PanelRow(icon: RowIcon(symbol: "exclamationmark.triangle.fill", tint: Color(hex: 0xE8890C)), title: L("로컬 네트워크 권한이 필요해요", "Local Network permission needed"),
+                     detail: L("시스템 설정에서 이 앱을 허용", "Allow this app in System Settings")) { Image(systemName: "arrow.up.right") }
+        }.buttonStyle(RowButtonStyle())
     }
 
     // 버전 · adb 버전 / 설정 · 종료
     var footer: some View {
         HStack(spacing: 6) {
-            Text("v\(m.appVersion)" + (m.adbVersion.map { " · adb \($0)" } ?? ""))
+            Text("v\(appVersion)" + (m.adbVersion.map { " · adb \($0)" } ?? ""))
                 .font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary)
             Spacer()
             Button(L("설정", "Settings")) { m.act(.settings) }.buttonStyle(SmallBorderButton())

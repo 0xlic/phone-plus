@@ -1,4 +1,4 @@
-// Wireless ADB Reconnect (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
+// phone-plus (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
 // 무선 adb가 끊기면: 원인 진단 → 여러 방법을 순서대로 시도 → 붙은 방법을 기억해 다음엔 먼저 시도.
 // adb 서버를 이 앱의 자식(nodaemon)으로 띄워, 이 앱의 로컬 네트워크 권한으로 휴대폰에 접속한다.
 // (터미널/itda 데몬 등 권한 없는 프로그램이 띄운 서버는 휴대폰에 `No route to host`로 막힘)
@@ -9,12 +9,12 @@ import UserNotifications
 // MARK: - 경로, 로그
 
 let home = FileManager.default.homeDirectoryForCurrentUser
-let appName = "Wireless ADB Reconnect"
-let appShortName = "ADB Reconnect"
+let appName = "phone-plus"
+let appShortName = appName
 
-/// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (WAR_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
+/// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (PHONE_PLUS_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
 /// 어느 언어를 쓸지는 macOS가 번들의 lproj 중에서 고른다 (권한 안내문 InfoPlist.strings와 같은 규칙)
-let uiLang: String = ProcessInfo.processInfo.environment["WAR_LANG"] ?? Bundle.main.preferredLocalizations.first ?? "en"
+let uiLang: String = ProcessInfo.processInfo.environment["PHONE_PLUS_LANG"] ?? Bundle.main.preferredLocalizations.first ?? "en"
 let isKorean = uiLang == "ko"
 /// 일본어·중국어 문구: <lang>.lproj/App.strings (assets/i18n/<lang>.strings, 영어 문구가 키)
 private let translations: [String: String] = {
@@ -28,8 +28,8 @@ func L(_ ko: String, _ en: String, _ args: Any...) -> String {
     for (i, a) in args.enumerated() { s = s.replacingOccurrences(of: "{\(i)}", with: "\(a)") }
     return s
 }
-let logURL = home.appendingPathComponent("Library/Logs/wireless-adb-reconnect.log")
-let serverLogURL = home.appendingPathComponent("Library/Logs/wireless-adb-reconnect-server.log")
+let logURL = home.appendingPathComponent("Library/Logs/phone-plus.log")
+let serverLogURL = home.appendingPathComponent("Library/Logs/phone-plus-server.log")
 let supportDir = home.appendingPathComponent("Library/Application Support/\(appName)")
 /// macOS 13~15는 로컬 네트워크 화면, macOS 27은 바로 가는 주소가 없어 '개인정보 보호 및 보안' 첫 화면이 열린다 (NetworkHelp가 안내)
 let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
@@ -588,8 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissionItem = NSMenuItem(title: L("로컬 네트워크 권한 열기", "Open Local Network settings"), action: #selector(openSettings), keyEquivalent: "")
     let mirror = ScreenMirror()
     let mirrorItem = NSMenuItem(title: L("화면 미러링 시작하기", "Start screen mirroring"), action: #selector(mirrorNow), keyEquivalent: "m")
-    let updater = Updater()
-    let updateItem = NSMenuItem(title: "", action: #selector(updateClicked), keyEquivalent: "")
     let mirrorOptions = NSMenu()
     var busy = false
     /// 권한 안내가 떠 있는 동안 refresh마다 권한이 다시 켜졌는지 본다
@@ -621,12 +619,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: L("설정…", "Settings…"), action: #selector(showSetup), keyEquivalent: ",").target = self
         menu.addItem(withTitle: L("진단 보기", "Diagnostics"), action: #selector(openLog), keyEquivalent: "l").target = self
-        updateItem.target = self; menu.addItem(updateItem)
         menu.addItem(withTitle: L("종료 (adb 서버도 종료)", "Quit (stops adb server)"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.button?.target = self
         item.button?.action = #selector(statusClicked(_:))
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        panelModel.appVersion = updater.current
         panelModel.lastName = UserDefaults.standard.string(forKey: "lastPhoneName")
         panelModel.act = { [weak self] in self?.panelAction($0) }
         panel = MenuPanel(model: panelModel)
@@ -636,11 +632,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.panelModel.adbVersion = v }
         }
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
-        // 업데이트: 실행할 때, 그 뒤 한 시간마다 '일주일이 지났는지' 보고 확인
-        updater.onChange = { [weak self] in self?.updateUpdateItem() }
-        updateUpdateItem()
-        updater.checkIfDue()
-        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.updater.checkIfDue() }
         Notifier.shared.onRetry = { [weak self] in self?.reviveNow() }
         mirror.onExit = { [weak self] code, byUser in self?.mirrorDidExit(code: code, byUser: byUser) }
         Notifier.shared.setup()
@@ -861,7 +852,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .pair: panel.close(); showPair()
         case .diagnostics: panel.close(); openLog()
         case .permission: panel.close(); openSettings()
-        case .update: updateClicked()
         case .settings: panel.close(); showSetup()
         case .quit: NSApp.terminate(nil)
         case .mirrorLog: panel.close(); openMirrorLog()
@@ -899,29 +889,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openLog() { NSWorkspace.shared.open(logURL) }
 
-    // MARK: 업데이트
-
-    func updateUpdateItem() {
-        let v = updater.current
-        panelModel.update = updater.state
-        updateItem.view = nil
-        switch updater.state {
-        case .unknown:
-            updateItem.title = L("업데이트 확인 ({0})", "Check for updates ({0})", v); updateItem.isEnabled = true
-        case .latest:
-            updateItem.title = L("최신 버전 ({0})", "Up to date ({0})", v); updateItem.isEnabled = false
-        case .available(let n):
-            updateItem.title = L("업데이트 ({0} → {1})", "Update ({0} → {1})", v, n); updateItem.isEnabled = true
-        case .checking:
-            updateItem.view = SpinnerMenuView(L("업데이트 확인 중…", "Checking for updates…"))
-        case .installing(let n):
-            updateItem.view = SpinnerMenuView(L("업데이트하는 중… ({0})", "Updating… ({0})", n))
-        }
-    }
-
-    @objc func updateClicked() {
-        if case .available = updater.state { updater.install() } else { updater.check() }
-    }
     /// 시스템 설정을 열고 옆에 도우미 창 → 허용되면 안내를 지우고 다시 연결 (터미널 서버로 붙어 있어도 앱 서버로 바꾸지는 않음)
     @objc func openSettings() { NetworkHelp.shared.show { [weak self] in self?.permissionAllowed(); self?.reviveNow() } }
 
