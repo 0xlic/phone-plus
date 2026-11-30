@@ -1,0 +1,107 @@
+import AppKit
+import Darwin
+
+// This helper is copied into each generated .app. The package comes from that
+// bundle's Info.plist, not from command-line arguments or a shell command.
+private let hostBundleID = "io.github.0xlic.phone-plus"
+
+private enum LaunchError: LocalizedError {
+    case invalidPackage, hostUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidPackage:
+            return "This launcher has an invalid Android package. Reinstall its icon with the Phone Plus installer."
+        case .hostUnavailable:
+            return "macOS could not find a Phone Plus installation that can open Android icons. Install or update Phone Plus, open it once, and try this icon again."
+        }
+    }
+}
+
+private final class Launcher: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            let url = try launchURL()
+            let workspace = NSWorkspace.shared
+            guard let host = hostApplication(in: workspace, for: url) else {
+                throw LaunchError.hostUnavailable
+            }
+
+            // Target Phone Plus explicitly instead of trusting the default
+            // handler for the scheme. Launch Services can deliver to a running
+            // instance or start the app and deliver the URL as it opens.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = false
+            configuration.promptsUserIfNeeded = false
+            workspace.open([url], withApplicationAt: host, configuration: configuration) { _, error in
+                DispatchQueue.main.async {
+                    if let error = error {
+                        self.showFailure(error)
+                    } else {
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        } catch {
+            showFailure(error)
+        }
+    }
+
+    private func hostApplication(in workspace: NSWorkspace, for url: URL) -> URL? {
+        func acceptsLaunchURL(_ candidate: URL) -> Bool {
+            guard let bundle = Bundle(url: candidate), bundle.bundleIdentifier == hostBundleID,
+                  let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] else {
+                return false
+            }
+            return types.contains {
+                ($0["CFBundleURLSchemes"] as? [String])?.contains("phoneplus") == true
+            }
+        }
+
+        // Prefer the installed copy over a running build from dist/ or another
+        // checkout. An older installed copy without the URL route cannot help.
+        let installed = URL(fileURLWithPath: "/Applications/Phone Plus.app", isDirectory: true)
+        if acceptsLaunchURL(installed) { return installed }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: hostBundleID)
+            .filter({ !$0.isTerminated }).compactMap(\.bundleURL).first(where: acceptsLaunchURL) {
+            return running
+        }
+        if let registered = workspace.urlForApplication(withBundleIdentifier: hostBundleID),
+           acceptsLaunchURL(registered) { return registered }
+        return workspace.urlsForApplications(toOpen: url).first(where: acceptsLaunchURL)
+    }
+
+    private func launchURL() throws -> URL {
+        guard let package = Bundle.main.object(forInfoDictionaryKey: "PhonePlusAndroidPackage") as? String,
+              package.utf8.count <= 255,
+              package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
+                            options: .regularExpression) != nil else {
+            throw LaunchError.invalidPackage
+        }
+        var components = URLComponents()
+        components.scheme = "phoneplus"
+        components.host = "launch"
+        components.queryItems = [URLQueryItem(name: "package", value: package)]
+        guard let url = components.url else { throw LaunchError.invalidPackage }
+        return url
+    }
+
+    private func showFailure(_ error: Error) {
+        let detail = error.localizedDescription
+        fputs("Phone Plus launcher: \(detail)\n", stderr)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Could not open the Android app"
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        exit(EXIT_FAILURE)
+    }
+}
+
+let app = NSApplication.shared
+private let launcher = Launcher()
+app.delegate = launcher
+app.setActivationPolicy(.accessory)
+withExtendedLifetime(launcher) { app.run() }
