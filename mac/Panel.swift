@@ -1,5 +1,5 @@
-// 메뉴 막대 카드형 패널 (아이콘 왼쪽 클릭) — 머리(이름·상태 점·주소 복사·링크) / 구역 제목 + 아이콘 행 / 바닥(버전·설정·종료)
-// 행 오른쪽 끝 기호로 누르면 무엇이 일어나는지 알린다: › 안에서 펼침, ↗ 다른 창·시스템 설정 열기, ↓ 받기, ↻ 다시 연결
+// 메뉴 막대 카드형 패널 (아이콘 왼쪽 클릭) — 현재 기기·앱 실행 / 기기 전환 / 설정·진단
+// 행 오른쪽 끝 기호로 동작을 알린다: › 안에서 펼침, ↗ 다른 창 열기, ↻ 다시 연결
 // 오른쪽 클릭(또는 control-클릭)은 예전 메뉴 그대로 (⌘R ⌘M 단축키, 로그인할 때 자동 실행 등)
 import AppKit
 import Combine
@@ -14,30 +14,40 @@ struct PhoneInfo: Equatable {
     var since: Date
 }
 
-enum PanelAction { case mirror, reconnect, copyAddress, pair, diagnostics, permission, settings, quit, mirrorLog, optionsChanged }
+enum PanelAction {
+    case mirror, reconnect, copyAddress, pair, diagnostics, permission, settings, quit, mirrorLog
+    case switchPhone(UUID), disconnect, launchApp(String), retryPrevious(UUID)
+}
 
 final class PanelModel: ObservableObject {
     @Published var link: LinkState = .working
     /// 다시 붙이는 중일 때 보여 줄 문구 (연결하는 중… / 미러링 준비 중…)
     @Published var status = ""
     @Published var phone: PhoneInfo?
-    /// 끊겼을 때 보여 줄 마지막 기기 이름
     @Published var lastName: String?
+    @Published var phones: [PhoneProfile] = []
+    @Published var activeID: UUID?
+    @Published var failedPreviousID: UUID?
+    @Published var paused = false
+    @Published var busy = false
     @Published var mirroring = false
     @Published var needsPermission = false
-    @Published var showOptions = false
     @Published var now = Date()
     @Published var adbVersion: String?
-    let mirror: ScreenMirror
+
+    // Published so the native menu refits when either disclosure changes.
+    @Published fileprivate var deviceExpanded = false
+    @Published fileprivate var switcherExpanded = false
+
+    // Compatibility with the existing snapshot fixtures; expands the device card now.
+    var showOptions: Bool {
+        get { deviceExpanded }
+        set { deviceExpanded = newValue }
+    }
+
     var act: (PanelAction) -> Void = { _ in }
 
-    init(mirror: ScreenMirror) { self.mirror = mirror }
-
-    /// 미러링 옵션 (ScreenMirror의 UserDefaults를 그대로 쓴다)
-    func binding<T>(_ key: ReferenceWritableKeyPath<ScreenMirror, T>) -> Binding<T> {
-        Binding(get: { self.mirror[keyPath: key] },
-                set: { self.objectWillChange.send(); self.mirror[keyPath: key] = $0; self.act(.optionsChanged) })
-    }
+    init(mirror: ScreenMirror) {} // Retained for the app and snapshot callers for now.
 }
 
 // MARK: - 모양
@@ -91,26 +101,20 @@ struct RowIcon: View {
     }
 }
 
-/// 제목(+ 배지) / 회색 보조 줄 / 오른쪽 끝 기호
+/// 제목 / 회색 보조 줄 / 오른쪽 끝 기호
 struct PanelRow<Trailing: View>: View {
     let icon: RowIcon
     let title: String
-    var badge: String? = nil
-    let detail: String
+    var detail: String? = nil
     @ViewBuilder var trailing: Trailing
     var body: some View {
         HStack(spacing: 10) {
             icon
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    if let badge {
-                        Text(badge).font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.18), lineWidth: 1))
-                    }
+                Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                if let detail {
+                    Text(detail).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
                 }
-                Text(detail).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             trailing.font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary.opacity(0.8))
@@ -137,7 +141,6 @@ struct PanelView: View {
     @ObservedObject var m: PanelModel
     /// 스냅샷: 반투명 재질 대신 단색 바탕
     var solid: Color? = nil
-    @State private var copied = false
 
     static let phoneGlyph: NSImage? = {
         guard let img = statusMasks.body?.copy() as? NSImage else { return nil }
@@ -145,144 +148,179 @@ struct PanelView: View {
         return img
     }()
 
-    var dotColor: Color {
-        switch m.link {
-        case .connected: return Color(hex: 0x30C25B)
-        case .disconnected: return Color(hex: 0xE5484D)
-        case .working: return Color(hex: 0xF5A524)
+    private var currentPhone: PhoneProfile? { m.phones.first { $0.id == m.activeID } }
+    private var legacyPhone: PhoneInfo? { m.phones.isEmpty && !m.paused && m.link == .connected ? m.phone : nil }
+    private var working: Bool { m.busy || (!m.paused && m.link == .working) }
+    private var connected: Bool { !m.paused && m.link == .connected && (currentPhone != nil || legacyPhone != nil) }
+
+    private var connectionStatus: String {
+        if working {
+            if m.link == .working && !m.status.isEmpty { return m.status }
+            return L("연결하는 중…", "Connecting…")
         }
+        if m.paused { return L("자동 재연결 일시 중지됨", "Auto-reconnect paused") }
+        if !connected, currentPhone != nil, !m.status.isEmpty { return m.status }
+        return connected ? L("무선으로 연결됨", "Connected wirelessly") : L("연결 끊김", "Disconnected")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            PanelDivider()
             deviceSection
+            if !connected && !working && currentPhone != nil { reconnectButton }
+            if !m.paused, let id = m.failedPreviousID { previousFailure(id) }
+            PanelDivider()
+            if m.phones.count < 2 && m.activeID != nil || m.phones.isEmpty { addPhone }
+            else { switcher }
             if m.needsPermission {
                 PanelDivider()
                 permissionNotice
             }
             PanelDivider()
-            SectionTitle(text: L("도구", "Tools"))
-            Button { m.act(.pair) } label: {
-                PanelRow(icon: RowIcon(symbol: "qrcode"), title: L("휴대폰 페어링", "Pair phone"), detail: L("QR 코드로 새 기기 추가", "Add a new device with a QR code")) { Image(systemName: "arrow.up.right") }
-            }.buttonStyle(RowButtonStyle())
-            Button { m.act(.diagnostics) } label: {
-                PanelRow(icon: RowIcon(symbol: "list.bullet.rectangle"), title: L("진단 보기", "Diagnostics"), detail: L("연결 기록과 원인", "Connection history and causes")) { Image(systemName: "arrow.up.right") }
-            }.buttonStyle(RowButtonStyle())
-            PanelDivider()
             footer
         }
-        .padding(.horizontal, 6).padding(.top, 10).padding(.bottom, 8)
+        .padding(.horizontal, 6).padding(.top, 8).padding(.bottom, 8)
         .frame(width: 320)
         .background(solid ?? .clear)
     }
 
-    // 이름 + 상태 점 / 주소 + 복사 · 오른쪽 링크
-    var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(appName).font(.system(size: 13, weight: .semibold))
-                    Circle().fill(dotColor).frame(width: 7, height: 7)
-                }
-                HStack(spacing: 5) {
-                    switch m.link {
-                    case .connected:
-                        if let a = m.phone?.addr {
-                            Text(a).font(.system(size: 12).monospacedDigit()).foregroundColor(.secondary).textSelection(.enabled)
-                            Button {
-                                m.act(.copyAddress)
-                                copied = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-                            } label: {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10.5)).foregroundColor(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help(L("주소 복사", "Copy address"))
-                            .accessibilityLabel(L("주소 복사", "Copy address"))
-                        } else {
-                            Text(L("무선으로 연결됨", "Connected wirelessly")).font(.system(size: 12)).foregroundColor(.secondary)
-                        }
-                    case .working:
-                        Text(m.status).font(.system(size: 12)).foregroundColor(.secondary)
-                    case .disconnected:
-                        Text(L("연결 끊김", "Disconnected")).font(.system(size: 12)).foregroundColor(.secondary)
-                    }
-                }
+    @ViewBuilder private var deviceSection: some View {
+        if currentPhone != nil || legacyPhone != nil {
+            Button { m.deviceExpanded.toggle() } label: { currentDeviceRow }
+                .buttonStyle(RowButtonStyle())
+            if m.deviceExpanded {
+                deviceActions
             }
-            Spacer()
-            headerLink.padding(.top, 15)
-        }
-        .padding(.horizontal, 8)
-    }
-
-    @ViewBuilder var headerLink: some View {
-        switch m.link {
-        case .connected:
-            link(m.mirroring ? L("미러링 중지", "Stop mirroring") : L("화면 미러링", "Screen mirroring"), .mirror)
-        case .disconnected:
-            link(L("다시 연결", "Reconnect"), .reconnect)
-        case .working:
-            ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 16, height: 16)
-        }
-    }
-
-    func link(_ title: String, _ a: PanelAction) -> some View {
-        Button(title) { m.act(a) }.buttonStyle(.plain).font(.system(size: 13)).foregroundColor(Color(nsColor: .linkColor))
-    }
-
-    // 연결된 기기 (› 를 누르면 미러링 옵션), 끊겼으면 다시 연결 행
-    @ViewBuilder var deviceSection: some View {
-        if m.link == .connected, let p = m.phone {
-            SectionTitle(text: L("연결된 기기", "Connected device"))
-            Button { m.showOptions.toggle() } label: {
-                PanelRow(icon: RowIcon(image: Self.phoneGlyph), title: p.name, badge: p.android.map { "Android \($0)" },
-                         detail: (m.mirroring ? L("미러링 중", "Mirroring") + " · " : "") + sinceText(p.since)) {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(m.showOptions ? 90 : 0))
-                }
-            }
-            .buttonStyle(RowButtonStyle())
-            if m.showOptions { options }
         } else {
-            SectionTitle(text: L("기기", "Device"))
-            Button { m.act(.reconnect) } label: {
-                PanelRow(icon: RowIcon(image: Self.phoneGlyph, tint: .secondary), title: m.lastName ?? L("휴대폰", "Phone"),
-                         detail: m.link == .working ? m.status : L("연결 끊김 · 눌러서 다시 연결", "Disconnected · click to reconnect")) {
-                    if m.link == .working { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14, height: 14) }
-                    else { Image(systemName: "arrow.clockwise") }
+            PanelRow(icon: phoneIcon(tint: .secondary),
+                     title: (m.phones.isEmpty ? m.lastName : nil) ?? L("연결된 휴대폰 없음", "No phone connected"),
+                     detail: connectionStatus) { statusIndicator }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+        }
+    }
+
+    private var currentDeviceRow: some View {
+        let model = currentPhone?.model ?? legacyPhone?.android.map { "Android \($0)" }
+        let status = m.mirroring && connected && !working ? L("미러링 중", "Mirroring") : connectionStatus
+        let detail = [model, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return PanelRow(icon: phoneIcon(), title: currentPhone?.name ?? legacyPhone?.name ?? L("휴대폰", "Phone"), detail: detail) {
+            HStack(spacing: 8) {
+                statusIndicator
+                chevron(expanded: m.deviceExpanded)
+            }
+        }
+    }
+
+    private var deviceActions: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let phone = currentPhone {
+                SectionTitle(text: L("앱", "Apps"))
+                if phone.apps.isEmpty {
+                    Text(L("실행할 수 있는 앱이 없어요", "No apps available"))
+                        .font(.system(size: 11)).foregroundColor(.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                } else {
+                    boundedRows(count: phone.apps.count) {
+                        ForEach(phone.apps) { app in
+                            actionRow(app.name.isEmpty ? app.package : app.name, icon: "app", trailing: "arrow.up.right",
+                                      action: .launchApp(app.package))
+                        }
+                    }
+                    .disabled(working)
+                }
+            }
+            actionRow(m.mirroring ? L("미러링 중지", "Stop mirroring") : L("화면 미러링", "Screen mirroring"),
+                      icon: "macwindow", trailing: m.mirroring ? "stop.fill" : "arrow.up.right", action: .mirror)
+                .disabled(working && !m.mirroring)
+            if !m.paused {
+                actionRow(L("연결 끊기", "Disconnect"), icon: "link.badge.minus", action: .disconnect)
+                    .disabled(working)
+            }
+        }
+        .padding(.leading, 12)
+    }
+
+    private var switcher: some View {
+        VStack(spacing: 0) {
+            Button { m.switcherExpanded.toggle() } label: {
+                PanelRow(icon: RowIcon(symbol: "arrow.left.arrow.right"), title: L("휴대폰 전환", "Switch phone")) {
+                    chevron(expanded: m.switcherExpanded)
                 }
             }
             .buttonStyle(RowButtonStyle())
-            .disabled(m.link == .working)
+            if m.switcherExpanded {
+                VStack(spacing: 0) {
+                    boundedRows(count: m.phones.count) {
+                        ForEach(m.phones) { phone in
+                            let isActive = phone.id == m.activeID
+                            Button {
+                                m.deviceExpanded = false
+                                m.switcherExpanded = false
+                                m.act(.switchPhone(phone.id))
+                            } label: {
+                                PanelRow(icon: phoneIcon(), title: phone.name, detail: phone.model.isEmpty ? nil : phone.model) {
+                                    if isActive { Image(systemName: "checkmark") }
+                                }
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .disabled(working || (isActive && connected))
+                            .accessibilityAddTraits(isActive ? .isSelected : [])
+                        }
+                    }
+                    addPhone
+                }
+                .padding(.leading, 12)
+            }
         }
     }
 
-    // 미러링 옵션 (펼침)
-    var options: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Picker("", selection: m.binding(\.quality)) {
-                ForEach(MirrorQuality.allCases, id: \.self) { Text($0.shortTitle).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: .infinity)
-            optionToggle(L("소리도 전송", "Forward audio"), \.audio)
-            optionToggle(L("창을 항상 위에", "Window always on top"), \.alwaysOnTop)
-            optionToggle(L("미러링 중 폰 화면 끄기", "Turn phone screen off"), \.turnScreenOff)
-            optionToggle(L("동영상으로 녹화 (Movies 폴더)", "Record to Movies folder"), \.record)
-            HStack {
-                Text(L("옵션은 다음 미러링부터 적용돼요", "Options apply to the next mirroring session")).font(.system(size: 10.5)).foregroundColor(.secondary)
-                Spacer()
-                Button(L("미러링 로그", "Mirroring log")) { m.act(.mirrorLog) }.buttonStyle(.plain).font(.system(size: 10.5)).foregroundColor(Color(nsColor: .linkColor))
-            }
-        }
-        .padding(.leading, 46).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 4)
+    private var addPhone: some View {
+        actionRow(L("휴대폰 추가", "Add phone"), icon: "plus", trailing: "arrow.up.right", action: .pair)
+            .disabled(working)
     }
 
-    func optionToggle(_ title: String, _ key: ReferenceWritableKeyPath<ScreenMirror, Bool>) -> some View {
-        HStack {
-            Text(title).font(.system(size: 12))
-            Spacer()
-            Toggle(title, isOn: m.binding(key)).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+    private var reconnectButton: some View {
+        actionRow(L("다시 연결", "Reconnect"), icon: "arrow.clockwise", action: .reconnect)
+    }
+
+    private func previousFailure(_ id: UUID) -> some View {
+        let name = m.phones.first { $0.id == id }?.name
+        let title = name.map { L("{0}(으)로 돌아가기", "Reconnect to {0}", $0) } ?? L("이전 휴대폰으로 돌아가기", "Reconnect to the previous phone")
+        return actionRow(title, icon: "arrow.uturn.backward", action: .retryPrevious(id))
+            .disabled(working)
+    }
+
+    private func actionRow(_ title: String, detail: String? = nil, icon: String, trailing: String? = nil, action: PanelAction) -> some View {
+        Button { m.act(action) } label: {
+            PanelRow(icon: RowIcon(symbol: icon), title: title, detail: detail) {
+                if let trailing { Image(systemName: trailing) }
+            }
+        }
+        .buttonStyle(RowButtonStyle())
+    }
+
+    // Long lists scroll without pushing the menu's other actions off-screen.
+    @ViewBuilder private func boundedRows<Rows: View>(count: Int, @ViewBuilder rows: () -> Rows) -> some View {
+        if count > 4 {
+            ScrollView { LazyVStack(spacing: 0, content: rows) }
+                .frame(height: 152)
+        } else {
+            VStack(spacing: 0, content: rows)
+        }
+    }
+
+    private func phoneIcon(tint: Color = .primary) -> RowIcon {
+        RowIcon(symbol: "iphone", image: Self.phoneGlyph, tint: tint)
+    }
+
+    private func chevron(expanded: Bool) -> some View {
+        Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0))
+    }
+
+    @ViewBuilder private var statusIndicator: some View {
+        if working {
+            ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14, height: 14)
+        } else {
+            Circle().fill(connected ? Color(hex: 0x30C25B) : Color(hex: 0xE5484D)).frame(width: 7, height: 7)
         }
     }
 
@@ -293,25 +331,18 @@ struct PanelView: View {
         }.buttonStyle(RowButtonStyle())
     }
 
-    // 버전 · adb 버전 / 설정 · 종료
-    var footer: some View {
+    // 버전 · adb 버전 / 진단 · 설정 · 종료
+    private var footer: some View {
         HStack(spacing: 6) {
             Text("v\(appVersion)" + (m.adbVersion.map { " · adb \($0)" } ?? ""))
-                .font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary)
-            Spacer()
+                .font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary).lineLimit(1)
+            Spacer(minLength: 0)
+            Button(L("진단 보기", "Diagnostics")) { m.act(.diagnostics) }.buttonStyle(SmallBorderButton())
             Button(L("설정", "Settings")) { m.act(.settings) }.buttonStyle(SmallBorderButton())
             Button(L("종료", "Quit")) { m.act(.quit) }.buttonStyle(SmallBorderButton())
                 .help(L("종료 (adb 서버도 종료)", "Quit (stops adb server)"))
         }
         .padding(.horizontal, 8).padding(.top, 1)
-    }
-
-    func sinceText(_ d: Date) -> String {
-        let s = max(0, m.now.timeIntervalSince(d))
-        if s < 60 { return L("방금 연결됨", "Connected just now") }
-        if s < 3600 { return L("{0}분째 연결", "Connected for {0} min", Int(s / 60)) }
-        if s < 86400 { return L("{0}시간째 연결", "Connected for {0} h", Int(s / 3600)) }
-        return L("{0}일째 연결", "Connected for {0} d", Int(s / 86400))
     }
 }
 

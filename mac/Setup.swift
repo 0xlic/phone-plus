@@ -1,6 +1,6 @@
 // 설치 마법사 · 휴대폰 페어링 화면 (SwiftUI) — 디자인 시안: https://claude.ai/artifact/AcexxtvRGVUCuaJBxK7k8q
 // 마법사: ① adb 준비 → ② 앱 설치(응용 프로그램 폴더·로그인 시 실행) → ③ 로컬 네트워크 허용 → ④ 휴대폰 페어링 → ⑤ 완료
-// 이미 된 단계(adb 있음, 응용 프로그램 폴더에 있음, 이미 허용됨, 이미 연결됨)는 "건너뜀"으로 표시하고 넘어간다.
+// 이미 된 단계는 목록에서 숨긴다. 기기 추가·복구에서는 항상 페어링한다.
 // 페어링: QR 내용 WIFI:T:ADB;S:<이름>;P:<비밀번호>;; → 휴대폰이 그 이름으로 _adb-tls-pairing 을 알림 → adb pair
 import AppKit
 import CoreImage
@@ -119,83 +119,154 @@ final class PairModel: ObservableObject {
     let name = "adbreconnect-" + PairModel.random(6)
     let password = PairModel.random(10)
     let qr: NSImage
-    var onPaired: () -> Void = {}
-    private var cancelled = false
-    private var started = false
+    var onPaired: (Device, String?) -> Void = { _, _ in }
+    @Published private(set) var isPairing = false
+
+    // Keep ADB operations serial even across wizard close/reopen. The session token is
+    // shared with that worker; timer, UI state and callback delivery belong to the main queue.
+    private static let worker = DispatchQueue(label: "phone-plus.pair", qos: .userInitiated)
+    private let sessionLock = NSLock()
+    private var session: UUID?
+    private var qrTimer: Timer?
+    private var qrDeadline = Date.distantFuture
+    private var checkingQR = false
+    private var lastTried: String?
+    private var serverReady = false
 
     init(reviver: Reviver) {
         self.reviver = reviver
         qr = PairModel.qrImage("WIFI:T:ADB;S:\(name);P:\(password);;")
     }
 
+    private var activeSession: UUID? { sessionLock.withLock { session } }
+
     func start() {
-        guard !started else { return }
-        started = true
-        DispatchQueue.global().async { self.watchQR() }
-    }
-
-    func stop() { cancelled = true }
-
-    private func set(_ s: String, _ k: Kind) {
-        DispatchQueue.main.async { self.status = s; self.kind = k }
-    }
-
-    private func watchQR() {
-        guard reviver.ensureServer() else { set(L("adb를 찾을 수 없어요. 설정에서 adb를 설치해 주세요.", "adb not found. Install it from Settings."), .error); return }
-        set(L("휴대폰을 기다리는 중… QR을 찍으면 자동으로 연결돼요", "Waiting for your phone… it connects as soon as you scan the QR"), .waiting)
-        let deadline = Date().addingTimeInterval(300)
-        var lastTried: String?
-        while !cancelled && Date() < deadline {
-            // 이미 페어링된 휴대폰이 그 사이 붙었으면(다시 붙이기 루틴 등) 페어링할 필요 없음
-            if reviver.connected() != nil {
-                set(L("이미 페어링되어 있어서 연결됐어요", "Already paired — connected"), .success)
-                DispatchQueue.main.async { self.onPaired() }
-                return
+        guard activeSession == nil else { return }
+        let token = UUID()
+        sessionLock.withLock { session = token }
+        isPairing = true
+        serverReady = false
+        checkingQR = false
+        lastTried = nil
+        set(L("adb 서버 준비 중…", "Preparing adb server…"), .working)
+        Self.worker.async {
+            guard self.activeSession == token else { return }
+            let ready = self.reviver.ensureServer()
+            DispatchQueue.main.async {
+                guard self.activeSession == token else { return }
+                self.isPairing = false
+                self.serverReady = ready
+                guard ready else {
+                    self.set(L("adb를 찾을 수 없어요. 설정에서 adb를 설치해 주세요.", "adb not found. Install it from Settings."), .error)
+                    return
+                }
+                self.set(L("휴대폰을 기다리는 중… QR을 찍으면 자동으로 연결돼요", "Waiting for your phone… it connects as soon as you scan the QR"), .waiting)
+                self.qrDeadline = Date().addingTimeInterval(300)
+                self.qrTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.pollQR(token) }
+                self.pollQR(token)
             }
-            // 페어링 중에 휴대폰 IP가 바뀌면 옛 주소가 남아 있을 수 있다 → 접속되는 주소가 보일 때까지 기다렸다 다시 시도
-            if let svc = reviver.mdnsServices().first(where: { $0.name == name && $0.type.hasPrefix("_adb-tls-pairing") }),
-               svc.addr != lastTried {
-                let parts = svc.addr.split(separator: ":")
-                if parts.count == 2, run("/usr/bin/nc", ["-z", "-G", "2", String(parts[0]), String(parts[1])], timeout: 4).code != 0 {
-                    log(L("페어링 주소 접속 안 됨 → 새 주소 기다림: ", "Pairing address unreachable → waiting for a new one: ") + svc.addr)
-                    set(L("휴대폰 주소를 다시 찾는 중… (Wi‑Fi가 바뀌었을 수 있어요)", "Looking for the phone again… (its Wi‑Fi may have changed)"), .working)
-                } else {
-                    lastTried = svc.addr
-                    if pair(svc.addr, password) { return }
-                    set(L("페어링 실패 — 다시 시도하는 중이에요. 휴대폰의 QR 화면을 닫지 마세요", "Pairing failed — retrying. Keep the QR screen open on your phone"), .error)
+        }
+    }
+
+    func stop(whenIdle completion: (() -> Void)? = nil) {
+        sessionLock.withLock { session = nil }
+        qrTimer?.invalidate()
+        qrTimer = nil
+        // An already running adb command cannot be rolled back. Don't unblock the app
+        // until it returns; queued work observes the invalidated session and skips adb.
+        if let completion {
+            Self.worker.async { DispatchQueue.main.async { completion() } }
+        }
+    }
+
+    private func set(_ s: String, _ k: Kind) { status = s; kind = k }
+
+    private func pollQR(_ token: UUID) {
+        guard activeSession == token, !codeMode, !isPairing, !checkingQR else { return }
+        guard Date() < qrDeadline else {
+            qrTimer?.invalidate()
+            qrTimer = nil
+            set(L("시간이 지났어요. 창을 닫고 다시 열어 주세요.", "Timed out. Close this window and open it again."), .error)
+            return
+        }
+        checkingQR = true
+        let previous = lastTried
+        Self.worker.async {
+            guard self.activeSession == token else { return }
+            let addr = self.reviver.mdnsServices().first { $0.name == self.name && $0.type.hasPrefix("_adb-tls-pairing") && $0.addr != previous }?.addr
+            guard self.activeSession == token else { return }
+            // If the phone changed Wi-Fi, a stale pairing advertisement can still be present.
+            var reachable = true
+            if let addr {
+                let parts = addr.split(separator: ":")
+                if parts.count == 2 {
+                    reachable = run("/usr/bin/nc", ["-z", "-G", "2", String(parts[0]), String(parts[1])], timeout: 4).code == 0
                 }
             }
-            Thread.sleep(forTimeInterval: 1)
+            let canReach = reachable
+            DispatchQueue.main.async {
+                guard self.activeSession == token else { return }
+                self.checkingQR = false
+                guard !self.codeMode, !self.isPairing, self.kind != .success, let addr else { return }
+                guard canReach else {
+                    self.set(L("휴대폰 주소를 다시 찾는 중… (Wi‑Fi가 바뀌었을 수 있어요)", "Looking for the phone again… (its Wi‑Fi may have changed)"), .working)
+                    return
+                }
+                self.lastTried = addr
+                self.pair(addr, self.password, token: token)
+            }
         }
-        if !cancelled { set(L("시간이 지났어요. 창을 닫고 다시 열어 주세요.", "Timed out. Close this window and open it again."), .error) }
     }
 
     func pairWithCode() {
-        let a = addr.trimmingCharacters(in: .whitespaces), c = code.trimmingCharacters(in: .whitespaces)
+        guard let token = activeSession, serverReady, !isPairing, kind != .success else { return }
+        let a = addr.trimmingCharacters(in: .whitespacesAndNewlines), c = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !a.isEmpty, !c.isEmpty else { set(L("IP 주소:포트와 코드를 입력해 주세요.", "Enter the IP address:port and the code."), .error); return }
-        DispatchQueue.global().async { _ = self.reviver.ensureServer(); _ = self.pair(a, c) }
+        pair(a, c, token: token)
     }
 
-    @discardableResult
-    private func pair(_ addr: String, _ secret: String) -> Bool {
-        guard let adb = reviver.adb else { return false }
+    private func pair(_ addr: String, _ secret: String, token: UUID) {
+        isPairing = true
         set(L("페어링 중… ", "Pairing… ") + addr, .working)
-        let out = run(adb, ["pair", addr, secret], timeout: 30).out
-        log(L("페어링 ", "Pairing ") + "\(addr): \(out)")
-        guard out.contains("Successfully paired") else { set(L("페어링 실패: ", "Pairing failed: ") + out, .error); return false }
-        set(L("페어링 완료! 연결하는 중…", "Paired! Connecting…"), .working)
-        var ok = waitUntil(15) { self.reviver.connected() != nil }
-        if !ok, let a = reviver.mdnsServices().first(where: { $0.type.hasPrefix("_adb-tls-connect") })?.addr {
-            run(adb, ["connect", a], timeout: 12)
-            ok = waitUntil(5) { self.reviver.connected() != nil }
+        Self.worker.async {
+            guard self.activeSession == token else { return }
+            let result: (code: Int32, out: String)? = self.reviver.adbCommand(["pair", addr, secret], timeout: 30)
+            let out = result?.out ?? ""
+            log(L("페어링 ", "Pairing ") + "\(addr): \(out)")
+            guard self.activeSession == token else { return }
+            guard result?.code == 0, let success = out.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("Successfully paired to ") }) else {
+                DispatchQueue.main.async {
+                    guard self.activeSession == token else { return }
+                    self.isPairing = false
+                    self.set(L("페어링 실패: ", "Pairing failed: ") + out, .error)
+                }
+                return
+            }
+            let service = Self.serviceGUID(from: success)
+            DispatchQueue.main.async {
+                guard self.activeSession == token else { return }
+                self.set(L("페어링 완료! 연결하는 중…", "Paired! Connecting…"), .working)
+            }
+            guard self.activeSession == token else { return }
+            let device = self.reviver.connectPaired(service: service, pairingAddress: addr)
+            DispatchQueue.main.async {
+                guard self.activeSession == token else { return }
+                self.isPairing = false
+                guard let device else {
+                    self.set(L("페어링은 됐지만 해당 휴대폰에 연결하지 못했어요. 무선 디버깅을 켜 둔 채 다시 페어링해 주세요.", "Paired, but couldn't connect to that phone. Keep Wireless debugging enabled and try pairing again."), .error)
+                    return
+                }
+                self.qrTimer?.invalidate()
+                self.qrTimer = nil
+                self.set(L("연결됐어요", "Connected"), .success)
+                self.onPaired(device, service)
+            }
         }
-        if ok {
-            set(L("연결됐어요", "Connected"), .success)
-            DispatchQueue.main.async { self.onPaired() }
-        } else {
-            set(L("페어링은 됐지만 아직 연결되지 않았어요. 메뉴 막대에서 '기기 다시 연결하기'를 눌러 주세요.", "Paired, but not connected yet. Choose 'Reconnect device' in the menu bar."), .error)
-        }
-        return true
+    }
+
+    private static func serviceGUID(from success: Substring) -> String? {
+        guard let range = success.range(of: #"\[guid=adb-[A-Za-z0-9_-]+\]$"#, options: .regularExpression) else { return nil }
+        return String(success[range].dropFirst("[guid=".count).dropLast())
     }
 
     static func random(_ n: Int) -> String {
@@ -237,52 +308,77 @@ final class SetupModel: ObservableObject {
     var shownIP: String?
     let reviver: Reviver
     let pair: PairModel
+    let requirePair: Bool
     var onAdbReady: () -> Void = {}
+    var onPaired: ((Device, String?) -> Void)?
     var close: () -> Void = {}
+    private var closed = false
 
     /// 스냅샷용 (네트워크 확인 등 실제 동작은 하지 않음)
     let isPreview: Bool
 
-    init(reviver: Reviver, connected: Device? = nil, preview: Step? = nil, startAt: Step? = nil) {
+    init(reviver: Reviver, connected: Device? = nil, preview: Step? = nil, startAt: Step? = nil, requirePair: Bool = false) {
         self.reviver = reviver
+        self.requirePair = requirePair
         isPreview = preview != nil
         pair = PairModel(reviver: reviver)
-        shownIP = preview == nil ? reviver.lastAddr?.split(separator: ":").first.map(String.init) : "192.168.0.10"
-        device = connected ?? (preview == nil ? reviver.connected() : nil)
+        device = requirePair ? nil : connected ?? (preview == nil ? reviver.connected() : nil)
+        shownIP = preview != nil ? "192.168.0.10" : (device?.isIPPort == true ? device?.serial.split(separator: ":").first.map(String.init) : nil)
         wantLogin = AppInstall.loginItemEnabled || !UserDefaults.standard.bool(forKey: "setupShown") || UserDefaults.standard.bool(forKey: "wantLogin")
         if reviver.adb != nil { skipped.insert(.adb) }
-        // 설치 단계: 응용 프로그램 폴더에 있어도 scrcpy가 없고 아직 묻지 않았으면 보여 준다 ('미러링도 설치' 스위치)
+        // Adding/repairing a phone doesn't repeat optional mirroring setup in an installed app.
         let mirrorDeclined = UserDefaults.standard.bool(forKey: "mirrorDeclined")
-        if AppInstall.isInApplications && (hasScrcpy || mirrorDeclined) && startAt != .install { skipped.insert(.install) }
+        if AppInstall.isInApplications && (requirePair || hasScrcpy || mirrorDeclined) { skipped.insert(.install) }
         wantMirror = hasScrcpy || (hasBrew && !mirrorDeclined)
         if LocalNetwork.last == .allowed { skipped.insert(.network) }
-        // 이미 연결됐거나, 이 Mac에서 무선으로 붙은 적이 있으면(=페어링됨) 페어링 단계는 건너뜀
-        if device != nil || (preview == nil && reviver.winner != nil) { skipped.insert(.pair) }
+        if !requirePair && (device != nil || (preview == nil && reviver.winner != nil)) { skipped.insert(.pair) }
         if let startAt { skipped.remove(startAt) }
-        step = preview ?? startAt ?? Step.allCases.first { $0 != .done && !skipped.contains($0) } ?? .done
-        pair.onPaired = { [weak self] in
-            self?.device = self?.reviver.connected()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self?.step = .done }
+        step = preview ?? startAt ?? activeSteps.first ?? .done
+        pair.onPaired = { [weak self] device, service in
+            guard let self, !self.closed, self.step == .pair else { return }
+            self.device = device
+            self.shownIP = device.isIPPort ? device.serial.split(separator: ":").first.map(String.init) : nil
+            self.step = .done
+            self.onPaired?(device, service)
         }
     }
 
+    private var activeSteps: [Step] { Step.allCases.filter { !skipped.contains($0) } }
+    var visibleSteps: [Step] { isPreview ? Step.allCases : activeSteps }
+
+    func stepLabel(_ step: Step) -> String {
+        let actionSteps = visibleSteps.filter { $0 != .done }
+        if actionSteps.count == 4 {
+            switch step {
+            case .adb: return L("1 / 4단계", "Step 1 of 4")
+            case .install: return L("2 / 4단계", "Step 2 of 4")
+            case .network: return L("3 / 4단계", "Step 3 of 4")
+            case .pair where isPreview: return L("4 / 4단계 · 처음 한 번만", "Step 4 of 4 · first time only")
+            default: break
+            }
+        }
+        let index = actionSteps.firstIndex(of: step) ?? 0
+        return L("{0} / {1}단계", "Step {0} of {1}", index + 1, actionSteps.count)
+    }
+
     func next() {
-        let all = Step.allCases
-        var i = all.firstIndex(of: step)! + 1
-        while i < all.count - 1 && skipped.contains(all[i]) { i += 1 }
-        step = all[min(i, all.count - 1)]
-        if step == .done { DispatchQueue.global().async { let d = self.reviver.connected(); DispatchQueue.main.async { self.device = d } } }
+        guard !closed, step != .pair || !requirePair else { return }
+        if step == .pair { pair.stop() }
+        if let next = activeSteps.first(where: { $0.rawValue > step.rawValue }) { step = next }
     }
 
     func back() {
-        let all = Step.allCases
-        var i = all.firstIndex(of: step)! - 1
-        while i > 0 && skipped.contains(all[i]) { i -= 1 }
-        if i >= 0 { step = all[i] }
+        guard !closed else { return }
+        if step == .pair { pair.stop() }
+        if let previous = activeSteps.last(where: { $0.rawValue < step.rawValue }) { step = previous }
     }
 
-    var canGoBack: Bool {
-        Step.allCases.prefix(while: { $0 != step }).contains { !skipped.contains($0) }
+    var canGoBack: Bool { activeSteps.contains { $0.rawValue < step.rawValue } }
+
+    func cancel(whenIdle completion: @escaping () -> Void) {
+        closed = true
+        stopNetwork()
+        pair.stop(whenIdle: completion)
     }
 
     // ③ 로컬 네트워크 — 확인을 시작하면 처음엔 macOS가 '허용 / 허용 안 함' 창을 띄운다
@@ -296,7 +392,7 @@ final class SetupModel: ObservableObject {
 
     private func checkNetwork() {
         LocalNetwork.check(timeout: 1.8) { [weak self] s in
-            guard let self, s != .unknown || self.network == .unknown else { return }
+            guard let self, !self.closed, self.step == .network, s != .unknown || self.network == .unknown else { return }
             let became = s == .allowed && self.network != .allowed
             self.network = s
             if s == .allowed { self.stopNetwork() }
@@ -307,7 +403,12 @@ final class SetupModel: ObservableObject {
         }
     }
 
-    func openNetworkHelp() { NetworkHelp.shared.show(onAllowed: onAdbReady) }
+    func openNetworkHelp() {
+        NetworkHelp.shared.show { [weak self] in
+            guard let self, !self.closed else { return }
+            self.onAdbReady()
+        }
+    }
 
     // ① adb
     func installAdb() {
@@ -321,6 +422,7 @@ final class SetupModel: ObservableObject {
         message = L("adb를 받는 중이에요…", "Downloading adb…")
         AppInstall.installPlatformTools { err in
             DispatchQueue.main.async {
+                guard !self.closed else { return }
                 self.busy = false
                 if let err { self.message = L("설치하지 못했어요: ", "Couldn't install: ") + err; return }
                 self.message = nil
@@ -342,6 +444,7 @@ final class SetupModel: ObservableObject {
             message = L("scrcpy를 설치하는 중이에요… (Homebrew, 1~5분)", "Installing scrcpy… (Homebrew, 1–5 min)")
             ScreenMirror.installWithBrew { err in
                 DispatchQueue.main.async {
+                    guard !self.closed else { return }
                     self.busy = false
                     if let err { self.message = L("scrcpy를 설치하지 못했어요 (앱은 계속 설치할 수 있어요): ", "Couldn't install scrcpy (you can still continue): ") + err; return }
                     self.message = nil
@@ -472,12 +575,14 @@ struct Sidebar: View {
             }
             .frame(minHeight: 44)
             VStack(spacing: 6) {
-                ForEach(titles, id: \.0) { step, title in row(step, title) }
+                ForEach(titles.filter { m.visibleSteps.contains($0.0) }, id: \.0) { step, title in row(step, title) }
             }
             Spacer(minLength: 0)
-            Text(L("이미 있는 단계는 건너뜁니다", "Steps already done are skipped"))
-                .font(.system(size: 11)).foregroundColor(Palette.secondary)
-                .frame(height: 44, alignment: .leading)
+            if m.isPreview {
+                Text(L("이미 있는 단계는 건너뜁니다", "Steps already done are skipped"))
+                    .font(.system(size: 11)).foregroundColor(Palette.secondary)
+                    .frame(height: 44, alignment: .leading)
+            }
         }
         .padding(EdgeInsets(top: 24, leading: 20, bottom: 28, trailing: 20))
         .frame(width: 216, alignment: .topLeading)
@@ -491,17 +596,18 @@ struct Sidebar: View {
     @ViewBuilder func row(_ step: SetupModel.Step, _ title: String) -> some View {
         let current = m.step == step
         let done = step.rawValue < m.step.rawValue || (step == .done && current)
+        let number = (m.visibleSteps.firstIndex(of: step) ?? 0) + 1
         HStack(spacing: 10) {
             if done { CheckBadge(filled: step == .done) }
             else if current {
                 ZStack {
                     Circle().fill(Color.brand).frame(width: 22, height: 22)
-                    Text("\(step.rawValue + 1)").font(.system(size: 12, weight: .bold)).foregroundColor(.onBrand)
+                    Text("\(number)").font(.system(size: 12, weight: .bold)).foregroundColor(.onBrand)
                 }
             } else {
                 ZStack {
                     Circle().strokeBorder(Palette.pendingRing).frame(width: 22, height: 22)
-                    Text("\(step.rawValue + 1)").font(.system(size: 12)).foregroundColor(Palette.secondary)
+                    Text("\(number)").font(.system(size: 12)).foregroundColor(Palette.secondary)
                 }
             }
             Text(title).font(.system(size: 13, weight: current ? .semibold : .regular))
@@ -576,7 +682,7 @@ struct AdbStep: View {
     @ObservedObject var m: SetupModel
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            StepHeader(eyebrow: L("1 / 4단계", "Step 1 of 4"), title: L("adb를 준비할게요", "Let's get adb"),
+            StepHeader(eyebrow: m.stepLabel(.adb), title: L("adb를 준비할게요", "Let's get adb"),
                        desc: L("이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요.", "adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended."))
             VStack(spacing: 10) {
                 ChoiceCard(selected: !m.useStudio, title: L("adb만 설치", "Install adb only"), detail: L("Google 공식 platform-tools · 약 15MB · 1분 이내", "Google's official platform-tools · ~15 MB · under a minute"), badge: L("추천", "Recommended")) { m.useStudio = false }
@@ -603,7 +709,7 @@ struct InstallStep: View {
     @ObservedObject var m: SetupModel
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            StepHeader(eyebrow: L("2 / 4단계", "Step 2 of 4"), title: AppInstall.isInApplications ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
+            StepHeader(eyebrow: m.stepLabel(.install), title: AppInstall.isInApplications ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
                        desc: AppInstall.isInApplications ? L("자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요.", "Change launch at login, or add screen mirroring (scrcpy).")
                                                          : L("설치하면 메뉴 막대에 머물면서 무선 연결이 끊기면 바로 다시 붙여요.", "It stays in the menu bar and reconnects as soon as wireless debugging drops."))
             HStack(spacing: 12) {
@@ -662,7 +768,7 @@ struct NetworkStep: View {
     @ObservedObject var m: SetupModel
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            StepHeader(eyebrow: L("3 / 4단계", "Step 3 of 4"), title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
+            StepHeader(eyebrow: m.stepLabel(.network), title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
                        desc: L("같은 Wi‑Fi에 있는 휴대폰을 찾고 다시 붙이려면 macOS의 로컬 네트워크 권한이 필요해요.", "macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it."))
             HStack(spacing: 12) {
                 switch m.network {
@@ -740,6 +846,7 @@ struct PairContent: View {
                     TextField(L("IP 주소:포트", "IP address:port"), text: $pair.addr).textFieldStyle(.roundedBorder).frame(width: 170)
                     TextField(L("6자리 코드", "6-digit code"), text: $pair.code).textFieldStyle(.roundedBorder).frame(width: 100)
                     Button(L("페어링", "Pair")) { pair.pairWithCode() }
+                        .disabled(pair.isPairing || pair.kind == .success)
                 }
             }
             HStack(spacing: 10) {
@@ -758,6 +865,7 @@ struct PairContent: View {
         }
         .font(.system(size: 13))
         .onAppear { if autoStart { pair.start() } }
+        .onDisappear { pair.stop() }
     }
 
     /// "… **굵게** …" — 언어마다 굵은 부분의 자리가 달라서 문장 하나로 번역한다
@@ -780,14 +888,18 @@ struct PairStep: View {
     var autoStart = true
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            StepHeader(eyebrow: L("4 / 4단계 · 처음 한 번만", "Step 4 of 4 · first time only"), title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
-            PairContent(pair: pair, autoStart: autoStart)
+            StepHeader(eyebrow: m.stepLabel(.pair), title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
+            PairContent(pair: pair, autoStart: autoStart && !m.isPreview)
             Spacer(minLength: 0)
             HStack {
                 Button(pair.codeMode ? L("QR로 하기", "Use QR code") : L("QR 대신 페어링 코드로 하기", "Use a pairing code instead")) { pair.codeMode.toggle() }
                     .buttonStyle(TextButton(color: .brandText))
                 Spacer()
-                Button(L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }.buttonStyle(OutlineButton())
+                if m.requirePair {
+                    Button(L("취소", "Cancel")) { m.close() }.buttonStyle(OutlineButton()).keyboardShortcut(.cancelAction)
+                } else {
+                    Button(L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }.buttonStyle(OutlineButton())
+                }
             }.frame(height: 44)
         }
     }
@@ -887,18 +999,19 @@ private func hostWindow<V: View>(_ view: V, title: String, onClose: @escaping ()
     return w
 }
 
-func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, onAdbReady: @escaping () -> Void, onClose: @escaping () -> Void) -> NSWindow {
-    let m = SetupModel(reviver: reviver, startAt: startAt)
+func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, requirePair: Bool = false, onAdbReady: @escaping () -> Void, onPaired: ((Device, String?) -> Void)? = nil, onClose: @escaping () -> Void) -> NSWindow {
+    let m = SetupModel(reviver: reviver, startAt: startAt, requirePair: requirePair)
     m.onAdbReady = onAdbReady
-    let w = hostWindow(SetupView(m: m), title: appName + L(" 설정", " Settings")) { m.pair.stop(); m.stopNetwork(); onClose() }
+    m.onPaired = onPaired
+    let w = hostWindow(SetupView(m: m), title: appName + L(" 설정", " Settings")) { m.cancel(whenIdle: onClose) }
     m.close = { [weak w] in w?.close() }
     return w
 }
 
 func makePairWindow(reviver: Reviver, onClose: @escaping () -> Void) -> NSWindow {
     let pair = PairModel(reviver: reviver)
-    var window: NSWindow?
-    let w = hostWindow(PairWindowView(pair: pair, close: { window?.close() }), title: L("휴대폰 페어링 — ", "Pair phone — ") + appName) { pair.stop(); onClose() }
+    weak var window: NSWindow?
+    let w = hostWindow(PairWindowView(pair: pair, close: { window?.close() }), title: L("휴대폰 페어링 — ", "Pair phone — ") + appName) { pair.stop(whenIdle: onClose) }
     window = w
     return w
 }

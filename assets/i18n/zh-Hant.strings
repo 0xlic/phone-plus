@@ -452,3 +452,169 @@
 "Local Network check: " = "區域網路檢查：";
 /* ko: 로컬 네트워크 허용 확인 → 권한 안내 지움 */
 "Local Network allowed → cleared the permission notice" = "已確認區域網路允許 → 已清除權限提示";
+
+/* 휴대폰 설정 및 프로젝션 앱 */
+/* ko: 휴대폰 설정 */
+"Phone settings" = "手機設定";
+/* ko: 휴대폰을 삭제할까요? */
+"Remove this phone?" = "要移除此手機嗎？";
+/* ko: 취소 */
+"Cancel" = "取消";
+/* ko: 휴대폰 삭제 */
+"Remove Phone" = "移除手機";
+/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 목록을 삭제합니다. */
+"This removes the saved settings and projection app list for “{0}” from this Mac." = "這會從此 Mac 移除「{0}」已儲存的設定和投影 App 列表。";
+/* ko: 저장된 휴대폰 */
+"Saved Phones" = "已儲存的手機";
+/* ko: 휴대폰 추가… */
+"Add Phone…" = "加入手機…";
+/* ko: 저장된 휴대폰이 없어요 */
+"No Saved Phones" = "沒有已儲存的手機";
+/* ko: 휴대폰을 추가하면 미러링과 프로젝션 앱을 설정할 수 있어요. */
+"Add a phone to set up mirroring and projection apps." = "加入手機後，即可設定螢幕鏡像和投影 App。";
+/* ko: 휴대폰 이름 변경… */
+"Rename Phone…" = "重新命名手機…";
+/* ko: 다시 페어링… */
+"Pair Again…" = "重新配對…";
+/* ko: 휴대폰 삭제… */
+"Remove Phone…" = "移除手機…";
+/* ko: 휴대폰 메뉴 */
+"Phone Actions" = "手機操作";
+/* ko: 연결 끊기 */
+"Disconnect" = "中斷連線";
+/* ko: 연결하지 못했어요 */
+"Couldn’t Connect" = "無法連線";
+/* ko: 화질 */
+"Quality" = "畫質";
+/* ko: 프로젝션 앱 */
+"Projection Apps" = "投影 App";
+/* ko: 앱 추가… */
+"Add Apps…" = "加入 App…";
+/* ko: 설치된 앱을 보려면 이 휴대폰을 연결하세요. */
+"Connect this phone to browse its installed apps." = "連線到此手機即可瀏覽已安裝的 App。";
+/* ko: 설치된 앱을 보려면 이 휴대폰으로 전환하세요. */
+"Switch to this phone to browse its installed apps." = "切換至此手機即可瀏覽已安裝的 App。";
+/* ko: 추가한 앱이 없어요. */
+"No apps added yet." = "尚未加入任何 App。";
+/* ko: 열기 */
+"Open" = "打開";
+/* ko: 앱 이름 변경… */
+"Rename App…" = "重新命名 App…";
+/* ko: 위로 이동 */
+"Move Up" = "向上移動";
+/* ko: 아래로 이동 */
+"Move Down" = "向下移動";
+/* ko: 목록에서 삭제 */
+"Remove from List" = "從列表中移除";
+/* ko: 앱 메뉴 */
+"App Actions" = "App 操作";
+/* ko: 휴대폰 이름 변경 */
+"Rename Phone" = "重新命名手機";
+/* ko: 앱 이름 변경 */
+"Rename App" = "重新命名 App";
+/* ko: 전환 */
+"Switch" = "切換";
+/* ko: 연결 */
+"Connect" = "連線";
+/* ko: 연결 실패 */
+"Connection failed" = "連線失敗";
+/* ko: 이름 */
+"Name" = "名稱";
+/* ko: 저장 */
+"Save" = "儲存";
+/* ko: 프로젝션 앱 추가 */
+"Add Projection Apps" = "加入投影 App";
+/* ko: 앱 검색 */
+"Search Apps" = "搜尋 App";
+/* ko: 선택: {0}개 */
+"Selected: {0}" = "已選取 {0} 個";
+/* ko: 선택한 앱 추가 */
+"Add Selected Apps" = "加入所選 App";
+/* ko: 앱을 불러오는 중… */
+"Loading apps…" = "正在載入 App…";
+/* ko: 앱을 불러오지 못했어요 */
+"Couldn’t Load Apps" = "無法載入 App";
+/* ko: 실행할 수 있는 앱이 없어요. */
+"No launchable apps found." = "找不到可啟動的 App。";
+/* ko: 검색 결과가 없어요. */
+"No matching apps." = "找不到符合條件的 App。";
+/* ko: 추가됨 */
+"Added" = "已加入";
+
+/* 메뉴 막대 패널 */
+/* ko: 자동 재연결 일시 중지됨 */
+"Auto-reconnect paused" = "自動重新連線已暫停";
+/* ko: 연결된 휴대폰 없음 */
+"No phone connected" = "未連線到手機";
+/* ko: 앱 */
+"Apps" = "App";
+/* ko: 실행할 수 있는 앱이 없어요 */
+"No apps available" = "沒有可啟動的 App";
+/* ko: 휴대폰 전환 */
+"Switch phone" = "切換手機";
+/* ko: 휴대폰 추가 */
+"Add phone" = "加入手機";
+/* ko: {0}에 다시 연결하지 못했어요 */
+"Couldn't reconnect to {0}" = "無法重新連線到 {0}";
+/* ko: 이전 휴대폰에 다시 연결하지 못했어요 */
+"Couldn't reconnect to the previous phone" = "無法重新連線到上一支手機";
+/* ko: 다시 시도 */
+"Retry" = "重試";
+
+/* 설정 마법사 */
+/* ko: 페어링은 됐지만 해당 휴대폰에 연결하지 못했어요. 무선 디버깅을 켜 둔 채 다시 페어링해 주세요. */
+"Paired, but couldn't connect to that phone. Keep Wireless debugging enabled and try pairing again." = "已配對，但無法連線到該手機。請保持無線偵錯開啟，再重新配對。";
+/* ko: {0} / {1}단계 */
+"Step {0} of {1}" = "第 {0} 步，共 {1} 步";
+
+/* 연결 및 미러링 안내 */
+/* ko: {0}(으)로 돌아가기 */
+"Reconnect to {0}" = "重新連線到 {0}";
+/* ko: 이전 휴대폰으로 돌아가기 */
+"Reconnect to the previous phone" = "重新連線到上一支手機";
+/* ko: 다른 미러링 창을 유지하기 위해 adb 서버를 다시 시작하지 않았어요. 창을 닫고 다시 시도해 주세요. */
+"ADB was not restarted to protect other mirroring windows. Close them and try again." = "為避免中斷其他鏡像視窗，未重新啟動 ADB。請關閉這些視窗後再試一次。";
+/* ko: adb 서버를 시작하지 못했어요. */
+"Couldn’t start the managed ADB server." = "無法啟動本 App 管理的 ADB 伺服器。";
+/* ko: 이전 연결을 끊지 못했어요. */
+"Couldn’t disconnect the previous phone." = "無法中斷與上一支手機的連線。";
+/* ko: 로컬 네트워크 권한이 필요해요. */
+"Allow Phone Plus in Local Network settings." = "請在「區域網路」設定中允許 Phone Plus。";
+/* ko: 휴대폰을 다시 페어링해 주세요. */
+"Pair this phone again to restore authorization." = "請重新配對此手機以恢復授權。";
+/* ko: 같은 Wi-Fi에 연결하고 휴대폰의 무선 디버깅을 확인하세요. */
+"Check that the phone is on the same Wi-Fi and wireless debugging is on." = "請確認手機已連上同一個 Wi‑Fi 網路，且已開啟無線偵錯。";
+/* ko: 다시 연결하는 중… */
+"Reconnecting…" = "正在重新連線…";
+/* ko: 현재 미러링을 종료할까요? */
+"End the current mirroring sessions?" = "要結束目前的鏡像工作階段嗎？";
+/* ko: 미러링 창이 닫히고 현재 녹화가 저장됩니다. */
+"Mirroring windows will close and the current recording will be saved." = "鏡像視窗將關閉，目前的錄製內容將會儲存。";
+/* ko: 현재 미러링 창이 닫힙니다. */
+"The current mirroring windows will close." = "目前的鏡像視窗將關閉。";
+/* ko: 연결을 끊는 중… */
+"Disconnecting…" = "正在中斷連線…";
+/* ko: 페어링 준비 중… */
+"Preparing to pair…" = "正在準備配對…";
+/* ko: 다른 휴대폰이 페어링됐어요. 원래 휴대폰으로 다시 시도하세요. */
+"A different phone was paired. Try again with the original phone." = "已配對另一支手機。請使用原本的手機再試一次。";
+/* ko: 앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요. */
+"Couldn’t read apps. Check the connection and scrcpy version." = "無法讀取 App 列表。請檢查連線狀態和 scrcpy 版本。";
+/* ko: 설치 화면에서 화면 미러링을 설치하세요. */
+"Install screen mirroring from the setup window." = "請在設定視窗中安裝螢幕鏡像。";
+/* ko: 휴대폰 미러링에서 열까요? */
+"Open in phone mirroring?" = "要在手機鏡像中開啟嗎？";
+/* ko: 현재 scrcpy는 독립 앱 창을 지원하지 않아요. 앱을 열면 휴대폰의 전체 화면을 미러링합니다. */
+"This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror." = "此版本的 scrcpy 不支援獨立的 App 視窗。開啟 App 時將鏡像整個手機螢幕。";
+/* ko: 휴대폰 미러링에서 열기 */
+"Open in Phone Mirror" = "在手機鏡像中開啟";
+/* ko: 앱을 시작하지 못했어요. */
+"The app could not be started on the phone." = "無法在手機上啟動此 App。";
+/* ko: Android 앱을 열지 못했어요 */
+"Couldn't open Android app" = "無法開啟 Android App";
+/* ko: 연결 상태와 미러링 로그를 확인하세요. */
+"Check the connection and mirroring log." = "請檢查連線狀態和鏡像記錄。";
+/* ko: scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요. */
+"scrcpy exited. See the mirroring log." = "scrcpy 已結束。請檢視鏡像記錄。";
+/* ko: {0} 다시 페어링… */
+"Pair {0} again…" = "重新配對 {0}…";

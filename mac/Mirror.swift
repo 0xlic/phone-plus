@@ -5,7 +5,7 @@ import AppKit
 
 let mirrorLogURL = home.appendingPathComponent("Library/Logs/phone-plus-mirror.log")
 
-enum MirrorQuality: String, CaseIterable {
+enum MirrorQuality: String, CaseIterable, Codable {
     case low = "4M", normal = "8M", high = "16M"
     var title: String {
         switch self {
@@ -31,10 +31,12 @@ enum AndroidAppLaunch {
         let raw = url.absoluteString
         guard raw.hasPrefix(prefix) else { return nil }
         let package = raw.dropFirst(prefix.count)
-        guard package.utf8.count <= 255,
-              package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
-                            options: .regularExpression) != nil else { return nil }
-        return String(package)
+        return isValidPackage(String(package)) ? String(package) : nil
+    }
+
+    static func isValidPackage(_ package: String) -> Bool {
+        package.utf8.count <= 255 && package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
+                                                  options: .regularExpression) != nil
     }
 }
 
@@ -44,13 +46,13 @@ final class ScreenMirror {
     private final class Session {
         let process = Process()
         var stopRequested = false
+        var recording = false
         var startupFinished: (() -> Void)?
         var partialLine = Data()
     }
 
     // Session state and callbacks belong to the main queue.
     private var sessions: [Target: Session] = [:]
-    private let defaults = UserDefaults.standard
     var onExit: (Target, Int32, Bool) -> Void = { _, _, _ in }
     var onAppLaunchError: (String, String) -> Void = { _, _ in }
 
@@ -58,30 +60,7 @@ final class ScreenMirror {
     func isRunning(_ target: Target) -> Bool { sessions[target]?.process.isRunning == true }
     var hasActiveSessions: Bool { sessions.values.contains { $0.process.isRunning } }
 
-    // MARK: 설정 (UserDefaults)
-
-    var quality: MirrorQuality {
-        get { defaults.string(forKey: "mirrorQuality").flatMap(MirrorQuality.init) ?? .normal }
-        set { defaults.set(newValue.rawValue, forKey: "mirrorQuality") }
-    }
-    var audio: Bool {
-        get { defaults.object(forKey: "mirrorAudio") == nil ? true : defaults.bool(forKey: "mirrorAudio") }
-        set { defaults.set(newValue, forKey: "mirrorAudio") }
-    }
-    var alwaysOnTop: Bool {
-        get { defaults.bool(forKey: "mirrorOnTop") }
-        set { defaults.set(newValue, forKey: "mirrorOnTop") }
-    }
-    var turnScreenOff: Bool {
-        get { defaults.bool(forKey: "mirrorScreenOff") }
-        set { defaults.set(newValue, forKey: "mirrorScreenOff") }
-    }
-    var record: Bool {
-        get { defaults.bool(forKey: "mirrorRecord") }
-        set { defaults.set(newValue, forKey: "mirrorRecord") }
-    }
-    /// 녹화 파일 저장 폴더 (~/Movies)
-    var recordDir: URL { home.appendingPathComponent("Movies") }
+    var isRecording: Bool { sessions[.screen]?.recording == true && isRunning }
 
     // MARK: scrcpy 찾기
 
@@ -122,21 +101,21 @@ final class ScreenMirror {
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
-               onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
+               preferences: MirrorPreferences, onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
         guard !isRunning(target) else {
             DispatchQueue.main.async(execute: onStartupFinished)
             return (true, "")
         }
-        var args = ["-s", serial, "--video-bit-rate=\(quality.rawValue)", "--window-title=\(title)"]
-        if alwaysOnTop { args.append("--always-on-top") }
+        var args = ["-s", serial, "--video-bit-rate=\(preferences.quality.rawValue)", "--window-title=\(title)"]
+        if preferences.alwaysOnTop { args.append("--always-on-top") }
         switch target {
         case .screen:
             args += ["--stay-awake", "--keyboard=uhid"]   // HID 키보드: 한글 입력 호환
-            if !audio { args.append("--no-audio") }
-            if turnScreenOff { args.append("--turn-screen-off") }
-            if record {
+            if !preferences.audio { args.append("--no-audio") }
+            if preferences.turnScreenOff { args.append("--turn-screen-off") }
+            if preferences.record {
                 let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-                let file = recordDir.appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
+                let file = home.appendingPathComponent("Movies").appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
                 args.append("--record=\(file.path)")
             }
         case .app(let package):
@@ -146,12 +125,14 @@ final class ScreenMirror {
         }
 
         let session = Session()
+        session.recording = target == .screen && preferences.record
         session.startupFinished = onStartupFinished
         let p = session.process
         p.executableURL = URL(fileURLWithPath: scrcpy)
         p.arguments = args
         // ADB: 앱의 adb를 쓰게 함 (서버 버전 불일치 방지). PATH: scrcpy 폴더를 앞에 (scrcpy-server 탐색용)
         var env = ProcessInfo.processInfo.environment
+        env.merge(Reviver.clientEnvironment) { _, new in new }
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         p.environment = env

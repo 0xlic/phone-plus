@@ -452,3 +452,169 @@
 "Local Network check: " = "ローカルネットワークの確認: ";
 /* ko: 로컬 네트워크 허용 확인 → 권한 안내 지움 */
 "Local Network allowed → cleared the permission notice" = "ローカルネットワークの許可を確認 → 権限の案内を消しました";
+
+/* 휴대폰 설정 및 프로젝션 앱 */
+/* ko: 휴대폰 설정 */
+"Phone settings" = "スマートフォンの設定";
+/* ko: 휴대폰을 삭제할까요? */
+"Remove this phone?" = "このスマートフォンを削除しますか？";
+/* ko: 취소 */
+"Cancel" = "キャンセル";
+/* ko: 휴대폰 삭제 */
+"Remove Phone" = "スマートフォンを削除";
+/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 목록을 삭제합니다. */
+"This removes the saved settings and projection app list for “{0}” from this Mac." = "この Mac から「{0}」の設定と投影アプリのリストが削除されます。";
+/* ko: 저장된 휴대폰 */
+"Saved Phones" = "登録済みのスマートフォン";
+/* ko: 휴대폰 추가… */
+"Add Phone…" = "スマートフォンを追加…";
+/* ko: 저장된 휴대폰이 없어요 */
+"No Saved Phones" = "登録済みのスマートフォンはありません";
+/* ko: 휴대폰을 추가하면 미러링과 프로젝션 앱을 설정할 수 있어요. */
+"Add a phone to set up mirroring and projection apps." = "スマートフォンを追加すると、画面ミラーリングや投影アプリを設定できます。";
+/* ko: 휴대폰 이름 변경… */
+"Rename Phone…" = "スマートフォンの名前を変更…";
+/* ko: 다시 페어링… */
+"Pair Again…" = "もう一度ペア設定…";
+/* ko: 휴대폰 삭제… */
+"Remove Phone…" = "スマートフォンを削除…";
+/* ko: 휴대폰 메뉴 */
+"Phone Actions" = "スマートフォンの操作メニュー";
+/* ko: 연결 끊기 */
+"Disconnect" = "接続を解除";
+/* ko: 연결하지 못했어요 */
+"Couldn’t Connect" = "接続できませんでした";
+/* ko: 화질 */
+"Quality" = "画質";
+/* ko: 프로젝션 앱 */
+"Projection Apps" = "投影アプリ";
+/* ko: 앱 추가… */
+"Add Apps…" = "アプリを追加…";
+/* ko: 설치된 앱을 보려면 이 휴대폰을 연결하세요. */
+"Connect this phone to browse its installed apps." = "インストール済みのアプリを表示するには、このスマートフォンを接続してください。";
+/* ko: 설치된 앱을 보려면 이 휴대폰으로 전환하세요. */
+"Switch to this phone to browse its installed apps." = "インストール済みのアプリを表示するには、このスマートフォンに切り替えてください。";
+/* ko: 추가한 앱이 없어요. */
+"No apps added yet." = "まだアプリが追加されていません。";
+/* ko: 열기 */
+"Open" = "開く";
+/* ko: 앱 이름 변경… */
+"Rename App…" = "アプリの名前を変更…";
+/* ko: 위로 이동 */
+"Move Up" = "上に移動";
+/* ko: 아래로 이동 */
+"Move Down" = "下に移動";
+/* ko: 목록에서 삭제 */
+"Remove from List" = "リストから削除";
+/* ko: 앱 메뉴 */
+"App Actions" = "アプリの操作メニュー";
+/* ko: 휴대폰 이름 변경 */
+"Rename Phone" = "スマートフォンの名前を変更";
+/* ko: 앱 이름 변경 */
+"Rename App" = "アプリの名前を変更";
+/* ko: 전환 */
+"Switch" = "切り替える";
+/* ko: 연결 */
+"Connect" = "接続";
+/* ko: 연결 실패 */
+"Connection failed" = "接続に失敗";
+/* ko: 이름 */
+"Name" = "名前";
+/* ko: 저장 */
+"Save" = "保存";
+/* ko: 프로젝션 앱 추가 */
+"Add Projection Apps" = "投影アプリを追加";
+/* ko: 앱 검색 */
+"Search Apps" = "アプリを検索";
+/* ko: 선택: {0}개 */
+"Selected: {0}" = "{0} 件を選択中";
+/* ko: 선택한 앱 추가 */
+"Add Selected Apps" = "選択したアプリを追加";
+/* ko: 앱을 불러오는 중… */
+"Loading apps…" = "アプリを読み込み中…";
+/* ko: 앱을 불러오지 못했어요 */
+"Couldn’t Load Apps" = "アプリを読み込めませんでした";
+/* ko: 실행할 수 있는 앱이 없어요. */
+"No launchable apps found." = "起動できるアプリが見つかりませんでした。";
+/* ko: 검색 결과가 없어요. */
+"No matching apps." = "検索条件に一致するアプリがありません。";
+/* ko: 추가됨 */
+"Added" = "追加済み";
+
+/* 메뉴 막대 패널 */
+/* ko: 자동 재연결 일시 중지됨 */
+"Auto-reconnect paused" = "自動再接続を一時停止中";
+/* ko: 연결된 휴대폰 없음 */
+"No phone connected" = "接続済みのスマートフォンなし";
+/* ko: 앱 */
+"Apps" = "アプリ";
+/* ko: 실행할 수 있는 앱이 없어요 */
+"No apps available" = "起動できるアプリがありません";
+/* ko: 휴대폰 전환 */
+"Switch phone" = "スマートフォンを切り替え";
+/* ko: 휴대폰 추가 */
+"Add phone" = "スマートフォンを追加";
+/* ko: {0}에 다시 연결하지 못했어요 */
+"Couldn't reconnect to {0}" = "{0} に再接続できませんでした";
+/* ko: 이전 휴대폰에 다시 연결하지 못했어요 */
+"Couldn't reconnect to the previous phone" = "前のスマートフォンに再接続できませんでした";
+/* ko: 다시 시도 */
+"Retry" = "再試行";
+
+/* 설정 마법사 */
+/* ko: 페어링은 됐지만 해당 휴대폰에 연결하지 못했어요. 무선 디버깅을 켜 둔 채 다시 페어링해 주세요. */
+"Paired, but couldn't connect to that phone. Keep Wireless debugging enabled and try pairing again." = "ペア設定は完了しましたが、そのスマートフォンに接続できませんでした。ワイヤレス デバッグをオンにしたまま、もう一度ペア設定してください。";
+/* ko: {0} / {1}단계 */
+"Step {0} of {1}" = "ステップ {0}/{1}";
+
+/* 연결 및 미러링 안내 */
+/* ko: {0}(으)로 돌아가기 */
+"Reconnect to {0}" = "{0} に再接続";
+/* ko: 이전 휴대폰으로 돌아가기 */
+"Reconnect to the previous phone" = "前のスマートフォンに再接続";
+/* ko: 다른 미러링 창을 유지하기 위해 adb 서버를 다시 시작하지 않았어요. 창을 닫고 다시 시도해 주세요. */
+"ADB was not restarted to protect other mirroring windows. Close them and try again." = "ほかのミラーリングウインドウを維持するため、ADB を再起動しませんでした。それらのウインドウを閉じてから、もう一度お試しください。";
+/* ko: adb 서버를 시작하지 못했어요. */
+"Couldn’t start the managed ADB server." = "アプリが管理する ADB サーバーを起動できませんでした。";
+/* ko: 이전 연결을 끊지 못했어요. */
+"Couldn’t disconnect the previous phone." = "前のスマートフォンとの接続を解除できませんでした。";
+/* ko: 로컬 네트워크 권한이 필요해요. */
+"Allow Phone Plus in Local Network settings." = "「ローカルネットワーク」の設定で Phone Plus を許可してください。";
+/* ko: 휴대폰을 다시 페어링해 주세요. */
+"Pair this phone again to restore authorization." = "認証をやり直すには、このスマートフォンをもう一度ペア設定してください。";
+/* ko: 같은 Wi-Fi에 연결하고 휴대폰의 무선 디버깅을 확인하세요. */
+"Check that the phone is on the same Wi-Fi and wireless debugging is on." = "スマートフォンが同じ Wi‑Fi に接続され、ワイヤレス デバッグがオンになっていることを確認してください。";
+/* ko: 다시 연결하는 중… */
+"Reconnecting…" = "再接続中…";
+/* ko: 현재 미러링을 종료할까요? */
+"End the current mirroring sessions?" = "現在のミラーリングを終了しますか？";
+/* ko: 미러링 창이 닫히고 현재 녹화가 저장됩니다. */
+"Mirroring windows will close and the current recording will be saved." = "ミラーリングウインドウが閉じ、録画中の映像は保存されます。";
+/* ko: 현재 미러링 창이 닫힙니다. */
+"The current mirroring windows will close." = "現在のミラーリングウインドウが閉じます。";
+/* ko: 연결을 끊는 중… */
+"Disconnecting…" = "接続を解除中…";
+/* ko: 페어링 준비 중… */
+"Preparing to pair…" = "ペア設定を準備中…";
+/* ko: 다른 휴대폰이 페어링됐어요. 원래 휴대폰으로 다시 시도하세요. */
+"A different phone was paired. Try again with the original phone." = "別のスマートフォンがペア設定されました。元のスマートフォンでもう一度お試しください。";
+/* ko: 앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요. */
+"Couldn’t read apps. Check the connection and scrcpy version." = "アプリの一覧を取得できませんでした。接続状態と scrcpy のバージョンを確認してください。";
+/* ko: 설치 화면에서 화면 미러링을 설치하세요. */
+"Install screen mirroring from the setup window." = "セットアップウインドウから画面ミラーリングをインストールしてください。";
+/* ko: 휴대폰 미러링에서 열까요? */
+"Open in phone mirroring?" = "スマートフォンの画面ミラーリングで開きますか？";
+/* ko: 현재 scrcpy는 독립 앱 창을 지원하지 않아요. 앱을 열면 휴대폰의 전체 화면을 미러링합니다. */
+"This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror." = "このバージョンの scrcpy はアプリ専用のウインドウに対応していません。アプリを開くと、スマートフォンの画面全体がミラーリングされます。";
+/* ko: 휴대폰 미러링에서 열기 */
+"Open in Phone Mirror" = "スマートフォンの画面ミラーリングで開く";
+/* ko: 앱을 시작하지 못했어요. */
+"The app could not be started on the phone." = "スマートフォンでアプリを起動できませんでした。";
+/* ko: Android 앱을 열지 못했어요 */
+"Couldn't open Android app" = "Android アプリを開けませんでした";
+/* ko: 연결 상태와 미러링 로그를 확인하세요. */
+"Check the connection and mirroring log." = "接続状態とミラーリングのログを確認してください。";
+/* ko: scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요. */
+"scrcpy exited. See the mirroring log." = "scrcpy が終了しました。ミラーリングのログを確認してください。";
+/* ko: {0} 다시 페어링… */
+"Pair {0} again…" = "{0} をもう一度ペア設定…";

@@ -6,17 +6,16 @@
 
 [快速开始](#快速开始) · [排障指南](docs/TROUBLESHOOTING.md) · [项目计划](docs/PLAN.md) · [验证基线](docs/BASELINE.md) · [한국어](README.ko.md)
 
-Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上，优先在 Apple Silicon 上验证。已在 Apple Silicon 上完成构建和界面冒烟验证，用户已在 Android 真机上确认可连接。Android 的无线调试在 Wi‑Fi 切换或重新开启时可能换 IP 或端口；IDE 和投屏工具也可能用不同版本的 ADB 抢占服务。Phone Plus 会诊断断连原因，按顺序尝试恢复连接，并优先复用上次成功的方法。
+Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上，优先在 Apple Silicon 上验证。已在 Apple Silicon 上完成构建和界面冒烟验证，用户已在 Android 真机上确认可连接。Android 的无线调试在 Wi‑Fi 切换或重新开启时可能换 IP 或端口。Phone Plus 会尝试重新发现当前选中的手机，不会在失败后自动切换到别的手机。
 
 ## 目前可用
 
 - **无线配对与重连**：需要手机具备 Android 11 起提供的无线调试功能；这不是已验证的 Android 版本范围。应用默认显示配对二维码，也可在配对界面切换到配对码。菜单栏提供连接状态、手动重连、IP 与端口复制和诊断。
 - **屏幕镜像**：通过 [scrcpy](https://github.com/Genymobile/scrcpy) 无线投屏和操作手机。启动镜像时如已断连，应用会先尝试重连。保留既有的码率档位、声音、窗口置顶、关闭手机屏幕和录制选项。
-- **安装向导**：可安装 Google 官方 Android SDK Platform-Tools（ADB），并在已有 Homebrew 时选择同时安装 scrcpy。
+- **多手机设置**：在菜单栏的「设置…」中添加、切换、重连或移除手机。每部手机有独立的镜像配置，浏览配置不会改变连接；Phone Plus 同一时间只连接一部手机。安装和配对只在需要时打开向导。
+- **投屏应用**：在已连接手机的「投屏应用」中搜索并添加应用，设置显示名和顺序，然后从菜单栏启动独立投屏窗口。应用仍在手机上运行；目录读取需要支持 `--list-apps` 的 scrcpy。手动生成 macOS `.app` 快捷方式仍可用。
 
-- **Android 应用快捷方式（预览）**：手动把选定应用安装成 macOS 原生 `.app` 图标，点击后由 Phone Plus 在 Android 虚拟显示器上启动该应用。不会扫描手机里的应用，也不会监听安装或更新。
-
-**尚未完成**：高清镜像配置、快捷方式管理界面。现有镜像码率档位不等于新的高清配置。应用内更新检查和自动更新暂时禁用。
+**尚未完成**：分辨率、帧率和编码器的高级配置，以及读取 Android 应用原始图标。应用内更新检查和自动更新暂时禁用。
 
 ## 快速开始
 
@@ -25,11 +24,11 @@ Phone Plus 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及�
 3. 将 Mac 和手机连到同一 Wi‑Fi。在手机上打开「设置 → 开发者选项 → 无线调试」，选择「使用配对码配对设备」。在应用配对窗口点「改用配对码」，填入手机弹窗显示的 IP:端口和六位配对码。这是推荐的方式，无需打开终端。也可以在手机上选择「使用二维码配对设备」，扫描应用默认显示的二维码。
 4. 要投屏，确认已安装 scrcpy，然后在菜单栏选择「开始屏幕镜像」或从应用菜单按 `⌘M`。未安装时，可以使用向导，或自行运行 `brew install scrcpy`。
 
-> Phone Plus 沿用用户级 ADB 密钥，并保留通过默认端口 `5037` 恢复 ADB 服务的行为。请勿同时运行上游应用或让其他工具反复启动不同版本的 ADB 服务，以免互相替换服务并引发断连。
+> Phone Plus 沿用用户级 ADB 密钥，但使用独立的本机 ADB 服务（`5038`），不会停止 Android Studio 或终端在默认端口 `5037` 启动的 ADB 服务。
 
 ## 手动添加 Android 应用图标
 
-需要已安装新版 Phone Plus 并配对手机，以及支持 `--new-display` 和 `--start-app` 的 scrcpy（3.0 或更新版）。准备要启动的 Android **包名**、图标显示名，以及该应用的正方形 PNG（建议 512 × 512 或以上）或 ICNS。Phone Plus 不从手机自动读取图标或枚举应用。
+需要已安装新版 Phone Plus 并配对手机，以及支持 `--new-display` 和 `--start-app` 的 scrcpy（3.0 或更新版）。准备要启动的 Android **包名**、图标显示名，以及该应用的正方形 PNG（建议 512 × 512 或以上）或 ICNS。这个手动安装工具不读取手机图标；要从手机枚举应用，请使用「设置… → 投屏应用」。
 
 ```bash
 helper="/Applications/Phone Plus.app/Contents/Helpers/phone-plus-native-installer"
