@@ -378,10 +378,8 @@ private struct PhoneSettingsView: View {
                 sectionTitle(L("추가한 앱", "Added Apps"))
                     .fixedSize()
                 Spacer()
-                if !connected {
-                    Text(model.connectedID == nil
-                         ? L("프로젝션 앱을 추가하려면 이 휴대폰을 연결하세요.", "Connect this phone to add projection apps.")
-                         : L("프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요.", "Switch to this phone to add projection apps."))
+                if let connectedID = model.connectedID, connectedID != phone.id {
+                    Text(L("프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요.", "Switch to this phone to add projection apps."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
