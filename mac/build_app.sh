@@ -27,6 +27,7 @@ lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE
 lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/phone-plus-native-installer"
 lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/phone-plus-native-launcher"
 cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
+cp "$ROOT"/assets/sidebar-icons/sidebar-*.png "$APP/Contents/Resources/"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
 cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-waves.png" "$APP/Contents/Resources/"
 

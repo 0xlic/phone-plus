@@ -1,6 +1,6 @@
 // 설치 마법사 · 휴대폰 페어링 화면 (SwiftUI)
 // 마법사: adb 준비 → 앱 설치 → 연결 방식 선택 → (Wi-Fi만) 로컬 네트워크 → 휴대폰 연결 → 완료
-// 이미 된 단계는 목록에서 숨긴다. 기기 추가·복구에서는 항상 페어링한다.
+// 이미 된 단계는 건너뛴다. 기기 추가·복구에서는 항상 페어링한다.
 // 페어링: QR 내용 WIFI:T:ADB;S:<이름>;P:<비밀번호>;; → 휴대폰이 그 이름으로 _adb-tls-pairing 을 알림 → adb pair
 import AppKit
 import CoreImage
@@ -9,8 +9,6 @@ import SwiftUI
 
 let platformToolsDir = supportDir.appendingPathComponent("platform-tools")
 let applicationsAppURL = URL(fileURLWithPath: "/Applications/\(appName).app")
-private let interfacePhoneIcon = Bundle.main.image(forResource: "interface-phone")
-    ?? NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
 
 extension Color {
     init(hex: UInt32) {
@@ -539,105 +537,30 @@ final class SetupModel: ObservableObject {
 
 // MARK: - 마법사 화면
 
+private enum WizardLayout {
+    static let width: CGFloat = 700
+    static let height: CGFloat = 400
+    static let contentPadding: CGFloat = 28
+}
+
 struct SetupView: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        HStack(spacing: 0) {
-            Sidebar(m: m)
-            Divider()
-            Group {
-                switch m.step {
-                case .adb: AdbStep(m: m)
-                case .install: InstallStep(m: m)
-                case .method: ConnectionMethodStep(m: m)
-                case .network: NetworkStep(m: m)
-                case .pair:
-                    if m.transport == .usb { USBStep(m: m, pair: m.pair) }
-                    else { PairStep(m: m, pair: m.pair) }
-                case .done: DoneStep(m: m)
-                }
+        Group {
+            switch m.step {
+            case .adb: AdbStep(m: m)
+            case .install: InstallStep(m: m)
+            case .method: ConnectionMethodStep(m: m)
+            case .network: NetworkStep(m: m)
+            case .pair:
+                if m.transport == .usb { USBStep(m: m, pair: m.pair) }
+                else { PairStep(m: m, pair: m.pair) }
+            case .done: DoneStep(m: m)
             }
-            .padding(PhoneWindowLayout.detailPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: 760, height: 486)
+        .frame(width: WizardLayout.width, height: WizardLayout.height)
         .background(Color(nsColor: .windowBackgroundColor))
-    }
-}
-
-private struct Sidebar: View {
-    @ObservedObject var m: SetupModel
-    var titles: [(SetupModel.Step, String)] {
-        [(.adb, L("adb 준비", "Get adb")), (.install, L("앱 설치", "Install")),
-         (.method, L("연결 방식", "Connection method")), (.network, L("네트워크 허용", "Local Network")),
-         (.pair, m.transport == .usb ? L("휴대폰 연결", "Connect phone") : L("휴대폰 페어링", "Pair phone")),
-         (.done, L("완료", "Done"))]
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 9) {
-                if let phoneIcon = interfacePhoneIcon {
-                    Image(nsImage: phoneIcon).resizable().scaledToFit()
-                        .frame(width: 20, height: 34)
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(appName).font(.subheadline.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(L("ADB 자동 재연결", "Auto-reconnect"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 16)
-            VStack(spacing: 4) {
-                ForEach(titles.filter { m.visibleSteps.contains($0.0) }, id: \.0) { step, title in
-                    row(step, title)
-                }
-            }
-            .padding(.horizontal, 8)
-            Spacer(minLength: 0)
-            if m.isPreview {
-                Text(L("이미 있는 단계는 건너뜁니다", "Steps already done are skipped"))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-            }
-        }
-        .padding(.top, 17)
-        .padding(.bottom, 12)
-        .frame(width: PhoneWindowLayout.sidebarWidth, alignment: .topLeading)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
-    }
-
-    private func row(_ step: SetupModel.Step, _ title: String) -> some View {
-        let current = m.step == step
-        let done = step.rawValue < m.step.rawValue || (step == .done && current)
-        let number = (m.visibleSteps.firstIndex(of: step) ?? 0) + 1
-        return HStack(spacing: 9) {
-            Group {
-                if done {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
-                } else {
-                    Text("\(number)").font(.caption.weight(.semibold))
-                        .frame(width: 19, height: 19)
-                        .background(.quaternary, in: Circle())
-                }
-            }
-            .frame(width: 20, height: 20)
-            .accessibilityHidden(true)
-            Text(title).font(.body.weight(current ? .medium : .regular))
-            Spacer(minLength: 0)
-            if m.skipped.contains(step) && step != .done {
-                Text(L("건너뜀", "Skipped")).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .foregroundStyle(current || done ? Color.primary : Color.secondary)
-        .padding(.vertical, 6).padding(.horizontal, 8)
-        .background(current ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(current ? [.isSelected] : [])
     }
 }
 
@@ -645,41 +568,116 @@ private struct StepHeader: View {
     var eyebrow: String? = nil
     let title: String
     var desc: String? = nil
-    let symbol: String
+    var symbol: String? = nil
     var iconColor: Color = .accentColor
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            PhoneWindowIcon(symbol: symbol, color: iconColor)
-            VStack(alignment: .leading, spacing: 4) {
-                if let eyebrow { Text(eyebrow).font(.caption).foregroundStyle(.secondary) }
-                Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                if let desc {
-                    Text(desc).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(spacing: 6) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(iconColor)
+                    .padding(.bottom, 2)
+                    .accessibilityHidden(true)
+            }
+            if let eyebrow { Text(eyebrow).font(.caption).foregroundStyle(.secondary) }
+            Text(title).font(.title.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if let desc {
+                Text(desc).font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: 510)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
     }
 }
 
-// Keep the action row visible if longer translations, messages, or code fields need more room.
+// Keep the action row visible if a translated step or an ADB error needs to scroll.
 private struct WizardPage<Content: View, Actions: View>: View {
     let header: StepHeader
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             header
+                .padding(.horizontal, WizardLayout.contentPadding)
+                .padding(.top, 24)
+                .padding(.bottom, 18)
             ScrollView {
                 content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, WizardLayout.contentPadding)
+                    .padding(.bottom, 12)
             }
             Divider()
-            HStack(spacing: 8) { actions }
+            HStack(spacing: 10) { actions }
+                .controlSize(.large)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
+        }
+    }
+}
+
+// Offscreen bitmap caching has no compositor for Liquid Glass; use the legacy
+// native button style in wizard previews, while real windows use the system glass.
+private struct WizardSnapshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var wizardSnapshot: Bool {
+        get { self[WizardSnapshotKey.self] }
+        set { self[WizardSnapshotKey.self] = newValue }
+    }
+}
+
+private struct WizardAction: View {
+    @Environment(\.wizardSnapshot) private var wizardSnapshot
+    let title: String
+    var prominent = false
+    var disabled = false
+    var shortcut: KeyboardShortcut? = nil
+    let action: () -> Void
+
+    var body: some View {
+        styledButton
+            .keyboardShortcut(shortcut)
+            .disabled(disabled)
+    }
+
+    @ViewBuilder private var styledButton: some View {
+        let button = Button(title, action: action)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !wizardSnapshot {
+            if prominent { button.buttonStyle(.glassProminent) }
+            else { button.buttonStyle(.glass) }
+        } else {
+            legacyButton(button)
+        }
+        #else
+        legacyButton(button)
+        #endif
+    }
+
+    @ViewBuilder private func legacyButton<Label: View>(_ button: Button<Label>) -> some View {
+        if prominent { button.buttonStyle(.borderedProminent) }
+        else { button.buttonStyle(.bordered) }
+    }
+}
+
+private struct WizardBack: View {
+    @ObservedObject var m: SetupModel
+    var disabled = false
+    var cancelIfFirst = true
+
+    var body: some View {
+        if m.canGoBack {
+            WizardAction(title: L("이전", "Back"), disabled: disabled) { m.back() }
+        } else if cancelIfFirst {
+            WizardAction(title: L("취소", "Cancel"), shortcut: .cancelAction) { m.close() }
         }
     }
 }
@@ -704,7 +702,7 @@ private struct AdbStep: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.adb), title: L("adb를 준비할게요", "Let's get adb"),
+        WizardPage(header: StepHeader(title: L("adb를 준비할게요", "Let's get adb"),
                                       desc: L("이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요.", "adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended."),
                                       symbol: "terminal")) {
             VStack(alignment: .leading, spacing: 12) {
@@ -723,10 +721,11 @@ private struct AdbStep: View {
                 if let msg = m.message { WizardMessage(text: msg, busy: m.busy) }
             }
         } actions: {
-            Button(L("이미 설치했어요 · 다시 확인", "Already installed · Check again")) { m.recheck() }
+            WizardBack(m: m)
             Spacer()
-            Button(m.useStudio ? L("Android Studio 설치", "Install Android Studio") : L("설치하고 계속", "Install & continue")) { m.installAdb() }
-                .buttonStyle(.borderedProminent).disabled(m.busy)
+            WizardAction(title: L("이미 설치했어요 · 다시 확인", "Already installed · Check again")) { m.recheck() }
+            WizardAction(title: m.useStudio ? L("Android Studio 설치", "Install Android Studio") : L("설치하고 계속", "Install & continue"),
+                         prominent: true, disabled: m.busy, shortcut: .defaultAction) { m.installAdb() }
         }
     }
 
@@ -750,7 +749,7 @@ private struct InstallStep: View {
     private var installed: Bool { AppInstall.isInApplications }
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.install), title: installed ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
+        WizardPage(header: StepHeader(title: installed ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
                                       desc: installed ? L("자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요.", "Change launch at login, or add screen mirroring (scrcpy).")
                                                       : L("설치 후 메뉴 막대에서 휴대폰에 다시 연결할 수 있어요.", "The app stays in the menu bar, ready to reconnect your phone."),
                                       symbol: "folder")) {
@@ -773,10 +772,10 @@ private struct InstallStep: View {
                 if let msg = m.message { WizardMessage(text: msg, busy: m.busy) }
             }
         } actions: {
-            if m.canGoBack { Button(L("이전", "Back")) { m.back() }.disabled(m.busy) }
+            WizardBack(m: m, disabled: m.busy)
             Spacer()
-            Button(installed && !(m.wantMirror && !m.hasScrcpy) ? L("계속", "Continue") : L("설치하고 계속", "Install & continue")) { m.install() }
-                .buttonStyle(.borderedProminent).disabled(m.busy)
+            WizardAction(title: installed && !(m.wantMirror && !m.hasScrcpy) ? L("계속", "Continue") : L("설치하고 계속", "Install & continue"),
+                         prominent: true, disabled: m.busy, shortcut: .defaultAction) { m.install() }
         }
     }
 
@@ -803,37 +802,69 @@ private struct ConnectionMethodStep: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.method),
-                                      title: L("휴대폰 연결 방식을 선택하세요", "Choose how to connect your phone"),
-                                      symbol: "iphone")) {
-            settingsCard {
-                Picker(L("연결 방식", "Connection method"), selection: $m.transport) {
-                    option(L("Wi-Fi", "Wi-Fi"),
-                           L("같은 Wi-Fi에서 QR 코드 또는 페어링 코드로 연결하세요.", "Pair using a QR code or pairing code on the same Wi-Fi."),
-                           symbol: "wifi").tag(PhoneTransport.wireless)
-                    option(L("USB", "USB"),
-                           L("USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요.", "Connect with a USB data cable. No Wi-Fi needed."),
-                           symbol: "cable.connector").tag(PhoneTransport.usb)
-                }
-                .labelsHidden()
-                .pickerStyle(.radioGroup)
-                .padding(12)
+        WizardPage(header: StepHeader(title: L("휴대폰 연결 방식을 선택하세요", "Choose how to connect your phone"))) {
+            HStack(alignment: .top, spacing: 16) {
+                methodCard(.wireless, title: L("Wi-Fi", "Wi-Fi"), symbol: "wifi",
+                           detail: L("같은 Wi-Fi에서 QR 코드 또는 페어링 코드로 연결하세요.", "Pair using a QR code or pairing code on the same Wi-Fi."))
+                methodCard(.usb, title: L("USB", "USB"), symbol: "cable.connector",
+                           detail: L("USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요.", "Connect with a USB data cable. No Wi-Fi needed."))
             }
+            .padding(.top, 22)
         } actions: {
-            if m.canGoBack { Button(L("이전", "Back")) { m.back() } }
-            else { Button(L("취소", "Cancel")) { m.close() }.keyboardShortcut(.cancelAction) }
+            WizardBack(m: m)
             Spacer()
-            Button(L("계속", "Continue")) { m.next() }.buttonStyle(.borderedProminent)
+            WizardAction(title: L("계속", "Continue"), prominent: true, shortcut: .defaultAction) { m.next() }
         }
     }
 
-    private func option(_ title: String, _ detail: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: symbol).font(.body.weight(.medium))
-            Text(detail).font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private func methodCard(_ transport: PhoneTransport, title: String, symbol: String, detail: String) -> some View {
+        let selected = m.transport == transport
+        let shape = RoundedRectangle(cornerRadius: 16)
+        return Button {
+            m.transport = transport
+        } label: {
+            VStack(spacing: 10) {
+                HStack(spacing: 16) {
+                    Image(systemName: "iphone").font(.system(size: 47, weight: .regular))
+                    Image(systemName: symbol).font(.system(size: 30, weight: .medium))
+                        .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    Image(systemName: "laptopcomputer").font(.system(size: 56, weight: .regular))
+                }
+                .foregroundStyle(.secondary)
+                .frame(height: 76)
+                .accessibilityHidden(true)
+                Text(title).font(.title3.weight(.semibold))
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, minHeight: 210)
+            .background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay {
+                shape.fill(selected ? Color.accentColor.opacity(0.09) : .clear)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                shape.strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor),
+                                   lineWidth: selected ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(selected ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
+                    .padding(12)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
         }
-        .padding(.vertical, 6)
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -842,8 +873,7 @@ private struct USBStep: View {
     @ObservedObject var pair: PairModel
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.pair),
-                                      title: L("USB로 휴대폰을 연결하세요", "Connect your phone via USB"),
+        WizardPage(header: StepHeader(title: L("USB로 휴대폰을 연결하세요", "Connect your phone via USB"),
                                       symbol: "cable.connector")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
@@ -881,12 +911,11 @@ private struct USBStep: View {
                 }
             }
         } actions: {
-            if m.canGoBack { Button(L("이전", "Back")) { m.back() }.disabled(pair.isPairing) }
+            WizardBack(m: m, disabled: pair.isPairing, cancelIfFirst: false)
             Spacer()
-            Button(L("취소", "Cancel")) { m.close() }.keyboardShortcut(.cancelAction)
-            Button(L("연결", "Connect")) { pair.connectUSB() }
-                .buttonStyle(.borderedProminent)
-                .disabled(pair.selectedUSBSerial == nil || pair.isPairing)
+            WizardAction(title: L("취소", "Cancel"), shortcut: .cancelAction) { m.close() }
+            WizardAction(title: L("연결", "Connect"), prominent: true,
+                         disabled: pair.selectedUSBSerial == nil || pair.isPairing, shortcut: .defaultAction) { pair.connectUSB() }
         }
         .onAppear { if !m.isPreview { pair.start(usb: true) } }
         .onDisappear { pair.stop() }
@@ -905,7 +934,7 @@ private struct NetworkStep: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.network), title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
+        WizardPage(header: StepHeader(title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
                                       desc: L("같은 Wi‑Fi에 있는 휴대폰을 찾고 다시 붙이려면 macOS의 로컬 네트워크 권한이 필요해요.", "macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it."),
                                       symbol: "wifi")) {
             VStack(alignment: .leading, spacing: 12) {
@@ -939,14 +968,14 @@ private struct NetworkStep: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
-            if m.canGoBack { Button(L("이전", "Back")) { m.back() } }
+            WizardBack(m: m)
             Spacer()
             if m.network != .allowed {
-                Button(L("나중에 하기", "Later")) { m.next() }
-                Button(L("시스템 설정에서 켜기", "Turn on in System Settings")) { m.openNetworkHelp() }
-                    .buttonStyle(.borderedProminent)
+                WizardAction(title: L("나중에 하기", "Later")) { m.next() }
+                WizardAction(title: L("시스템 설정에서 켜기", "Turn on in System Settings"),
+                             prominent: true, shortcut: .defaultAction) { m.openNetworkHelp() }
             } else {
-                Button(L("계속", "Continue")) { m.next() }.buttonStyle(.borderedProminent)
+                WizardAction(title: L("계속", "Continue"), prominent: true, shortcut: .defaultAction) { m.next() }
             }
         }
         .onAppear { if !m.isPreview { m.watchNetwork() } }
@@ -959,55 +988,92 @@ private struct PairContent: View {
     var autoStart = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            settingsCard {
-                HStack(alignment: .top, spacing: 16) {
-                    // The QR needs a white quiet zone even in Dark Mode.
-                    Image(nsImage: pair.qr).interpolation(.none).resizable().frame(width: 164, height: 164)
-                        .padding(10)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 6))
-                        .accessibilityLabel(L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
-                    VStack(alignment: .leading, spacing: 10) {
-                        numbered(1) { boldText(L("휴대폰과 이 Mac을 **같은 Wi‑Fi**에 연결", "Connect your phone and this Mac to the **same Wi‑Fi**")) }
-                        numbered(2) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(L("휴대폰에서 무선 디버깅 열기", "On the phone, open Wireless debugging"))
-                                Text(L("설정 › 개발자 옵션 › 무선 디버깅", "Settings › Developer options › Wireless debugging"))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        numbered(3) { boldText(L("**QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기", "Tap **Pair device with QR code** and scan this QR")) }
-                    }
-                }
-                .padding(12)
+        VStack(spacing: 16) {
+            Picker(L("휴대폰 페어링", "Pair phone"), selection: $pair.codeMode) {
+                Text(L("QR로 하기", "Use QR code")).tag(false)
+                Text(L("페어링 코드로 하기", "Use pairing code")).tag(true)
             }
-            if pair.codeMode {
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            .frame(width: 320)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 22) {
+                    if pair.codeMode { codeFields }
+                    else { qr }
+                    Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1, height: 148)
+                        .accessibilityHidden(true)
+                    instructions
+                }
                 HStack(spacing: 8) {
-                    TextField(L("IP 주소:포트", "IP address:port"), text: $pair.addr)
-                        .textFieldStyle(.roundedBorder).frame(width: 170)
-                    TextField(L("6자리 코드", "6-digit code"), text: $pair.code)
-                        .textFieldStyle(.roundedBorder).frame(width: 100)
-                    Button(L("페어링", "Pair")) { pair.pairWithCode() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(pair.isPairing || pair.kind == .success)
-                }
-            }
-            HStack(spacing: 8) {
-                Group {
-                    switch pair.kind {
-                    case .waiting: Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(Color.accentColor)
-                    case .working: ProgressView().controlSize(.small)
-                    case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
-                    case .error: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.orange)
+                    Group {
+                        switch pair.kind {
+                        case .waiting: Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(Color.accentColor)
+                        case .working: ProgressView().controlSize(.small)
+                        case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                        case .error: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.orange)
+                        }
                     }
+                    .accessibilityHidden(true)
+                    Text(pair.codeMode && pair.kind == .waiting
+                         ? L("IP 주소:포트와 코드를 입력해 주세요.", "Enter the IP address:port and the code.")
+                         : pair.status)
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .accessibilityHidden(true)
-                Text(pair.status).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: 570, alignment: .leading)
         }
         .onAppear { if autoStart { pair.start() } }
         .onDisappear { pair.stop() }
+    }
+
+    private var qr: some View {
+        // Retain a four-module white quiet zone even in Dark Mode.
+        Image(nsImage: pair.qr).interpolation(.none).resizable().frame(width: 148, height: 148)
+            .padding(20)
+            .background(.white, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityLabel(L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
+    }
+
+    private var codeFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            codeField(L("IP 주소:포트", "IP address:port"), example: "192.168.1.10:37123", value: $pair.addr)
+            codeField(L("6자리 코드", "6-digit code"), example: "123456", value: $pair.code)
+        }
+        .frame(width: 188, height: 188)
+    }
+
+    private func codeField(_ title: String, example: String, value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.callout.weight(.medium)).accessibilityHidden(true)
+            TextField(title, text: value, prompt: Text(example))
+                .textFieldStyle(.roundedBorder)
+                .monospacedDigit()
+        }
+    }
+
+    private var instructions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            numbered(1) { boldText(L("휴대폰과 이 Mac을 **같은 Wi‑Fi**에 연결", "Connect your phone and this Mac to the **same Wi‑Fi**")) }
+            numbered(2) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("휴대폰에서 무선 디버깅 열기", "On the phone, open Wireless debugging"))
+                    Text(L("설정 › 개발자 옵션 › 무선 디버깅", "Settings › Developer options › Wireless debugging"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            numbered(3) {
+                if pair.codeMode {
+                    boldText(L("**페어링 코드로 기기 페어링**을 누른 뒤 표시되는 주소와 코드를 입력하세요.",
+                               "Tap **Pair device with pairing code**, then enter the address and code shown."))
+                } else {
+                    boldText(L("**QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기", "Tap **Pair device with QR code** and scan this QR"))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// "… **굵게** …" — 언어마다 굵은 부분의 자리가 달라서 문장 하나로 번역한다
@@ -1016,19 +1082,12 @@ private struct PairContent: View {
     }
 
     private func numbered<V: View>(_ n: Int, @ViewBuilder _ content: () -> V) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 9) {
             Text("\(n)").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                .frame(width: 20, height: 20).background(Color.accentColor.opacity(0.10), in: Circle())
+                .frame(width: 21, height: 21).background(Color.accentColor.opacity(0.10), in: Circle())
             content().fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-private struct PairModeButton: View {
-    @ObservedObject var pair: PairModel
-
-    var body: some View {
-        Button(pair.codeMode ? L("QR로 하기", "Use QR code") : L("QR 대신 페어링 코드로 하기", "Use a pairing code instead")) { pair.codeMode.toggle() }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1037,18 +1096,27 @@ private struct PairStep: View {
     @ObservedObject var pair: PairModel
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: m.stepLabel(.pair), title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"), symbol: "iphone")) {
+        WizardPage(header: StepHeader(title: L("휴대폰 페어링", "Pair phone"))) {
             PairContent(pair: pair, autoStart: !m.isPreview)
         } actions: {
-            if m.canGoBack { Button(L("이전", "Back")) { m.back() }.disabled(pair.isPairing) }
-            PairModeButton(pair: pair)
+            WizardBack(m: m, disabled: pair.isPairing, cancelIfFirst: false)
             Spacer()
             if m.requirePair {
-                Button(L("취소", "Cancel")) { m.close() }.keyboardShortcut(.cancelAction)
+                WizardAction(title: L("취소", "Cancel"), shortcut: .cancelAction) { m.close() }
             } else {
-                Button(L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }
+                WizardAction(title: L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }
             }
+            if pair.codeMode { PairCodeAction(pair: pair) }
         }
+    }
+}
+
+private struct PairCodeAction: View {
+    @ObservedObject var pair: PairModel
+
+    var body: some View {
+        WizardAction(title: L("페어링", "Pair"), prominent: true,
+                     disabled: pair.isPairing || pair.kind == .success, shortcut: .defaultAction) { pair.pairWithCode() }
     }
 }
 
@@ -1096,7 +1164,7 @@ private struct DoneStep: View {
             }
         } actions: {
             Spacer()
-            Button(L("완료", "Done")) { m.close() }.buttonStyle(.borderedProminent)
+            WizardAction(title: L("완료", "Done"), prominent: true, shortcut: .defaultAction) { m.close() }
         }
     }
 }
@@ -1108,23 +1176,19 @@ private struct PairWindowView: View {
     let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            StepHeader(eyebrow: L("휴대폰 페어링 · 이 Mac에서 처음 한 번", "Pair phone · once per Mac"),
-                       title: L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"), symbol: "iphone")
+        WizardPage(header: StepHeader(eyebrow: L("휴대폰 페어링 · 이 Mac에서 처음 한 번", "Pair phone · once per Mac"),
+                                      title: L("휴대폰 페어링", "Pair phone"))) {
             PairContent(pair: pair, autoStart: autoStart)
-            Divider()
-            HStack(spacing: 8) {
-                PairModeButton(pair: pair)
-                Spacer()
-                if pair.kind == .success {
-                    Button(L("완료", "Done"), action: close).buttonStyle(.borderedProminent)
-                } else {
-                    Button(L("닫기", "Close"), action: close)
-                }
+        } actions: {
+            Spacer()
+            if pair.kind == .success {
+                WizardAction(title: L("완료", "Done"), prominent: true, shortcut: .defaultAction, action: close)
+            } else {
+                WizardAction(title: L("닫기", "Close"), shortcut: .cancelAction, action: close)
+                if pair.codeMode { PairCodeAction(pair: pair) }
             }
         }
-        .padding(PhoneWindowLayout.detailPadding)
-        .frame(width: 560)
+        .frame(width: WizardLayout.width, height: WizardLayout.height)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
@@ -1154,13 +1218,32 @@ private func hostWindow<V: View>(_ view: V, title: String, onClose: @escaping ()
     return w
 }
 
+private struct WizardWindowProgress: View {
+    @ObservedObject var m: SetupModel
+
+    var body: some View {
+        Text(m.step == .done ? L("완료", "Done") : m.stepLabel(m.step))
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(width: 140, alignment: .trailing)
+            .padding(.trailing, 14)
+    }
+}
+
 func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, requirePair: Bool = false,
                      transport: PhoneTransport = .wireless, lockTransport: Bool = false,
                      onAdbReady: @escaping () -> Void, onPaired: ((Device, String?) -> Void)? = nil, onClose: @escaping () -> Void) -> NSWindow {
     let m = SetupModel(reviver: reviver, startAt: startAt, requirePair: requirePair, transport: transport, lockTransport: lockTransport)
     m.onAdbReady = onAdbReady
     m.onPaired = onPaired
-    let w = hostWindow(SetupView(m: m), title: L("연결 마법사 — ", "Connection Wizard — ") + appName) { m.cancel(whenIdle: onClose) }
+    let title = lockTransport ? L("연결 마법사 — ", "Connection Wizard — ") + appName : L("기기 추가", "Add Device")
+    let w = hostWindow(SetupView(m: m), title: title) { m.cancel(whenIdle: onClose) }
+    let progress = NSTitlebarAccessoryViewController()
+    let progressView = NSHostingView(rootView: WizardWindowProgress(m: m))
+    progressView.setFrameSize(progressView.fittingSize)
+    progress.view = progressView
+    progress.layoutAttribute = .right
+    w.addTitlebarAccessoryViewController(progress)
     m.close = { [weak w] in w?.close() }
     return w
 }
@@ -1189,17 +1272,32 @@ func saveSnapshots(to dir: URL) {
         try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name))
     }
     let phone = Device(serial: "adb-XXXX._adb-tls-connect._tcp", state: "device", model: "SM-F971N")
+    save(AppearanceChoices(selection: .constant(.system)).padding(16).background(Color(nsColor: .windowBackgroundColor)), "appearance-choices.png")
     let previews: [(SetupModel.Step, String)] = [(.adb, "1"), (.install, "2"), (.method, "method"),
                                                   (.network, "3"), (.pair, "4"), (.done, "5")]
+    func saveWizard(_ m: SetupModel, _ name: String, dark: Bool = false) {
+        save(SetupView(m: m).environment(\.wizardSnapshot, true).environment(\.colorScheme, dark ? .dark : .light),
+             name, appearance: dark ? .darkAqua : .aqua)
+    }
     for (step, name) in previews {
         let m = SetupModel(reviver: r, connected: step == .done ? phone : nil, preview: step)
         m.skipped = step == .adb ? [] : [.adb]
-        save(SetupView(m: m), "setup-\(name).png")
+        saveWizard(m, "setup-\(name).png")
     }
     let usb = SetupModel(reviver: r, preview: .pair, transport: .usb)
     usb.skipped = [.adb, .install]
-    save(SetupView(m: usb), "setup-usb.png")
-    save(PairWindowView(pair: PairModel(reviver: r), autoStart: false, close: {}), "pair-window.png")
+    saveWizard(usb, "setup-usb.png")
+    let darkMethod = SetupModel(reviver: r, preview: .method, transport: .usb)
+    darkMethod.skipped = [.adb, .install]
+    saveWizard(darkMethod, "setup-method-dark.png", dark: true)
+    let darkPair = SetupModel(reviver: r, preview: .pair, requirePair: true)
+    darkPair.skipped = [.adb, .install]
+    darkPair.pair.kind = .waiting
+    darkPair.pair.status = L("휴대폰을 기다리는 중… QR을 찍으면 자동으로 연결돼요", "Waiting for your phone… it connects as soon as you scan the QR")
+    saveWizard(darkPair, "setup-4-dark.png", dark: true)
+    darkPair.pair.codeMode = true
+    saveWizard(darkPair, "setup-4-code-dark.png", dark: true)
+    save(PairWindowView(pair: PairModel(reviver: r), autoStart: false, close: {}).environment(\.wizardSnapshot, true), "pair-window.png")
     // 로컬 네트워크 도우미 창 (시스템 설정 옆) — 밝게·어둡게, 기다리는 중 / 허용됨
     for dark in [false, true] {
         for allowed in [false, true] {

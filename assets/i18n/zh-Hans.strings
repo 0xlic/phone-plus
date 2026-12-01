@@ -168,6 +168,9 @@
 "Settings › Developer options › Wireless debugging" = "设置 › 开发者选项 › 无线调试";
 /* ko: **QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기 */
 "Tap **Pair device with QR code** and scan this QR" = "点按**使用二维码配对设备**，扫描左侧二维码";
+"Add Device" = "添加设备";
+"Use pairing code" = "使用配对码";
+"Tap **Pair device with pairing code**, then enter the address and code shown." = "点按**使用配对码配对设备**，然后输入手机上显示的地址和配对码。";
 /* ko: IP 주소:포트 */
 "IP address:port" = "IP 地址:端口";
 /* ko: 6자리 코드 */
@@ -737,3 +740,39 @@
 "The USB connection was lost. Reconnect the cable and try again." = "USB 连接已断开。请重新插上数据线后重试。";
 /* ko: 다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요. */
 "A different phone was connected. Try again with the original phone." = "连接的是另一部手机。请使用原来的手机重试。";
+
+/* Settings and device details */
+"About" = "关于";
+"Add a device to set up screen mirroring and projection apps." = "添加设备后即可设置屏幕镜像和投屏应用。";
+"Add a device to use these settings." = "请先添加设备。";
+"Appearance" = "外观";
+"Application" = "应用";
+"Connection Port" = "连接端口";
+"Current" = "当前";
+"Dark" = "深色";
+"Devices" = "设备";
+"Follow System" = "跟随系统";
+"General" = "通用";
+"IP Address" = "IP 地址";
+"Light" = "浅色";
+"Network Latency" = "网络延迟";
+"No matching devices." = "未找到匹配的设备。";
+"No saved devices" = "尚无已保存的设备";
+"Offline" = "离线";
+"Saved Devices" = "已保存的设备";
+"Search Devices" = "搜索设备";
+"TCP connection time to the current Wi-Fi debugging port." = "与当前无线调试端口建立 TCP 连接的耗时。";
+"This Device" = "此设备";
+"USB connected" = "USB 已连接";
+"Unavailable" = "不可用";
+"Version {0}" = "版本 {0}";
+"Video" = "视频";
+"Wi-Fi connected" = "Wi-Fi 已连接";
+"{0} ms" = "{0} ms";
+"Go Back" = "返回";
+"Go Forward" = "前进";
+"Video quality is configured in each device’s Screen mirroring settings." = "可在每台设备的「屏幕镜像」中调整画质。";
+"Open Recordings Folder" = "打开录制文件夹";
+"Picture and Audio" = "画面与声音";
+"Mirroring Behavior" = "镜像行为";
+"Startup" = "启动";

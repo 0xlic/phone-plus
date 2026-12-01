@@ -168,6 +168,9 @@
 "Settings › Developer options › Wireless debugging" = "設定 › 開発者向けオプション › ワイヤレス デバッグ";
 /* ko: **QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기 */
 "Tap **Pair device with QR code** and scan this QR" = "**QR コードによるデバイスのペア設定**をタップして左の QR を読み取る";
+"Add Device" = "デバイスを追加";
+"Use pairing code" = "ペア設定コードを使う";
+"Tap **Pair device with pairing code**, then enter the address and code shown." = "**ペア設定コードによるデバイスのペア設定**をタップし、表示されたアドレスとコードを入力します。";
 /* ko: IP 주소:포트 */
 "IP address:port" = "IP アドレス:ポート";
 /* ko: 6자리 코드 */
@@ -737,3 +740,39 @@
 "The USB connection was lost. Reconnect the cable and try again." = "USB 接続が切れました。ケーブルを接続し直してもう一度お試しください。";
 /* ko: 다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요. */
 "A different phone was connected. Try again with the original phone." = "別のスマートフォンが接続されました。元のスマートフォンでもう一度お試しください。";
+
+/* Settings and device details */
+"About" = "このアプリについて";
+"Add a device to set up screen mirroring and projection apps." = "デバイスを追加すると、画面ミラーリングと投影アプリを設定できます。";
+"Add a device to use these settings." = "先にデバイスを追加してください。";
+"Appearance" = "外観";
+"Application" = "アプリ";
+"Connection Port" = "接続ポート";
+"Current" = "選択中";
+"Dark" = "ダーク";
+"Devices" = "デバイス";
+"Follow System" = "システムに合わせる";
+"General" = "一般";
+"IP Address" = "IP アドレス";
+"Light" = "ライト";
+"Network Latency" = "ネットワーク遅延";
+"No matching devices." = "一致するデバイスはありません。";
+"No saved devices" = "保存済みのデバイスはありません";
+"Offline" = "オフライン";
+"Saved Devices" = "保存済みのデバイス";
+"Search Devices" = "デバイスを検索";
+"TCP connection time to the current Wi-Fi debugging port." = "現在のワイヤレスデバッグポートへの TCP 接続にかかった時間です。";
+"This Device" = "このデバイス";
+"USB connected" = "USB 接続中";
+"Unavailable" = "利用不可";
+"Version {0}" = "バージョン {0}";
+"Video" = "ビデオ";
+"Wi-Fi connected" = "Wi-Fi 接続中";
+"{0} ms" = "{0} ms";
+"Go Back" = "戻る";
+"Go Forward" = "進む";
+"Video quality is configured in each device’s Screen mirroring settings." = "画質は各デバイスの「画面ミラーリング」で設定できます。";
+"Open Recordings Folder" = "録画フォルダを開く";
+"Picture and Audio" = "映像とオーディオ";
+"Mirroring Behavior" = "ミラーリングの動作";
+"Startup" = "起動";

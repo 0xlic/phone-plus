@@ -150,6 +150,21 @@ struct PhoneProfilesTests {
         precondition(wizard.step == .network)
         let repair = SetupModel(reviver: reviver, requirePair: true, transport: .usb, lockTransport: true)
         precondition(!repair.visibleSteps.contains(.method) && !repair.visibleSteps.contains(.network))
+
+        // The single-pane UI may navigate back, but must not bypass required
+        // pairing or remember the USB branch after the user chooses Wi-Fi.
+        wizard.next()
+        precondition(wizard.step == .pair)
+        wizard.next()
+        precondition(wizard.step == .pair, "Continue must not bypass pairing")
+        wizard.back()
+        precondition(wizard.step == .network)
+        wizard.back()
+        precondition(wizard.step == .method && !wizard.canGoBack)
+        wizard.transport = .usb
+        precondition(wizard.visibleSteps == [.method, .pair, .done])
+        wizard.next()
+        precondition(wizard.step == .pair && wizard.canGoBack)
     }
 
     private static func testAndroidAppIcons() {

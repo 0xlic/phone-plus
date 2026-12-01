@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -25,11 +26,7 @@ struct PhoneWindowIcon: View {
 func settingsCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
     content()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 }
 
 final class SettingsModel: ObservableObject {
@@ -38,13 +35,16 @@ final class SettingsModel: ObservableObject {
         didSet { if oldValue != connectedID { connectionGeneration = UUID() } }
     }
     private(set) var connectionGeneration = UUID()
+    @Published var liveAddress: String?
     @Published var working = false
+    @Published var connectingID: UUID?
     @Published var readingCatalog = false
     @Published var failedID: UUID?
     @Published var previousID: UUID?
     @Published var failure: String?
     @Published var needsRepair = false
     @Published var requestedSelection: UUID?
+    @Published var devicesRequest = UUID()
     @Published private(set) var appIcons: [UUID: [String: NSImage]] = [:]
 
     func setAppIcon(_ data: Data?, profileID: UUID, package: String) {
@@ -83,65 +83,377 @@ private enum PhoneSettingsSheet: Identifiable {
     }
 }
 
-private struct PhoneSettingsView: View {
-    @ObservedObject var model: SettingsModel
-    @ObservedObject var store: PhoneStore
-    // Selection only controls the pane. All connection changes require an explicit action.
-    @State private var selectedID: UUID?
-    @State private var tab: DetailTab = .mirror
-    private enum DetailTab: Hashable { case mirror, apps }
-    @State private var sheet: PhoneSettingsSheet?
-    @State private var removal: PhoneProfile?
-    @State private var launchAtLogin = AppInstall.loginItemEnabled
+// Application appearance is stored independently of any phone profile.
+enum PaneoAppearance: String, CaseIterable {
+    case system, light, dark
 
-    private var selection: PhoneProfile? { store.phones.first { $0.id == selectedID } }
-    private var sidebarSelection: Binding<UUID?> {
-        Binding(get: { selectedID }, set: { if let id = $0 { selectedID = id } })
+    static let defaultsKey = "paneo.appearance"
+    static var saved: Self {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(Self.init(rawValue:)) ?? .system
     }
 
-    init(model: SettingsModel, store: PhoneStore) {
-        self.model = model
-        self.store = store
-        let preferred = [model.requestedSelection, model.failedID, model.connectedID, store.activeID]
-        _selectedID = State(initialValue: Self.preferredPhone(in: store.phones, among: preferred))
+    var title: String {
+        switch self {
+        case .system: return L("시스템 설정 따르기", "Follow System")
+        case .light: return L("라이트", "Light")
+        case .dark: return L("다크", "Dark")
+        }
+    }
+
+    @MainActor static func applySaved() {
+        switch saved {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+/// A miniature Paneo window keeps the three appearances distinguishable even
+/// when the surrounding app is using a different color scheme.
+struct AppearanceChoices: View {
+    @Binding var selection: PaneoAppearance
+
+    private func miniature(dark: Bool) -> some View {
+        let ink = dark ? Color.white : Color.black
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 5).fill(Color(white: dark ? 0.15 : 0.98))
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 1.5) {
+                        ForEach([Color.red, .yellow, .green].indices, id: \.self) { i in
+                            Circle().fill([Color.red, .yellow, .green][i]).frame(width: 3, height: 3)
+                        }
+                    }
+                    Capsule().fill(Color.blue.opacity(0.65)).frame(height: 4)
+                    Capsule().fill(ink.opacity(0.2)).frame(height: 3)
+                    Spacer(minLength: 0)
+                }.padding(4).frame(width: 24).background(ink.opacity(0.07))
+                VStack(alignment: .leading, spacing: 4) {
+                    Capsule().fill(ink.opacity(0.48)).frame(width: 17, height: 3)
+                    RoundedRectangle(cornerRadius: 2).fill(ink.opacity(0.12)).frame(height: 8)
+                    RoundedRectangle(cornerRadius: 2).fill(ink.opacity(0.09)).frame(height: 6)
+                }.padding(5)
+            }
+        }.frame(width: 72, height: 42).clipShape(RoundedRectangle(cornerRadius: 5))
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            if let phone = selection {
-                VStack(alignment: .leading, spacing: 14) {
-                    phoneHeader(phone)
-                    if model.failedID == phone.id { failureCard(phone) }
-                    Picker(L("휴대폰 설정", "Phone settings"), selection: $tab) {
-                        Text(L("화면 미러링", "Screen mirroring")).tag(DetailTab.mirror)
-                        Text(L("프로젝션 앱", "Projection Apps")).tag(DetailTab.apps)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    ScrollView {
-                        Group {
-                            if tab == .mirror { mirrorSection(phone) }
-                            else { appsSection(phone) }
+        HStack(spacing: 12) {
+            ForEach(PaneoAppearance.allCases, id: \.self) { mode in
+                Button {
+                    selection = mode
+                } label: {
+                    VStack(spacing: 6) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9).fill(LinearGradient(colors: [.cyan, .blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            miniature(dark: mode == .dark)
+                                .overlay {
+                                    if mode == .system {
+                                        miniature(dark: true).mask(Path { p in
+                                            p.move(to: CGPoint(x: 42, y: 0)); p.addLine(to: CGPoint(x: 72, y: 0))
+                                            p.addLine(to: CGPoint(x: 72, y: 42)); p.addLine(to: CGPoint(x: 30, y: 42)); p.closeSubpath()
+                                        })
+                                    }
+                                }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 8)
-                    }
-                    .id(phone.id)
+                        .frame(width: 96, height: 64)
+                        .padding(3)
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selection == mode ? Color.accentColor : .clear, lineWidth: 2.5) }
+                        Text(mode.title).font(.callout.weight(selection == mode ? .semibold : .regular))
+                    }.contentShape(Rectangle())
                 }
-                .frame(maxWidth: 720)
-                .padding(PhoneWindowLayout.detailPadding)
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("phone-settings-detail")
-            } else {
-                emptyPane
+                .buttonStyle(.plain)
+                .accessibilityLabel(mode.title)
+                .accessibilityAddTraits(selection == mode ? .isSelected : [])
             }
         }
+    }
+}
+
+private enum PhoneSettingsPage: String, Hashable {
+    case devices, mirror, apps, general, video, logs, about
+
+    var title: String {
+        switch self {
+        case .devices: return L("기기", "Devices")
+        case .mirror: return L("화면 미러링", "Screen mirroring")
+        case .apps: return L("프로젝션 앱", "Projection Apps")
+        case .general: return L("일반", "General")
+        case .video: return L("비디오", "Video")
+        case .logs: return PhoneLog.menuTitle
+        case .about: return L("정보", "About")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .devices: return "iphone"
+        case .mirror: return "rectangle.on.rectangle"
+        case .apps: return "square.stack.3d.up.fill"
+        case .general: return "slider.horizontal.3"
+        case .video: return "film"
+        case .logs: return "text.alignleft"
+        case .about: return "info.circle"
+        }
+    }
+}
+
+private final class PhoneSettingsNavigation: ObservableObject {
+    struct Location: Equatable {
+        var page: PhoneSettingsPage
+        var phoneID: UUID?
+    }
+
+    @Published private var index = 0
+    private var history: [Location]
+    var location: Location { history[index] }
+    var canGoBack: Bool { index > 0 }
+    var canGoForward: Bool { index + 1 < history.count }
+
+    init(phoneID: UUID?) { history = [Location(page: .devices, phoneID: phoneID)] }
+
+    func show(_ page: PhoneSettingsPage, phoneID: UUID? = nil) {
+        let next = Location(page: page, phoneID: phoneID ?? location.phoneID)
+        guard next != location else { return }
+        history.replaceSubrange((index + 1)..., with: [next])
+        index += 1
+    }
+
+    func back() { if canGoBack { index -= 1 } }
+    func forward() { if canGoForward { index += 1 } }
+
+    // Browsing a saved phone doesn't change the active connection. If a device was
+    // removed while this window was open, old history entries fall back safely.
+    static func preferredPhone(model: SettingsModel, store: PhoneStore) -> PhoneProfile? {
+        [model.requestedSelection, model.failedID, model.connectedID, store.activeID]
+            .compactMap { store.phone($0) }.first ?? store.phones.first
+    }
+
+    func selectedPhone(model: SettingsModel, store: PhoneStore) -> PhoneProfile? {
+        store.phone(location.phoneID) ?? Self.preferredPhone(model: model, store: store)
+    }
+}
+
+private struct DeviceAvatar: View {
+    static let image = Bundle.main.image(forResource: "interface-phone")
+    let height: CGFloat
+
+    var body: some View {
+        Group {
+            if let image = Self.image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "iphone").font(.system(size: height * 0.7, weight: .light))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: height * 0.54, height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct PhoneSettingsStatus: View {
+    let phone: PhoneProfile
+    let connected: Bool
+    let failed: Bool
+    var compact = false
+
+    private var text: String {
+        if connected {
+            return phone.transport == .usb ? L("USB 연결됨", "USB connected") : L("Wi-Fi 연결됨", "Wi-Fi connected")
+        }
+        return failed ? L("연결 실패", "Connection failed") : L("오프라인", "Offline")
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(connected ? Color.green : failed ? Color.orange : Color.secondary.opacity(0.5))
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            Text(text).lineLimit(1).minimumScaleFactor(compact ? 0.8 : 1)
+        }
+        .font(compact ? .caption : .callout)
+        .foregroundStyle(.secondary)
+    }
+}
+
+private struct PhoneSettingsSidebar: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject var store: PhoneStore
+    @ObservedObject var navigation: PhoneSettingsNavigation
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var selection: PhoneProfile? { navigation.selectedPhone(model: model, store: store) }
+    private var listSelection: Binding<PhoneSettingsPage?> {
+        Binding(get: { navigation.location.page == .devices ? nil : navigation.location.page },
+                set: { if let page = $0 { navigation.show(page, phoneID: selection?.id) } })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button { navigation.show(.devices, phoneID: selection?.id) } label: {
+                HStack(spacing: 10) {
+                    DeviceAvatar(height: 45)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(selection?.name ?? PhoneSettingsPage.devices.title)
+                            .font(.headline).lineLimit(1)
+                        if let phone = selection {
+                            PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
+                                                failed: model.failedID == phone.id, compact: true)
+                        } else {
+                            Text(L("저장된 기기 없음", "No saved devices"))
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(RoundedRectangle(cornerRadius: 13))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(navigation.location.page == .devices ? .isSelected : [])
+            .accessibilityIdentifier("paneo-settings-devices")
+            .help(PhoneSettingsPage.devices.title)
+            .modifier(DeviceSidebarSurface(reduceTransparency: reduceTransparency,
+                                            selected: navigation.location.page == .devices))
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+
+            List(selection: listSelection) {
+                Section(L("이 기기", "This Device")) {
+                    row(.mirror)
+                    row(.apps)
+                }
+                Section(L("앱", "Application")) {
+                    row(.general)
+                    row(.video)
+                    row(.logs)
+                    row(.about)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func row(_ page: PhoneSettingsPage) -> some View {
+        Label {
+            Text(page.title)
+        } icon: {
+            Group {
+                if let artwork = Bundle.main.image(forResource: "sidebar-\(page.rawValue)") {
+                    Image(nsImage: artwork).renderingMode(.original).resizable()
+                        .interpolation(.high).scaledToFit()
+                } else {
+                    Image(systemName: page.symbol)
+                }
+            }
+            .frame(width: 21, height: 21)
+            .accessibilityHidden(true)
+        }
+        .tag(page)
+    }
+}
+
+private struct DeviceSidebarSurface: ViewModifier {
+    let reduceTransparency: Bool
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(macOS 26, *), !reduceTransparency {
+            content.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 13))
+        } else {
+            fallback(content)
+        }
+#else
+        fallback(content)
+#endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background(selected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 13))
+            .overlay {
+                RoundedRectangle(cornerRadius: 13).strokeBorder(Color(nsColor: .separatorColor))
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct AddDeviceButtonStyle: ViewModifier {
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
+        }
+#else
+        content.buttonStyle(.borderedProminent)
+#endif
+    }
+}
+
+private struct PhoneSettingsView: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject var store: PhoneStore
+    @ObservedObject var navigation: PhoneSettingsNavigation
+    @AppStorage(PaneoAppearance.defaultsKey) private var appearance = PaneoAppearance.system
+    @State private var sheet: PhoneSettingsSheet?
+    @State private var removal: PhoneProfile?
+    @State private var launchAtLogin = AppInstall.loginItemEnabled
+    @State private var query = ""
+    @State private var probe = MenuLatencyProbe()
+    @State private var measurement: (target: LatencyTarget, ms: Int)?
+
+    private var selection: PhoneProfile? { navigation.selectedPhone(model: model, store: store) }
+    private var page: PhoneSettingsPage { navigation.location.page }
+
+    private struct LatencyTarget: Equatable {
+        let id: UUID
+        let generation: UUID
+        let address: String
+    }
+
+    private var latencyTarget: LatencyTarget? {
+        guard page == .devices, let phone = selection, model.connectedID == phone.id, phone.transport == .wireless,
+              let address = model.liveAddress, MenuLatencyProbe.endpoint(address) != nil else { return nil }
+        return LatencyTarget(id: phone.id, generation: model.connectionGeneration, address: address)
+    }
+
+    private var filteredPhones: [PhoneProfile] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return store.phones }
+        return store.phones.filter { $0.name.localizedStandardContains(term) || $0.model.localizedStandardContains(term) }
+    }
+
+    var body: some View {
+        ScrollView {
+            pageContent
+                .frame(maxWidth: 720, alignment: .leading)
+                .padding(PhoneWindowLayout.detailPadding)
+                .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .id(page)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear(perform: reconcileSelection)
-        .onChange(of: store.phones.map(\.id)) { _ in reconcileSelection() }
-        .onChange(of: model.requestedSelection) { _ in reconcileSelection() }
+        .accessibilityIdentifier("phone-settings-detail")
+        .onAppear {
+            takeRequestedSelection()
+            measureLatency(for: latencyTarget)
+        }
+        .onDisappear { probe.cancel(); measurement = nil }
+        .onChange(of: latencyTarget, perform: measureLatency)
+        .onChange(of: store.phones.map(\.id)) { _ in takeRequestedSelection() }
+        .onChange(of: model.requestedSelection) { _ in takeRequestedSelection() }
+        .onChange(of: model.devicesRequest) { _ in navigation.show(.devices, phoneID: selection?.id) }
+        .onChange(of: appearance) { _ in PaneoAppearance.applySaved() }
         .sheet(item: $sheet, content: sheetContent)
         .alert(L("휴대폰을 삭제할까요?", "Remove this phone?"), isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -156,133 +468,278 @@ private struct PhoneSettingsView: View {
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(L("저장된 휴대폰", "Saved Phones"))
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.secondary)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 16)
-                .padding(.top, 17)
-            List(selection: sidebarSelection) {
-                ForEach(store.phones) { phone in
-                    HStack(spacing: 9) {
-                        Image(systemName: "iphone")
-                            .font(.system(size: 18))
-                            .frame(width: 20)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(phone.name).font(.body.weight(.medium)).lineLimit(1)
-                            Text(statusText(phone.id)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        if model.connectedID == phone.id {
-                            Circle().fill(Color.green).frame(width: 7, height: 7).accessibilityHidden(true)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .tag(phone.id)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .accessibilityLabel(L("저장된 휴대폰", "Saved Phones"))
-
-            if model.working && !model.readingCatalog {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(L("연결하는 중…", "Connecting…")).foregroundStyle(.secondary)
-                }
-                .font(.callout)
-                .padding(.horizontal, 16)
-            }
-            Divider()
-            Toggle(L("로그인할 때 자동 실행", "Launch at login"), isOn: Binding(
-                get: { launchAtLogin },
-                set: { enabled in
-                    AppInstall.setLoginItem(enabled)
-                    launchAtLogin = AppInstall.loginItemEnabled
-                }
-            ))
-            .font(.callout)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            Button(action: model.add) {
-                Label(L("휴대폰 추가…", "Add Phone…"), systemImage: "plus")
-            }
-            .disabled(model.working)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+    @ViewBuilder private var pageContent: some View {
+        switch page {
+        case .devices: devicesPage
+        case .mirror:
+            if let phone = selection { mirrorSection(phone) } else { noDeviceSettings }
+        case .apps:
+            if let phone = selection { appsSection(phone) } else { noDeviceSettings }
+        case .general: generalPage
+        case .video: videoPage
+        case .logs: logsPage
+        case .about: aboutPage
         }
-        .frame(width: PhoneWindowLayout.sidebarWidth)
-        .background(.regularMaterial)
     }
 
-    private var emptyPane: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "iphone")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(L("저장된 휴대폰이 없어요", "No Saved Phones"))
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(L("휴대폰을 추가하면 미러링과 프로젝션 앱을 설정할 수 있어요.", "Add a phone to set up mirroring and projection apps."))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(L("휴대폰 추가…", "Add Phone…"), action: model.add)
-                .buttonStyle(.borderedProminent)
-                .disabled(model.working)
+    private var devicesPage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            deviceCard(selection)
+            if let phone = selection, model.failedID == phone.id { failureCard(phone) }
+            HStack(spacing: 8) {
+                addDeviceButton
+                Spacer()
+                if let phone = selection {
+                    if model.failedID != phone.id { connectionButton(phone) }
+                    phoneActions(phone)
+                }
+            }
+            HStack {
+                sectionTitle(L("저장된 기기", "Saved Devices"))
+                Spacer()
+                SettingsDeviceSearch(text: $query).frame(width: 200, height: 24)
+            }
+            .padding(.top, 4)
+            savedDevices
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func phoneHeader(_ phone: PhoneProfile) -> some View {
-        HStack(spacing: 14) {
-            PhoneWindowIcon(symbol: "iphone")
+    private var addDeviceButton: some View {
+        Button(action: model.add) {
+            Label(L("기기 추가", "Add Device"), systemImage: "plus")
+                .padding(.horizontal, 6)
+        }
+        .modifier(AddDeviceButtonStyle())
+        .disabled(model.working)
+    }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(phone.name).font(.title2.weight(.semibold)).lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 7) {
-                    if !phone.model.isEmpty, phone.model != phone.name {
-                        Text(phone.model).lineLimit(1)
-                        Text("·").accessibilityHidden(true)
+    private func deviceCard(_ phone: PhoneProfile?) -> some View {
+        let endpoint = latencyTarget.flatMap { MenuLatencyProbe.endpoint($0.address) }
+        let latency = measurement.flatMap { $0.target == latencyTarget ? $0.ms : nil }
+        return settingsCard {
+            VStack(spacing: 12) {
+                HStack(spacing: 13) {
+                    DeviceAvatar(height: 53)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(phone?.name ?? L("저장된 기기 없음", "No saved devices"))
+                            .font(.title2.weight(.semibold)).lineLimit(2)
+                        if let phone {
+                            PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
+                                                failed: model.failedID == phone.id)
+                        }
                     }
-                    Text(phone.transport == .usb ? L("USB", "USB") : L("무선", "Wireless")).fixedSize()
-                    Text("·").accessibilityHidden(true)
-                    Circle().fill(statusColor(phone.id)).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(statusText(phone.id)).fixedSize()
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-
-            connectionButton(phone)
-            Menu {
-                Button(L("휴대폰 이름 변경…", "Rename Phone…")) { sheet = .renamePhone(phone) }
-                if model.connectedID == phone.id {
-                    Button(L("다시 연결", "Reconnect")) { model.connect(phone.id) }.disabled(model.working)
-                }
-                Button(phone.transport == .usb ? L("USB 다시 설정…", "Set Up USB Again…") : L("다시 페어링…", "Pair Again…")) {
-                    model.repair(phone.id)
-                }.disabled(model.working)
+                .frame(maxWidth: .infinity)
                 Divider()
-                Button(L("휴대폰 삭제…", "Remove Phone…"), role: .destructive) { removal = phone }.disabled(model.working)
-            } label: {
-                Image(systemName: "ellipsis.circle")
+                HStack(spacing: 12) {
+                    metric(L("IP 주소", "IP Address"), value: endpoint?.host)
+                    Divider().frame(height: 25)
+                    metric(L("연결 포트", "Connection Port"), value: endpoint.map { String($0.port) })
+                    Divider().frame(height: 25)
+                    metric(L("네트워크 지연 시간", "Network Latency"),
+                           value: latency.map { L("{0} ms", "{0} ms", $0) })
+                    .help(L("현재 Wi-Fi 디버깅 포트의 TCP 연결 시간입니다.", "TCP connection time to the current Wi-Fi debugging port."))
+                }
             }
-            .menuIndicator(.hidden)
-            .accessibilityLabel(L("휴대폰 메뉴", "Phone Actions"))
-            .help(L("휴대폰 메뉴", "Phone Actions"))
+            .padding(14)
+        }
+    }
+
+    private func metric(_ title: String, value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value ?? "—").font(.body.monospacedDigit())
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var savedDevices: some View {
+        settingsCard {
+            if filteredPhones.isEmpty {
+                Text(store.phones.isEmpty
+                     ? L("기기를 추가하면 화면 미러링과 프로젝션 앱을 설정할 수 있어요.", "Add a device to set up screen mirroring and projection apps.")
+                     : L("일치하는 기기가 없어요.", "No matching devices."))
+                    .foregroundStyle(.secondary).padding(14)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(filteredPhones.enumerated()), id: \.element.id) { index, phone in
+                        if index > 0 { Divider().padding(.horizontal, 10) }
+                        savedDeviceRow(phone)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+            }
+        }
+    }
+
+    private func savedDeviceRow(_ phone: PhoneProfile) -> some View {
+        let selected = selection?.id == phone.id
+        let connected = model.connectedID == phone.id
+        return Button { navigation.show(.devices, phoneID: phone.id) } label: {
+            HStack(spacing: 12) {
+                DeviceAvatar(height: 35)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(phone.name).font(.body.weight(.medium)).lineLimit(1)
+                    PhoneSettingsStatus(phone: phone, connected: connected, failed: model.failedID == phone.id)
+                }
+                Spacer()
+                if connected {
+                    Text(L("현재 연결", "Current"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                }
+                if selected {
+                    Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func phoneActions(_ phone: PhoneProfile) -> some View {
+        Menu {
+            Button(L("휴대폰 이름 변경…", "Rename Phone…")) { sheet = .renamePhone(phone) }
+            if model.connectedID == phone.id {
+                Button(L("다시 연결", "Reconnect")) { model.connect(phone.id) }.disabled(model.working)
+            }
+            Button(phone.transport == .usb ? L("USB 다시 설정…", "Set Up USB Again…") : L("다시 페어링…", "Pair Again…")) {
+                model.repair(phone.id)
+            }.disabled(model.working)
+            Divider()
+            Button(L("휴대폰 삭제…", "Remove Phone…"), role: .destructive) { removal = phone }.disabled(model.working)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(L("휴대폰 메뉴", "Phone Actions"))
+        .help(L("휴대폰 메뉴", "Phone Actions"))
+    }
+
+    private var noDeviceSettings: some View {
+        settingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("이 설정을 사용하려면 기기를 추가하세요.", "Add a device to use these settings."))
+                    .foregroundStyle(.secondary)
+                addDeviceButton
+            }
+            .padding(14)
+        }
+    }
+
+    private var generalPage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("모양", "Appearance"))
+            settingsCard { AppearanceChoices(selection: $appearance).padding(14) }
+            sectionTitle(L("시동", "Startup")).padding(.top, 12)
+            settingsCard {
+                HStack {
+                    Text(L("로그인할 때 자동 실행", "Launch at login"))
+                    Spacer()
+                    Toggle(L("로그인할 때 자동 실행", "Launch at login"), isOn: Binding(
+                        get: { launchAtLogin },
+                        set: { enabled in
+                            AppInstall.setLoginItem(enabled)
+                            launchAtLogin = AppInstall.loginItemEnabled
+                        }
+                    ))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                .padding(.vertical, 9)
+                .padding(.horizontal, 14)
+            }
+            .onAppear { launchAtLogin = AppInstall.loginItemEnabled }
+        }
+    }
+
+    private var videoPage: some View {
+        settingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("비디오 품질은 기기별 화면 미러링 설정에서 변경할 수 있어요.",
+                       "Video quality is configured in each device’s Screen mirroring settings."))
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button(PhoneSettingsPage.mirror.title) { navigation.show(.mirror, phoneID: selection?.id) }
+                    Button(L("녹화 폴더 열기", "Open Recordings Folder")) {
+                        NSWorkspace.shared.open(home.appendingPathComponent("Movies", isDirectory: true))
+                    }
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private var logsPage: some View {
+        settingsCard {
+            VStack(spacing: 0) {
+                ForEach(Array(PhoneLog.allCases.enumerated()), id: \.offset) { index, entry in
+                    if index > 0 { Divider() }
+                    HStack {
+                        Text(entry.title)
+                        Spacer()
+                        if FileManager.default.isReadableFile(atPath: entry.url.path) {
+                            Button(L("열기", "Open")) {
+                                if entry == .app { model.diagnostics() }
+                                else { NSWorkspace.shared.open(entry.url) }
+                            }
+                        } else {
+                            Text("—").foregroundStyle(.secondary)
+                                .accessibilityLabel(L("사용할 수 없음", "Unavailable"))
+                        }
+                    }
+                    .padding(.vertical, 9)
+                }
+            }
+            .padding(.horizontal, 14)
+        }
+    }
+
+    private var aboutPage: some View {
+        settingsCard {
+            VStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().scaledToFit()
+                    .frame(width: 70, height: 70).accessibilityHidden(true)
+                Text(appName).font(.title2.weight(.semibold))
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text(L("버전 {0}", "Version {0}", version)).foregroundStyle(.secondary)
+                }
+                Link("GitHub", destination: URL(string: "https://github.com/0xlic/phone-plus")!)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(18)
+        }
+    }
+
+    private func measureLatency(for target: LatencyTarget?) {
+        probe.cancel()
+        measurement = nil
+        guard let target else { return }
+        // Only the visible current Wi-Fi device is probed once per endpoint.
+        probe.start(address: target.address) { ms in
+            if let ms { measurement = (target, ms) }
         }
     }
 
     @ViewBuilder private func connectionButton(_ phone: PhoneProfile) -> some View {
-        if model.connectedID == phone.id {
+        if model.connectingID == phone.id {
+            Button {} label: {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    Text(L("연결하는 중…", "Connecting…"))
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(true)
+        } else if model.connectedID == phone.id {
             Button(L("연결 끊기", "Disconnect"), action: model.disconnect)
                 .disabled(model.working)
         } else {
@@ -314,7 +771,6 @@ private struct PhoneSettingsView: View {
                         if model.needsRepair {
                             Button(L("다시 페어링…", "Pair Again…")) { model.repair(phone.id) }.disabled(model.working)
                         }
-                        Spacer(minLength: 0)
                         Button(L("진단 보기", "Diagnostics"), action: model.diagnostics)
                     }
                 }
@@ -325,6 +781,7 @@ private struct PhoneSettingsView: View {
 
     private func mirrorSection(_ phone: PhoneProfile) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("화면 및 오디오", "Picture and Audio"))
             settingsCard {
                 VStack(spacing: 0) {
                     HStack {
@@ -341,7 +798,12 @@ private struct PhoneSettingsView: View {
                     .padding(.vertical, 7)
                     Divider()
                     mirrorToggle(L("소리도 전송", "Forward audio"), phone, \.audio)
-                    Divider()
+                }
+                .padding(.horizontal, 12)
+            }
+            sectionTitle(L("미러링 동작", "Mirroring Behavior")).padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
                     mirrorToggle(L("창을 항상 위에", "Window always on top"), phone, \.alwaysOnTop)
                     Divider()
                     mirrorToggle(L("미러링 중 폰 화면 끄기", "Turn phone screen off"), phone, \.turnScreenOff)
@@ -440,26 +902,17 @@ private struct PhoneSettingsView: View {
         }
     }
 
-    private func reconcileSelection() {
-        let ids = Set(store.phones.map(\.id))
-        if let request = model.requestedSelection, ids.contains(request) {
-            selectedID = request
-            model.requestedSelection = nil
-            return
-        }
-        if let selectedID, ids.contains(selectedID) { return }
-        selectedID = Self.preferredPhone(in: store.phones, among: [model.failedID, model.connectedID, store.activeID])
-    }
-
-    private static func preferredPhone(in phones: [PhoneProfile], among preferred: [UUID?]) -> UUID? {
-        preferred.compactMap { $0 }.first { id in phones.contains { $0.id == id } } ?? phones.first?.id
+    private func takeRequestedSelection() {
+        guard let id = model.requestedSelection, store.phone(id) != nil else { return }
+        navigation.show(.devices, phoneID: id)
+        model.requestedSelection = nil
     }
 
     private func backFromFailure() {
         guard !model.working else { return }
         if let previous = model.previousID, previous != model.failedID,
            store.phones.contains(where: { $0.id == previous }) {
-            selectedID = previous
+            navigation.show(.devices, phoneID: previous)
             if model.connectedID != previous {
                 model.connect(previous)
                 return
@@ -476,16 +929,40 @@ private struct PhoneSettingsView: View {
         return L("연결", "Connect")
     }
 
-    private func statusText(_ id: UUID) -> String {
-        if model.connectedID == id { return L("연결됨", "Connected") }
-        if model.failedID == id { return L("연결 실패", "Connection failed") }
-        return L("연결 끊김", "Disconnected")
+}
+
+private struct SettingsDeviceSearch: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = L("기기 검색", "Search Devices")
+        field.setAccessibilityLabel(field.placeholderString)
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.searchChanged(_:))
+        return field
     }
 
-    private func statusColor(_ id: UUID) -> Color {
-        if model.connectedID == id { return .green }
-        if model.failedID == id { return .orange }
-        return .secondary
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        @objc func searchChanged(_ field: NSSearchField) {
+            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            if let field = obj.object as? NSSearchField { searchChanged(field) }
+        }
     }
 }
 
@@ -894,8 +1371,9 @@ private struct ProjectionAppPicker: View {
             }
         }
         .listStyle(.plain)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)).allowsHitTesting(false) }
+        .scrollContentBackground(.hidden)
+        .background(Color.primary.opacity(0.055))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func message(_ text: String) -> some View {
@@ -971,16 +1449,137 @@ final class PhoneUtilityWindow: NSWindow, NSWindowDelegate {
     }
 }
 
+private final class PhoneSettingsSplitController: NSSplitViewController, NSToolbarDelegate {
+    private static let brand = NSToolbarItem.Identifier("PaneoSettings.Brand")
+    private static let navigationItem = NSToolbarItem.Identifier("PaneoSettings.Navigation")
+    private static let pageTitle = NSToolbarItem.Identifier("PaneoSettings.PageTitle")
+
+    let navigation: PhoneSettingsNavigation
+    private var navigationObserver: AnyCancellable?
+    private weak var historyControl: NSSegmentedControl?
+    private weak var titleField: NSTextField?
+
+    init(model: SettingsModel) {
+        let store = model.store
+        navigation = PhoneSettingsNavigation(phoneID: PhoneSettingsNavigation.preferredPhone(model: model, store: store)?.id)
+        super.init(nibName: nil, bundle: nil)
+        splitView.isVertical = true
+        splitView.dividerStyle = .thin
+
+        let sidebarHost = NSHostingController(rootView:
+            PhoneSettingsSidebar(model: model, store: store, navigation: navigation))
+        sidebarHost.sizingOptions = []
+        let sidebar = NSSplitViewItem(sidebarWithViewController: sidebarHost)
+        sidebar.minimumThickness = PhoneWindowLayout.sidebarWidth
+        sidebar.maximumThickness = 270
+        sidebar.preferredThicknessFraction = 0.24
+        sidebar.holdingPriority = .defaultHigh
+        sidebar.canCollapse = false
+        addSplitViewItem(sidebar)
+
+        let detailHost = NSHostingController(rootView:
+            PhoneSettingsView(model: model, store: store, navigation: navigation))
+        detailHost.sizingOptions = []
+        let detail = NSSplitViewItem(viewController: detailHost)
+        detail.minimumThickness = 500
+        addSplitViewItem(detail)
+
+        navigationObserver = navigation.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateToolbar() }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("PhoneSettingsSplitController is programmatic") }
+
+    func attachToolbar(to window: NSWindow) {
+        let toolbar = NSToolbar(identifier: "PaneoSettings")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+    }
+
+    private var toolbarItems: [NSToolbarItem.Identifier] {
+        [Self.brand, .sidebarTrackingSeparator, Self.navigationItem, Self.pageTitle, .flexibleSpace]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarItems }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarItems }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        switch identifier {
+        case Self.brand:
+            // A native title label rather than a toolbar control group: the
+            // brand has no action and must not acquire a glass button bezel.
+            let brand = NSTextField(labelWithString: appName)
+            brand.font = .systemFont(ofSize: 14, weight: .semibold)
+            brand.setAccessibilityLabel(appName)
+            item.isBordered = false
+            item.view = brand
+            item.label = appName
+        case .sidebarTrackingSeparator:
+            return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: splitView, dividerIndex: 0)
+        case Self.navigationItem:
+            let back = L("뒤로", "Go Back")
+            let forward = L("앞으로", "Go Forward")
+            let images = [("chevron.backward", back), ("chevron.forward", forward)].map { symbol, label in
+                NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+            }
+            let control = NSSegmentedControl(images: images, trackingMode: .momentary, target: self, action: #selector(navigate))
+            control.segmentStyle = .automatic
+            control.setWidth(28, forSegment: 0)
+            control.setWidth(28, forSegment: 1)
+            control.setToolTip(back, forSegment: 0)
+            control.setToolTip(forward, forSegment: 1)
+            item.view = control
+            historyControl = control
+        case Self.pageTitle:
+            let field = NSTextField(labelWithString: navigation.location.page.title)
+            field.font = .systemFont(ofSize: 15, weight: .semibold)
+            let titleWidth = [.devices, .mirror, .apps, .general, .video, .logs, .about].map { (page: PhoneSettingsPage) in
+                (page.title as NSString).size(withAttributes: [.font: field.font as Any]).width
+            }.max() ?? 0
+            field.widthAnchor.constraint(equalToConstant: ceil(titleWidth) + 6).isActive = true
+            item.view = field
+            titleField = field
+        default: return nil
+        }
+        item.visibilityPriority = .high
+        updateToolbar()
+        return item
+    }
+
+    private func updateToolbar() {
+        historyControl?.setEnabled(navigation.canGoBack, forSegment: 0)
+        historyControl?.setEnabled(navigation.canGoForward, forSegment: 1)
+        titleField?.stringValue = navigation.location.page.title
+    }
+
+    @objc private func navigate(_ sender: NSSegmentedControl) {
+        if sender.selectedSegment == 0 { navigation.back() }
+        if sender.selectedSegment == 1 { navigation.forward() }
+    }
+}
+
 func makePhoneSettingsWindow(model: SettingsModel, onClose: @escaping () -> Void) -> NSWindow {
-    let window = PhoneUtilityWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 590),
-                                     styleMask: [.titled, .closable, .miniaturizable, .resizable],
+    let initialSize = NSSize(width: 880, height: 590)
+    let window = PhoneUtilityWindow(contentRect: NSRect(origin: .zero, size: initialSize),
+                                     styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                      backing: .buffered, defer: false)
     window.title = appName + L(" 설정", " Settings")
+    window.titleVisibility = .hidden
+    window.toolbarStyle = .unified
     window.isReleasedWhenClosed = false
     window.onClose = onClose
     window.delegate = window
-    window.contentView = NSHostingView(rootView: PhoneSettingsView(model: model, store: model.store))
-    window.contentMinSize = NSSize(width: 700, height: 460)
+    let split = PhoneSettingsSplitController(model: model)
+    window.contentViewController = split
+    split.attachToolbar(to: window)
+    window.contentMinSize = NSSize(width: 735, height: 465)
+    window.setContentSize(initialSize)
+    split.splitView.setPosition(PhoneWindowLayout.sidebarWidth, ofDividerAt: 0)
     window.center()
     return window
 }
