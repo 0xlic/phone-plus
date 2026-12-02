@@ -31,6 +31,9 @@ private final class Launcher: NSObject, NSApplicationDelegate {
             // handler for the scheme. Launch Services can deliver to a running
             // instance or start the app and deliver the URL as it opens.
             let configuration = NSWorkspace.OpenConfiguration()
+            // Deliver the request without bringing the settings window forward.
+            // The projection window takes focus when it is ready.
+            configuration.activates = false
             configuration.createsNewApplicationInstance = false
             configuration.promptsUserIfNeeded = false
             workspace.open([url], withApplicationAt: host, configuration: configuration) { _, error in

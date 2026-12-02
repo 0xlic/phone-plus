@@ -1278,7 +1278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let profile = store.phone(id), request.profileID == nil || profile.apps.contains(where: { $0.package == request.package }) else {
                 if request.profileID != nil {
                     appLaunchFailed(request.package, L("이 바로가기의 휴대폰이나 앱이 Phone Plus에서 삭제됐어요.", "This shortcut’s phone or app was removed from Phone Plus."))
-                } else { showPhoneSettings() }
+                } else {
+                    appLaunchFailed(request.package, L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect."))
+                }
                 continue
             }
             let target = ScreenMirror.Target.app(request.package)
