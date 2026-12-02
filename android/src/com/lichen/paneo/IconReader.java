@@ -1,4 +1,4 @@
-package com.lichen.phoneplus;
+package com.lichen.paneo;
 
 import android.content.ComponentName;
 import android.content.Context;

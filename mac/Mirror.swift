@@ -32,10 +32,10 @@ struct AndroidAppLaunch: Equatable {
     let profileID: UUID?
 
     static func parse(_ url: URL) -> Self? {
-        // Accept the legacy package-only route and the profile-bound route.
-        let prefix = "phoneplus://launch?package="
+        // Old shortcuts still open phoneplus://; new shortcuts use paneo://.
         let raw = url.absoluteString
-        guard raw.hasPrefix(prefix) else { return nil }
+        guard let prefix = ["paneo://launch?package=", "phoneplus://launch?package="].first(where: { raw.hasPrefix($0) })
+        else { return nil }
         let fields = raw.dropFirst(prefix.count).components(separatedBy: "&profile=")
         guard fields.count <= 2, isValidPackage(fields[0]) else { return nil }
         if fields.count == 1 { return Self(package: fields[0], profileID: nil) }
@@ -123,7 +123,7 @@ final class ScreenMirror {
     /// the size is visible while the window is still running, without wrapping or changing its PID.
     private final class ProcessOutput {
         let writer: FileHandle
-        private let queue = DispatchQueue(label: "phone-plus.scrcpy-output")
+        private let queue = DispatchQueue(label: "paneo.scrcpy-output")
         private let source: DispatchSourceRead
         private let descriptor: Int32
         private let receive: (String) -> Void
@@ -325,7 +325,7 @@ final class ScreenMirror {
 
     private static func prepareIconDirectory(from iconURL: URL, option: IconOption?, target: Target) -> URL? {
         guard let icon = try? Data(contentsOf: iconURL) else { return nil }
-        // Android icons need the shortcut mask and Dock grid. Phone Plus already has both.
+        // Android icons need the shortcut mask and Dock grid. Paneo already has both.
         let isScreen = target == .screen
         let iconData = isScreen ? icon : AndroidAppIcons.roundedForMac(icon)
         guard let source = CGImageSourceCreateWithData(iconData as CFData, nil) else { return nil }
@@ -368,7 +368,7 @@ final class ScreenMirror {
         guard CGImageDestinationFinalize(destination) else { return nil }
 
         let files = FileManager.default
-        let directory = files.temporaryDirectory.appendingPathComponent("phone-plus-mirror-icon-\(UUID())", isDirectory: true)
+        let directory = files.temporaryDirectory.appendingPathComponent("paneo-mirror-icon-\(UUID())", isDirectory: true)
         do {
             try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch { return nil }

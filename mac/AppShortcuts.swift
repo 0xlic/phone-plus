@@ -2,8 +2,9 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Per-profile launchers managed by Phone Plus, separate from the native installer’s package-only apps.
+/// Per-profile launchers managed by Paneo, separate from the native installer’s package-only apps.
 enum AppShortcuts {
+    /// Keep the existing flat directory so the rename does not orphan shortcuts.
     static var defaultDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications", isDirectory: true)
@@ -11,7 +12,7 @@ enum AppShortcuts {
     }
 
     static var defaultLauncherURL: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/phone-plus-native-launcher")
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(executable)")
     }
 
     static var defaultIconURL: URL? { Bundle.main.url(forResource: "AppIcon", withExtension: "icns") }
@@ -44,14 +45,14 @@ enum AppShortcuts {
             // codesign can also sign non-native files; reject an accidental script or empty helper.
             switch Array(launcher.prefix(4)) {
             case [0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf]: break
-            default: throw Failure("The Phone Plus app shortcut helper is not a Mach-O executable.")
+            default: throw Failure("The Paneo app shortcut helper is not a Mach-O executable.")
             }
             let existingIcon = try installed.flatMap { try installedIcon(at: parent, $0) }
             // Normalize raw cached artwork, or migrate the installed copy if the cache is gone.
             let icon = (iconURL.flatMap(readIcon) ?? existingIcon).map(AndroidAppIcons.roundedForMac)
                 ?? fallbackIconURL.flatMap(readIcon)
             let launcherHash = digest(launcher), iconHash = icon.map(digest) ?? ""
-            if let installed, installed.name == name, installed.launcherHash == launcherHash,
+            if let installed, installed.name == name, installed.executable == executable, installed.launcherHash == launcherHash,
                installed.iconHash == iconHash, existingIcon == icon {
                 try relocate(mapping, installed, to: filename, in: directory, parent: parent)
                 return target
@@ -150,6 +151,7 @@ enum AppShortcuts {
         let filename: String
         let identity: Identity
         let name: String?
+        let executable: String
         let launcherHash: String?
         let iconHash: String?
         let hasIcon: Bool
@@ -161,7 +163,8 @@ enum AppShortcuts {
     private static let packageKey = "PhonePlusAndroidPackage"
     private static let launcherHashKey = "PhonePlusMappingLauncherSHA256"
     private static let iconHashKey = "PhonePlusMappingIconSHA256"
-    private static let executable = "phone-plus-native-launcher"
+    private static let executable = "paneo-native-launcher"
+    private static let legacyExecutable = "phone-plus-native-launcher"
     private static let fm = FileManager.default
     private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
 
@@ -190,7 +193,7 @@ enum AppShortcuts {
     }
 
     private static func conflict(_ name: String) -> Failure {
-        Failure("Refusing to change \(name): it does not match this Phone Plus app shortcut.")
+        Failure("Refusing to change \(name): it does not match this Paneo app shortcut.")
     }
 
     private static func recoveryError(_ stage: URL, _ item: String) -> Failure {
@@ -233,11 +236,13 @@ enum AppShortcuts {
               let p = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               p[markerKey] as? String == markerValue, p[profileKey] as? String == mapping.profile,
               p[packageKey] as? String == mapping.package, p["CFBundleIdentifier"] as? String == mapping.bundleID,
-              p["CFBundlePackageType"] as? String == "APPL", p["CFBundleExecutable"] as? String == executable else {
+              p["CFBundlePackageType"] as? String == "APPL",
+              let bundleExecutable = p["CFBundleExecutable"] as? String,
+              bundleExecutable == executable || bundleExecutable == legacyExecutable else {
             return nil
         }
         return Installed(filename: filename, identity: identity, name: p["CFBundleDisplayName"] as? String,
-                         launcherHash: p[launcherHashKey] as? String, iconHash: p[iconHashKey] as? String,
+                         executable: bundleExecutable, launcherHash: p[launcherHashKey] as? String, iconHash: p[iconHashKey] as? String,
                          hasIcon: p["CFBundleIconFile"] as? String == "AppIcon.icns")
     }
 
@@ -264,7 +269,7 @@ enum AppShortcuts {
             }
             guard let name, name.lowercased().hasSuffix(".app"),
                   let bundle = try ownedBundle(mapping, at: parent, name) else { continue }
-            guard installed == nil else { throw Failure("Multiple app shortcuts match this Phone Plus mapping.") }
+            guard installed == nil else { throw Failure("Multiple app shortcuts match this Paneo mapping.") }
             installed = bundle
         }
     }
@@ -362,13 +367,13 @@ enum AppShortcuts {
         let parent = open(directory.path, directoryFlags)
         guard parent >= 0 else { throw posix("Could not open app shortcuts folder \(directory.path)") }
         defer { close(parent) }
-        // Directory flock serializes cooperating Phone Plus processes without leaving lockfiles.
+        // Directory flock serializes cooperating Paneo processes without leaving lockfiles.
         guard flock(parent, LOCK_EX) == 0 else { throw posix("Could not lock app shortcuts folder") }
         return try body(directory, parent)
     }
 
     private static func withStage(in directory: URL, parent: Int32, _ body: (URL, Int32, inout Bool) throws -> Void) throws {
-        var template = Array(directory.appendingPathComponent(".phone-plus-mapping.XXXXXX").path.utf8CString)
+        var template = Array(directory.appendingPathComponent(".paneo-mapping.XXXXXX").path.utf8CString)
         guard mkdtemp(&template) != nil else { throw posix("Could not stage app shortcut") }
         let stage = URL(fileURLWithPath: String(cString: template), isDirectory: true)
         let filename = stage.lastPathComponent

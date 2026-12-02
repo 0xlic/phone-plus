@@ -2,15 +2,15 @@
 # Exercise packaging and explicit installation without touching /Applications or ADB.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/dist/Phone Plus.app"
+APP="$ROOT/dist/Paneo.app"
 HELPERS="$APP/Contents/Helpers"
-INSTALLER="$HELPERS/phone-plus-native-installer"
+INSTALLER="$HELPERS/paneo-native-installer"
 PB=/usr/libexec/PlistBuddy
 PKG=com.example.android
 NAME='示例应用 & 测试'
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/phone-plus-launcher-test.XXXXXXXX")"
-trap 'if [[ "$TMP" == /*/phone-plus-launcher-test.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
-DIR="$TMP/Phone Plus"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/paneo-launcher-test.XXXXXXXX")"
+trap 'if [[ "$TMP" == /*/paneo-launcher-test.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
+DIR="$TMP/Paneo"
 LAUNCHER="$DIR/$NAME.app"
 PLIST="$LAUNCHER/Contents/Info.plist"
 
@@ -21,9 +21,11 @@ expect_failure() {
     fi
 }
 
-[[ "$("$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$APP/Contents/Info.plist")" == phoneplus ]]
+schemes="$("$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes' "$APP/Contents/Info.plist")"
+printf '%s\n' "$schemes" | grep -Eq '^[[:space:]]+paneo$'
+printf '%s\n' "$schemes" | grep -Eq '^[[:space:]]+phoneplus$'
 codesign --verify --deep --strict "$APP"
-for executable in "$APP/Contents/MacOS/phone-plus" "$INSTALLER" "$HELPERS/phone-plus-native-launcher"; do
+for executable in "$APP/Contents/MacOS/paneo" "$INSTALLER" "$HELPERS/paneo-native-launcher"; do
     lipo "$executable" -verify_arch arm64 x86_64
 done
 
@@ -35,6 +37,7 @@ plutil -lint "$PLIST"
 [[ "$("$PB" -c 'Print :CFBundleDisplayName' "$PLIST")" == "$NAME" ]]
 [[ "$("$PB" -c 'Print :PhonePlusAndroidPackage' "$PLIST")" == "$PKG" ]]
 launcher_exec="$("$PB" -c 'Print :CFBundleExecutable' "$PLIST")"
+[[ "$launcher_exec" == paneo-native-launcher ]]
 icon_file="$("$PB" -c 'Print :CFBundleIconFile' "$PLIST")"
 [[ "$icon_file" == *.icns ]] || icon_file="$icon_file.icns"
 [[ -s "$LAUNCHER/Contents/Resources/$icon_file" ]]
@@ -70,5 +73,5 @@ awk '/^\/\/ MARK: - Executable entry point$/ { exit } { print }' "$ROOT/mac/main
 swiftc -swift-version 5 -parse-as-library "$TMP/AppController.swift" \
     "$ROOT/mac/"{AndroidAppIcons,AppShortcuts,Mirror,Panel,Permission,PhoneSettings,Phones,ProjectionResetButton,ScreenWindowSize,Setup,Update}.swift \
     "$ROOT/mac/Tests/AppShortcutsTests.swift" -o "$TMP/test-mappings"
-"$TMP/test-mappings" "$HELPERS/phone-plus-native-launcher" "$APP/Contents/Resources/AppIcon.icns"
+"$TMP/test-mappings" "$HELPERS/paneo-native-launcher" "$APP/Contents/Resources/AppIcon.icns"
 echo 'Native launcher packaging and installation checks passed.'

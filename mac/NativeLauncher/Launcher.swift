@@ -4,6 +4,7 @@ import Darwin
 // This helper is copied into each generated .app. The package comes from that
 // bundle's Info.plist, not from command-line arguments or a shell command.
 private let hostBundleID = "io.github.0xlic.phone-plus"
+private let launchScheme = "paneo"
 
 private enum LaunchError: LocalizedError {
     case invalidPackage, hostUnavailable
@@ -11,9 +12,9 @@ private enum LaunchError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidPackage:
-            return "This launcher has an invalid Android package. Reinstall its icon with the Phone Plus installer."
+            return "This launcher has an invalid Android package. Reinstall its icon with the Paneo installer."
         case .hostUnavailable:
-            return "macOS could not find a Phone Plus installation that can open Android icons. Install or update Phone Plus, open it once, and try this icon again."
+            return "macOS could not find a Paneo installation that can open Android icons. Install or update Paneo, open it once, and try this icon again."
         }
     }
 }
@@ -27,7 +28,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
                 throw LaunchError.hostUnavailable
             }
 
-            // Target Phone Plus explicitly instead of trusting the default
+            // Target Paneo explicitly instead of trusting the default
             // handler for the scheme. Launch Services can deliver to a running
             // instance or start the app and deliver the URL as it opens.
             let configuration = NSWorkspace.OpenConfiguration()
@@ -57,13 +58,15 @@ private final class Launcher: NSObject, NSApplicationDelegate {
                 return false
             }
             return types.contains {
-                ($0["CFBundleURLSchemes"] as? [String])?.contains("phoneplus") == true
+                ($0["CFBundleURLSchemes"] as? [String])?.contains {
+                    $0.lowercased() == launchScheme
+                } == true
             }
         }
 
         // Prefer the installed copy over a running build from dist/ or another
         // checkout. An older installed copy without the URL route cannot help.
-        let installed = URL(fileURLWithPath: "/Applications/Phone Plus.app", isDirectory: true)
+        let installed = URL(fileURLWithPath: "/Applications/Paneo.app", isDirectory: true)
         if acceptsLaunchURL(installed) { return installed }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: hostBundleID)
             .filter({ !$0.isTerminated }).compactMap(\.bundleURL).first(where: acceptsLaunchURL) {
@@ -82,7 +85,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
             throw LaunchError.invalidPackage
         }
         var components = URLComponents()
-        components.scheme = "phoneplus"
+        components.scheme = launchScheme
         components.host = "launch"
         var items = [URLQueryItem(name: "package", value: package)]
         if let value = Bundle.main.object(forInfoDictionaryKey: "PhonePlusProfileID") {
@@ -97,7 +100,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
 
     private func showFailure(_ error: Error) {
         let detail = error.localizedDescription
-        fputs("Phone Plus launcher: \(detail)\n", stderr)
+        fputs("Paneo launcher: \(detail)\n", stderr)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Could not open the Android app"

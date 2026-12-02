@@ -1,20 +1,21 @@
 #!/bin/bash
-# "Phone Plus.app"(메뉴 막대 앱)을 dist/ 에 만든다. 사용: ./mac/build_app.sh
+# "Paneo.app"(메뉴 막대 앱)을 dist/ 에 만든다. 사용: ./mac/build_app.sh
 # 서명: Developer ID가 있으면 그것으로(알림·권한이 다시 빌드해도 유지), 없으면 ad-hoc.
 #       다른 인증서를 쓰려면 SIGN_ID="..." ./mac/build_app.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-NAME="Phone Plus"
-EXECUTABLE="phone-plus"
+NAME="Paneo"
+EXECUTABLE="paneo"
 APP="$ROOT/dist/$NAME.app"
+# Preserve the bundle identity across the rename (preferences, permissions and existing launchers).
 BUNDLE_ID="io.github.0xlic.phone-plus"
 
 rm -rf "$APP"
 HELPERS="$APP/Contents/Helpers"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$HELPERS"
 # Universal (Apple silicon + Intel)
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/phone-plus-build.XXXXXXXX")"
-trap 'if [[ "$TMP" == /*/phone-plus-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/paneo-build.XXXXXXXX")"
+trap 'if [[ "$TMP" == /*/paneo-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
         "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/ScreenWindowSize.swift" "$ROOT/mac/ProjectionResetButton.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" "$ROOT/mac/Phones.swift" "$ROOT/mac/PhoneSettings.swift" "$ROOT/mac/AppShortcuts.swift" "$ROOT/mac/AndroidAppIcons.swift" -o "$TMP/$arch"
@@ -24,8 +25,8 @@ for arch in arm64 x86_64; do
         "$ROOT/mac/NativeLauncher/Launcher.swift" -o "$TMP/launcher-$arch"
 done
 lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE"
-lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/phone-plus-native-installer"
-lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/phone-plus-native-launcher"
+lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/paneo-native-installer"
+lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/paneo-native-launcher"
 cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
 cp "$ROOT"/assets/sidebar-icons/sidebar-*.png "$APP/Contents/Resources/"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
@@ -51,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
         <dict>
             <key>CFBundleTypeRole</key><string>Viewer</string>
             <key>CFBundleURLName</key><string>$BUNDLE_ID.android-launch</string>
-            <key>CFBundleURLSchemes</key><array><string>phoneplus</string></array>
+            <key>CFBundleURLSchemes</key><array><string>paneo</string><string>phoneplus</string></array>
         </dict>
     </array>
     <key>UTExportedTypeDeclarations</key>
@@ -89,14 +90,14 @@ done
 
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')}"
 if [ -n "$SIGN_ID" ]; then
-    for helper in "$HELPERS/phone-plus-native-installer" "$HELPERS/phone-plus-native-launcher"; do
+    for helper in "$HELPERS/paneo-native-installer" "$HELPERS/paneo-native-launcher"; do
         codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
     done
     codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP" 2>/dev/null \
         || codesign --force --options runtime --sign "$SIGN_ID" "$APP"
     echo "서명: $SIGN_ID"
 else
-    for helper in "$HELPERS/phone-plus-native-installer" "$HELPERS/phone-plus-native-launcher"; do
+    for helper in "$HELPERS/paneo-native-installer" "$HELPERS/paneo-native-launcher"; do
         codesign --force -s - "$helper"
     done
     codesign --force -s - --identifier "$BUNDLE_ID" "$APP"
@@ -122,10 +123,12 @@ fi
 # 빌드 폴더의 앱은 지운다: 그 자리에 앱 파일이 남아 있으면 시스템 설정 › 로컬 네트워크 목록에 같은 앱이 하나 더 보인다 (TROUBLESHOOTING)
 if [ -n "$INSTALL" ]; then
     DEST="/Applications/$NAME.app"
-    if [ -e "/Applications/phone-plus.app" ]; then
-        echo "Quit and move the old /Applications/phone-plus.app to Trash in Finder before installing Phone Plus." >&2
-        exit 1
-    fi
+    for legacy in "/Applications/Phone Plus.app" "/Applications/phone-plus.app"; do
+        if [ -e "$legacy" ]; then
+            echo "Quit and move the old $legacy to Trash in Finder before installing Paneo." >&2
+            exit 1
+        fi
+    done
     osascript -e "quit app id \"$BUNDLE_ID\"" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$DEST/Contents/MacOS/" >/dev/null || break; sleep 0.5; done
     rm -rf "$DEST" && ditto "$APP" "$DEST" && rm -rf "$APP"

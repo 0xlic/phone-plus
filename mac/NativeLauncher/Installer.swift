@@ -4,19 +4,20 @@ import Darwin
 import Foundation
 import ImageIO
 
-private let defaultDirectory = "/Applications/Phone Plus"
-private let launcherExecutable = "phone-plus-native-launcher"
+private let defaultDirectory = "/Applications/Paneo"
+private let launcherExecutable = "paneo-native-launcher"
+private let legacyLauncherExecutable = "phone-plus-native-launcher"
 private let ownershipKey = "PhonePlusNativeLauncherFormat"
 private let ownershipValue = "io.github.0xlic.phone-plus.native-launcher.v1"
 private let packageKey = "PhonePlusAndroidPackage"
 
 private let usage = """
 Usage:
-  phone-plus-native-installer install --package PACKAGE --name NAME --icon PNG_OR_ICNS [--directory DIR]
-  phone-plus-native-installer remove  --package PACKAGE --name NAME [--directory DIR]
+  paneo-native-installer install --package PACKAGE --name NAME --icon PNG_OR_ICNS [--directory DIR]
+  paneo-native-installer remove  --package PACKAGE --name NAME [--directory DIR]
 
 Install or update DIR/NAME.app, or remove it if it was generated for PACKAGE.
-DIR defaults to /Applications/Phone Plus. No phone connection is needed.
+DIR defaults to /Applications/Paneo. No phone connection is needed.
 """
 
 private struct InstallerError: LocalizedError {
@@ -122,7 +123,7 @@ private func isType(_ info: stat, _ type: mode_t) -> Bool {
 // plist level. The marker, Android package and macOS bundle ID must all agree.
 private func managedBundle(_ options: Options, parent: Int32, filename: String, path: String) throws -> Identity? {
     guard let info = try status(at: parent, filename) else { return nil }
-    let conflict = InstallerError("Refusing to change \(path): it is not a Phone Plus launcher for \(options.package).")
+    let conflict = InstallerError("Refusing to change \(path): it is not a Paneo launcher for \(options.package).")
     guard isType(info, S_IFDIR) else { throw conflict }
     let bundle = openat(parent, filename, directoryFlags)
     guard bundle >= 0 else { throw conflict }
@@ -144,7 +145,8 @@ private func managedBundle(_ options: Options, parent: Int32, filename: String, 
           dict[ownershipKey] as? String == ownershipValue,
           dict[packageKey] as? String == options.package,
           dict["CFBundleIdentifier"] as? String == options.bundleIdentifier,
-          dict["CFBundleExecutable"] as? String == launcherExecutable,
+          let executable = dict["CFBundleExecutable"] as? String,
+           executable == launcherExecutable || executable == legacyLauncherExecutable,
           dict["CFBundlePackageType"] as? String == "APPL" else { throw conflict }
     return Identity(info)
 }
@@ -281,7 +283,7 @@ private func apply(_ options: Options) throws -> String {
     let old = try managedBundle(options, parent: parent, filename: options.filename, path: target.path)
     if options.action == .remove && old == nil { return "Not installed: \(target.path)" }
 
-    var template = Array(directory.appendingPathComponent(".phone-plus-native.XXXXXX").path.utf8CString)
+    var template = Array(directory.appendingPathComponent(".paneo-native.XXXXXX").path.utf8CString)
     guard mkdtemp(&template) != nil else { throw posixError("Cannot stage changes in \(directory.path)") }
     let stage = URL(fileURLWithPath: String(cString: template), isDirectory: true)
     var preserveStage = false
@@ -331,7 +333,7 @@ if arguments.isEmpty || arguments == ["--help"] || arguments == ["install", "--h
 } else {
     do { print(try apply(Options(arguments))) }
     catch {
-        fputs("Phone Plus installer: \(error.localizedDescription)\n", stderr)
+        fputs("Paneo installer: \(error.localizedDescription)\n", stderr)
         exit(EXIT_FAILURE)
     }
 }

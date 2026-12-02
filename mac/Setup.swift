@@ -20,12 +20,14 @@ extension Color {
 
 enum AppInstall {
     private enum InstallError: LocalizedError {
-        case legacyBundlePresent
+        case legacyBundlePresent(String)
 
         var errorDescription: String? {
-            L("이전 버전을 종료하고 Finder에서 {0}을 휴지통으로 옮긴 다음 다시 시도하세요. 설정과 페어링은 유지됩니다.",
-              "Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept.",
-              "phone-plus.app")
+            switch self {
+            case .legacyBundlePresent(let name):
+                return L("이전 버전을 종료하고 Finder에서 {0}을 휴지통으로 옮긴 다음 다시 시도하세요. 설정과 페어링은 유지됩니다.",
+                         "Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept.", name)
+            }
         }
     }
 
@@ -55,8 +57,8 @@ enum AppInstall {
     /// 응용 프로그램 폴더로 복사한 뒤 그쪽을 실행하고 지금 앱은 끝낸다
     static func moveToApplicationsAndRelaunch() throws {
         let fm = FileManager.default
-        if fm.fileExists(atPath: "/Applications/phone-plus.app") {
-            throw InstallError.legacyBundlePresent
+        for name in ["Phone Plus.app", "phone-plus.app"] where fm.fileExists(atPath: "/Applications/\(name)") {
+            throw InstallError.legacyBundlePresent(name)
         }
         if fm.fileExists(atPath: applicationsAppURL.path) { try fm.removeItem(at: applicationsAppURL) }
         try fm.copyItem(at: Bundle.main.bundleURL, to: applicationsAppURL)
@@ -108,7 +110,7 @@ final class PairModel: ObservableObject {
     @Published var addr = ""
     @Published var code = ""
     let reviver: Reviver
-    let name = "adbreconnect-" + PairModel.random(6)
+    let name = "paneo-" + PairModel.random(6)
     let password = PairModel.random(10)
     let qr: NSImage
     var onPaired: (Device, String?) -> Void = { _, _ in }
@@ -116,7 +118,7 @@ final class PairModel: ObservableObject {
 
     // Keep ADB operations serial even across wizard close/reopen. The session token is
     // shared with that worker; timer, UI state and callback delivery belong to the main queue.
-    private static let worker = DispatchQueue(label: "phone-plus.pair", qos: .userInitiated)
+    private static let worker = DispatchQueue(label: "paneo.pair", qos: .userInitiated)
     private let sessionLock = NSLock()
     private var session: UUID?
     private var qrTimer: Timer?

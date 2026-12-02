@@ -6,7 +6,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // Compile with the same sources as PhoneProfiles.swift, replacing that test with this one.
-// Run with the built phone-plus-native-launcher and an .icns file as the two arguments.
+// Run with the built paneo-native-launcher and an .icns file as the two arguments.
 @main
 struct AppShortcutsTests {
     static func main() throws {
@@ -16,10 +16,10 @@ struct AppShortcutsTests {
         let helper = URL(fileURLWithPath: CommandLine.arguments[1])
         let icon = URL(fileURLWithPath: CommandLine.arguments[2])
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("phone-plus-shortcuts-test-\(UUID())", isDirectory: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("paneo-shortcuts-test-\(UUID())", isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
-        let directory = root.appendingPathComponent("Phone Plus", isDirectory: true)
+        let directory = root.appendingPathComponent("Paneo", isDirectory: true)
         let profile = UUID(), otherProfile = UUID(), package = "com.example.Test_App"
         let sourceIcon = try Data(contentsOf: icon)
         let missingIcon = root.appendingPathComponent("missing.icns")
@@ -59,7 +59,8 @@ struct AppShortcutsTests {
         precondition(firstInfo["PhonePlusProfileID"] as? String == profile.uuidString.lowercased())
         precondition(firstInfo["PhonePlusAndroidPackage"] as? String == package)
         precondition(firstInfo["CFBundleURLTypes"] == nil && firstInfo["LSUIElement"] as? Bool == true)
-        precondition(fm.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/phone-plus-native-launcher").path))
+        precondition(firstInfo["CFBundleExecutable"] as? String == "paneo-native-launcher")
+        precondition(fm.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/paneo-native-launcher").path))
         try expectIcon(app, sourceIcon)
         try verifySignature(app)
 
@@ -116,7 +117,7 @@ struct AppShortcutsTests {
         let savedPrimaryIcon = try iconData(profile)
         let savedOtherIcon = try iconData(otherProfile)
         precondition(savedPrimaryIcon == sourceIcon && savedOtherIcon == fallbackBytes)
-        let defaults = UserDefaults(suiteName: "phone-plus-shortcut-tests.\(UUID())")!
+        let defaults = UserDefaults(suiteName: "paneo-shortcut-tests.\(UUID())")!
         let settings = SettingsModel(store: PhoneStore(defaults: defaults))
         settings.setAppIcon(savedPrimaryIcon, profileID: profile, package: package)
         settings.setAppIcon(nil, profileID: otherProfile, package: package)
@@ -198,8 +199,25 @@ struct AppShortcutsTests {
         precondition(repeatedWithoutSource == androidApp && repeatedWithoutSourceInode == migratedAndroidInode)
         try expectIcon(repeatedWithoutSource, roundedIcon)
 
+        // The name of the embedded helper must not prevent a compatible shortcut from being managed.
+        let legacyProfile = UUID(), legacyName = "Legacy helper"
+        let legacyApp = try install(legacyProfile, legacyName, iconURL: icon)
+        try makeLegacyExecutable(legacyApp)
+        let legacyInfo = try plist(legacyApp)
+        let legacyIcon = try iconData(legacyProfile)
+        precondition(legacyIcon == sourceIcon)
+        let refreshed = try install(legacyProfile, legacyName, refresh: true)
+        let refreshedInfo = try plist(refreshed)
+        precondition(refreshed == legacyApp && refreshedInfo["CFBundleExecutable"] as? String == "paneo-native-launcher")
+        precondition(refreshedInfo["CFBundleIdentifier"] as? String == legacyInfo["CFBundleIdentifier"] as? String)
+        try expectIcon(refreshed, sourceIcon)
+        try verifySignature(refreshed)
+        try makeLegacyExecutable(refreshed)
+        let removedLegacy = try remove(legacyProfile)
+        precondition(removedLegacy && !fm.fileExists(atPath: refreshed.path))
+
         let entries = try fm.contentsOfDirectory(atPath: directory.path)
-        precondition(!entries.contains { $0.hasPrefix(".phone-plus-mapping.") })
+        precondition(!entries.contains { $0.hasPrefix(".paneo-mapping.") })
         print("App shortcut naming, migration, signatures, icon retention and rounding, and ownership checks passed")
     }
 
@@ -283,13 +301,29 @@ struct AppShortcutsTests {
         precondition(data == expected, "Shortcut icon was not preserved or updated as expected")
     }
 
+    private static func makeLegacyExecutable(_ app: URL) throws {
+        let binaries = app.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        var metadata = try plist(app)
+        metadata["CFBundleExecutable"] = "phone-plus-native-launcher"
+        try FileManager.default.moveItem(at: binaries.appendingPathComponent("paneo-native-launcher"),
+                                         to: binaries.appendingPathComponent("phone-plus-native-launcher"))
+        try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try codesign(["--force", "--sign", "-", app.path])
+        try verifySignature(app)
+    }
+
     private static func verifySignature(_ app: URL) throws {
-        let verifier = Process()
-        verifier.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        verifier.arguments = ["--verify", "--strict", app.path]
-        try verifier.run()
-        verifier.waitUntilExit()
-        precondition(verifier.terminationStatus == 0, "Shortcut failed signature verification")
+        try codesign(["--verify", "--strict", app.path])
+    }
+
+    private static func codesign(_ arguments: [String]) throws {
+        let signer = Process()
+        signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signer.arguments = arguments
+        try signer.run()
+        signer.waitUntilExit()
+        precondition(signer.terminationStatus == 0, "codesign failed for shortcut")
     }
 
     private static func fails<T>(_ body: () throws -> T) throws {

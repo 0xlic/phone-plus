@@ -10,13 +10,13 @@ labels: bug
 **Environment / 환경**
 - macOS version / macOS 버전:
 - Mac hardware / Mac 하드웨어: Apple silicon / Intel
-- App version / 앱 버전:
+- Paneo version / Paneo 버전:
 - Phone & Android version / 휴대폰·Android 버전:
 - adb from / adb 출처: Android Studio / platform-tools / other
 
 **Diagnosis log / 진단 기록** (last ~30 lines, remove anything private)
-- `~/Library/Logs/phone-plus.log`
-- For mirroring issues / 미러링 문제: `~/Library/Logs/phone-plus-mirror.log`
+- `~/Library/Logs/PhonePlus/phone-plus.log`
+- For mirroring issues / 미러링 문제: `~/Library/Logs/PhonePlus/phone-plus-mirror.log`
 
 ```
 paste here

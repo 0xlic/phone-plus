@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @main
 struct PhoneProfilesTests {
     static func main() {
-        let suite = "PhonePlusTests.\(UUID())"
+        let suite = "PaneoTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("192.0.2.1:10000", forKey: "lastAddr")
@@ -67,13 +67,16 @@ struct PhoneProfilesTests {
         precondition(savedFields == ["package": systemApp.package, "name": systemApp.name])
         precondition(try! JSONDecoder().decode(ProjectionApp.self, from: savedSystemApp) ==
                      .init(package: systemApp.package, name: systemApp.name))
-        let launch = "phoneplus://launch?package=com.example.app"
-        precondition(AndroidAppLaunch.parse(URL(string: launch)!) == .init(package: app.package, profileID: nil))
-        let bound = launch + "&profile=" + backup.id.uuidString.lowercased()
-        precondition(AndroidAppLaunch.parse(URL(string: bound)!) == .init(package: app.package, profileID: backup.id))
-        for invalid in [launch + "&extra=1", launch + "&profile=no", bound + "&extra=1", bound + "#foo", bound + "&profile=" + primary.id.uuidString] {
-            precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
+        for scheme in ["paneo", "phoneplus"] {
+            let launch = "\(scheme)://launch?package=com.example.app"
+            precondition(AndroidAppLaunch.parse(URL(string: launch)!) == .init(package: app.package, profileID: nil))
+            let bound = launch + "&profile=" + backup.id.uuidString.lowercased()
+            precondition(AndroidAppLaunch.parse(URL(string: bound)!) == .init(package: app.package, profileID: backup.id))
+            for invalid in [launch + "&extra=1", launch + "&profile=no", bound + "&extra=1", bound + "#foo", bound + "&profile=" + primary.id.uuidString] {
+                precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
+            }
         }
+        precondition(AndroidAppLaunch.parse(URL(string: "other://launch?package=com.example.app")!) == nil)
         testUSBTransport()
         testSetupRoutes()
         testAndroidAppIcons()
@@ -82,11 +85,11 @@ struct PhoneProfilesTests {
         testScreenWindowObservation()
         testCastAvailability()
         testLatencyProbe()
-        print("Phone profiles, migration, USB and wizard routes, catalog, app routing, icon transfer, projection sizing and reset, and menu tests passed")
+        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, and menu tests passed")
     }
 
     private static func testSavedTransport() {
-        let suite = "PhonePlusTests.USB.\(UUID())"
+        let suite = "PaneoTests.USB.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = PhoneProfile(name: "Wireless phone", model: "Pixel", hardwareSerial: "H123", address: "192.0.2.2:35845")
@@ -117,7 +120,7 @@ struct PhoneProfilesTests {
         precondition(metrics.size == AppResolution(width: 1080, height: 2400) && metrics.dpi == 480)
         precondition(flex.size == AppResolution(width: 404, height: 900) && flex.dpi == 180)
         precondition(PhoneDisplayMetrics.parse("Physical size: 1080x2400") == nil)
-        let suite = "PhonePlusTests.ProjectionSizes.\(UUID())"
+        let suite = "PaneoTests.ProjectionSizes.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let firstApp = ProjectionApp(package: "com.example.first", name: "First")
@@ -251,7 +254,7 @@ struct PhoneProfilesTests {
         let valid = png.base64EncodedString()
         let package = "com.example.app"
         let output = "warning\n\(package)\tnot-base64!\r\ncom.other.app\t\(valid)\r\n\(package)\t\(valid)\r\n"
-        let helper = URL(fileURLWithPath: "/tmp/phone-plus-test-icon-reader.jar")
+        let helper = URL(fileURLWithPath: "/tmp/paneo-test-icon-reader.jar")
         var commands: [[String]] = []
         let icons = AndroidAppIcons.fetch([package, "foo;echo"], serial: "phone-123", command: { args, _ in
             commands.append(args)
@@ -264,7 +267,9 @@ struct PhoneProfilesTests {
         precondition(NSImage(data: icon)?.isValid == true, "The settings list must be able to display Android ICNS data")
         let remote = commands[0].last!
         precondition(commands[0] == ["-s", "phone-123", "push", helper.path, remote])
-        precondition(commands[2].contains("CLASSPATH=" + remote) && commands[2].last == package)
+        precondition(remote.hasPrefix("/data/local/tmp/paneo-icons-") && remote.hasSuffix(".jar"))
+        precondition(commands[2].contains("CLASSPATH=" + remote) &&
+                     commands[2].contains("com.lichen.paneo.IconReader") && commands[2].last == package)
         precondition(commands[3] == ["-s", "phone-123", "shell", "rm", "-f", remote])
         commands.removeAll()
         let failure = AndroidAppIcons.fetch([package], serial: "phone-123", command: { args, _ in
@@ -287,11 +292,11 @@ struct PhoneProfilesTests {
         precondition(!failedProbe.canLaunch && failedProbe.iconOption == nil)
 
         let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent("phone-plus-mirror-tests-\(UUID())")
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-mirror-tests-\(UUID())")
         try! files.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: root) }
         let size = 256
-        let phonePlusIcon = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let paneoIcon = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../assets/AppIcon.icns").standardizedFileURL
         let icns = root.appendingPathComponent("app.icns")
         try! icon.write(to: icns)
@@ -351,7 +356,7 @@ struct PhoneProfilesTests {
             (.app(paddedPackage), "modern-padded", paddedICNS, .directory),
             (.app("com.example.legacy"), "legacy", icns, .file),
             (.app("com.example.missing"), "missing", root.appendingPathComponent("missing.icns"), .directory),
-            (.screen, "screen", phonePlusIcon, .directory),
+            (.screen, "screen", paneoIcon, .directory),
         ]
         for (target, receipt, url, option) in cases {
             let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "test",
@@ -395,11 +400,11 @@ struct PhoneProfilesTests {
         let samplePoints = canvasCorners + artworkCorners + marginMidpoints + artworkMidpoints + [center]
         precondition(original(samplePoints).allSatisfy { $0[3] == 255 }, "The input fixture must be opaque at every sample point")
 
-        let phonePlusSource = CGImageSourceCreateWithURL(phonePlusIcon as CFURL, nil)!
-        let phonePlusRaster = (0..<CGImageSourceGetCount(phonePlusSource)).lazy
-            .compactMap { CGImageSourceCreateImageAtIndex(phonePlusSource, $0, nil) }
+        let paneoSource = CGImageSourceCreateWithURL(paneoIcon as CFURL, nil)!
+        let paneoRaster = (0..<CGImageSourceGetCount(paneoSource)).lazy
+            .compactMap { CGImageSourceCreateImageAtIndex(paneoSource, $0, nil) }
             .first { $0.width == size && $0.height == size }!
-        let phonePlusPixels = pixelSampler(in: phonePlusRaster)(samplePoints)
+        let paneoPixels = pixelSampler(in: paneoRaster)(samplePoints)
         let env = ProcessInfo.processInfo.environment
         var directories = Set<URL>()
         for (_, name, _, option) in cases {
@@ -422,7 +427,7 @@ struct PhoneProfilesTests {
             let received = pixelSampler(in: image)
             precondition(received(canvasCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG canvas corners must be transparent")
             if name == "screen" {
-                precondition(received(samplePoints) == phonePlusPixels, "Full-screen projection must preserve the Phone Plus icon and its native padding")
+                precondition(received(samplePoints) == paneoPixels, "Full-screen projection must preserve the Paneo icon and its native padding")
                 continue
             }
             if name == "modern-padded" {
@@ -456,7 +461,7 @@ struct PhoneProfilesTests {
 
     private static func testMirrorAudio() {
         let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent("phone-plus-audio-tests-\(UUID())")
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-audio-tests-\(UUID())")
         try! files.createDirectory(at: root, withIntermediateDirectories: false)
         let mirror = ScreenMirror()
         defer {
@@ -514,9 +519,9 @@ struct PhoneProfilesTests {
 
     private static func testProjectionLaunchSizes() {
         let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent("phone-plus-projection-sizes-\(UUID())")
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-projection-sizes-\(UUID())")
         try! files.createDirectory(at: root, withIntermediateDirectories: false)
-        let suite = "PhonePlusTests.ProjectionLaunchSizes.\(UUID())"
+        let suite = "PaneoTests.ProjectionLaunchSizes.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         let store = PhoneStore(defaults: defaults)
         let mirror = ScreenMirror()

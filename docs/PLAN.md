@@ -1,10 +1,10 @@
-# Phone Plus 项目计划
+# Paneo 项目计划
 
 本页替代原上游开发日志。与 Mac 相关的设计决策归纳如下；完整记录见[固定在上游基线的历史计划](https://github.com/da-itda/wireless-adb-reconnect/blob/bbba28b91fecc43134f0de657b3734dbd0ff5842/docs/PLAN.md)。用户操作见 [README](../README.md)，问题诊断见[排障指南](TROUBLESHOOTING.md)，构建验证与真机验收步骤见[验证基线](BASELINE.md)。
 
 ## 当前范围
 
-- 仅维护 macOS 版本，沿用 macOS 13 部署目标，优先在 Apple Silicon 上验证。应用包为 `Phone Plus.app`。
+- 仅维护 macOS 版本，沿用 macOS 13 部署目标，优先在 Apple Silicon 上验证。应用包为 `Paneo.app`。
 - 保留无线调试和二维码／配对码配对，并支持通过 USB 调试有线连接。两种方式均可使用菜单栏连接状态、诊断和基于 scrcpy 的镜像。
 - 应用内更新暂时禁用；不要从上游更新源分发本项目的应用。
 - 高清镜像配置、启动器、多窗口尚未完成；不作为当前构建的交付项。

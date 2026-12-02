@@ -1,4 +1,4 @@
-// Phone Plus (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
+// Paneo (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
 // 무선 adb가 끊기면: 원인 진단 → 여러 방법을 순서대로 시도 → 붙은 방법을 기억해 다음엔 먼저 시도.
 // adb 서버를 이 앱의 자식(nodaemon)으로 띄워, 이 앱의 로컬 네트워크 권한으로 휴대폰에 접속한다.
 // (터미널/itda 데몬 등 권한 없는 프로그램이 띄운 서버는 휴대폰에 `No route to host`로 막힘)
@@ -9,11 +9,14 @@ import Network
 // MARK: - 경로, 로그
 
 let home = FileManager.default.homeDirectoryForCurrentUser
-let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Phone Plus"
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Paneo"
 
-/// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (PHONE_PLUS_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
+/// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (PANEO_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
 /// 어느 언어를 쓸지는 macOS가 번들의 lproj 중에서 고른다 (권한 안내문 InfoPlist.strings와 같은 규칙)
-let uiLang: String = ProcessInfo.processInfo.environment["PHONE_PLUS_LANG"] ?? Bundle.main.preferredLocalizations.first ?? "en"
+let uiLang: String = {
+    let env = ProcessInfo.processInfo.environment
+    return env["PANEO_LANG"] ?? env["PHONE_PLUS_LANG"] ?? Bundle.main.preferredLocalizations.first ?? "en"
+}()
 let isKorean = uiLang == "ko"
 /// 일본어·중국어 문구: <lang>.lproj/App.strings (assets/i18n/<lang>.strings, 영어 문구가 키)
 private let translations: [String: String] = {
@@ -27,6 +30,7 @@ func L(_ ko: String, _ en: String, _ args: Any...) -> String {
     for (i, a) in args.enumerated() { s = s.replacingOccurrences(of: "{\(i)}", with: "\(a)") }
     return s
 }
+// Keep the existing data and diagnostics paths across the app rename.
 let logDirectoryURL = home.appendingPathComponent("Library/Logs/PhonePlus", isDirectory: true)
 let logURL = logDirectoryURL.appendingPathComponent("phone-plus.log")
 let serverLogURL = logDirectoryURL.appendingPathComponent("phone-plus-server.log")
@@ -529,7 +533,7 @@ final class Reviver {
                 !profile.name.isEmpty && (profile.name == self.phoneInfo(device).name || profile.name == device.model)
             }) { return (device, "") }
         }
-        if needsPermission { return (nil, L("로컬 네트워크 권한이 필요해요.", "Allow Phone Plus in Local Network settings.")) }
+        if needsPermission { return (nil, L("로컬 네트워크 권한이 필요해요.", "Allow Paneo in Local Network settings.")) }
         if authenticationFailed {
             return (nil, L("휴대폰을 다시 페어링해 주세요.", "Pair this phone again to restore authorization."))
         }
@@ -1281,7 +1285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let id = request.profileID ?? store.activeID
             guard let profile = store.phone(id), request.profileID == nil || profile.apps.contains(where: { $0.package == request.package }) else {
                 if request.profileID != nil {
-                    appLaunchFailed(request.package, L("이 바로가기의 휴대폰이나 앱이 Phone Plus에서 삭제됐어요.", "This shortcut’s phone or app was removed from Phone Plus."))
+                    appLaunchFailed(request.package, L("이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요.", "This shortcut’s phone or app was removed from Paneo."))
                 } else {
                     appLaunchFailed(request.package, L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect."))
                 }

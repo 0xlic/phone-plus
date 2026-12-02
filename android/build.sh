@@ -27,8 +27,8 @@ fi
 
 # Use a private temporary directory, removed only after confirming its absolute path.
 tmp_root="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
-build="$(mktemp -d "$tmp_root/phone-plus-icon-reader.XXXXXXXX")"
-if [[ "$build" != "$tmp_root"/phone-plus-icon-reader.* || ! -d "$build" || -L "$build" ]]; then
+build="$(mktemp -d "$tmp_root/paneo-icon-reader.XXXXXXXX")"
+if [[ "$build" != "$tmp_root"/paneo-icon-reader.* || ! -d "$build" || -L "$build" ]]; then
     echo 'Unexpected temporary build path.' >&2
     exit 1
 fi
@@ -36,9 +36,9 @@ trap 'rm -rf -- "${build:?}"' EXIT
 mkdir "$build/classes" "$build/dex"
 
 javac --release 8 -encoding UTF-8 -g:none -classpath "$platform" -d "$build/classes" \
-    "$here/src/com/lichen/phoneplus/IconReader.java"
+    "$here/src/com/lichen/paneo/IconReader.java"
 "$d8" --release --min-api 23 --lib "$platform" --output "$build/dex" \
-    "$build/classes/com/lichen/phoneplus/IconReader.class"
+    "$build/classes/com/lichen/paneo/IconReader.class"
 
 # One uncompressed entry, a fixed timestamp, and no manifest (the entrypoint is an app_process class).
 TZ=UTC jar --create --no-manifest --no-compress --date=2000-01-01T00:00:00Z \

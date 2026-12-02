@@ -653,7 +653,7 @@
 /* ko: 이전 연결을 끊지 못했어요. */
 "Couldn’t disconnect the previous phone." = "无法断开与上一部手机的连接。";
 /* ko: 로컬 네트워크 권한이 필요해요. */
-"Allow Phone Plus in Local Network settings." = "请在“本地网络”设置中允许 Phone Plus。";
+"Allow Paneo in Local Network settings." = "请在“本地网络”设置中允许 Paneo。";
 /* ko: 휴대폰을 다시 페어링해 주세요. */
 "Pair this phone again to restore authorization." = "请重新配对此手机以恢复授权。";
 /* ko: 같은 Wi-Fi에 연결하고 휴대폰의 무선 디버깅을 확인하세요. */
@@ -684,8 +684,8 @@
 "Open in Phone Mirror" = "在手机镜像中打开";
 /* ko: 앱을 시작하지 못했어요. */
 "The app could not be started on the phone." = "无法在手机上启动该应用。";
-/* ko: 이 바로가기의 휴대폰이나 앱이 Phone Plus에서 삭제됐어요. */
-"This shortcut’s phone or app was removed from Phone Plus." = "此快捷方式对应的手机或应用已从 Phone Plus 中移除。";
+/* ko: 이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요. */
+"This shortcut’s phone or app was removed from Paneo." = "此快捷方式对应的手机或应用已从 Paneo 中移除。";
 /* ko: Android 앱을 열지 못했어요 */
 "Couldn't open Android app" = "无法打开 Android 应用";
 /* ko: 연결 상태와 미러링 로그를 확인하세요. */
@@ -746,7 +746,7 @@
 /* ko: 휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요. */
 "Unlock the phone and allow USB debugging on it." = "请解锁手机，并在手机上允许 USB 调试。";
 /* ko: 관리되는 ADB 서버에서 USB 기기를 읽지 못했어요. */
-"Couldn't read USB devices from the managed ADB server." = "无法从 Phone Plus 管理的 ADB 服务器读取 USB 设备信息。";
+"Couldn't read USB devices from the managed ADB server." = "无法从 Paneo 管理的 ADB 服务器读取 USB 设备信息。";
 "The USB connection was lost. Reconnect the cable and try again." = "USB 连接已断开。请重新插上数据线后重试。";
 /* ko: 다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요. */
 "A different phone was connected. Try again with the original phone." = "连接的是另一部手机。请使用原来的手机重试。";

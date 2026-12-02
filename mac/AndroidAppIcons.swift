@@ -11,12 +11,12 @@ enum AndroidAppIcons {
                       helper: URL? = Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")) -> [String: Data] {
         let packages = Array(Set(packages.filter(AndroidAppLaunch.isValidPackage)).sorted().prefix(batchSize))
         guard !packages.isEmpty, let helper else { return [:] }
-        let remote = "/data/local/tmp/phone-plus-icons-\(UUID().uuidString.lowercased()).jar"
+        let remote = "/data/local/tmp/paneo-icons-\(UUID().uuidString.lowercased()).jar"
         let prefix = ["-s", serial]
         defer { _ = command(prefix + ["shell", "rm", "-f", remote], 3) }
         guard command(prefix + ["push", helper.path, remote], 8)?.code == 0,
               command(prefix + ["shell", "chmod", "400", remote], 5)?.code == 0,
-              let result = command(prefix + ["shell", "-T", "CLASSPATH=" + remote, "app_process", "/", "com.lichen.phoneplus.IconReader"] + packages, 12),
+              let result = command(prefix + ["shell", "-T", "CLASSPATH=" + remote, "app_process", "/", "com.lichen.paneo.IconReader"] + packages, 12),
               result.code == 0 else {
             log("Couldn’t read Android launcher icons for \(packages.count) app(s)")
             return [:]
@@ -124,6 +124,7 @@ enum AndroidAppIcons {
     }
 
     static func cachedIcon(profileID: UUID, package: String) -> URL {
+        // Keep the pre-Paneo cache path so existing icons are reused without migration.
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("phone-plus/android-icons", isDirectory: true)
             .appendingPathComponent(profileID.uuidString, isDirectory: true)
