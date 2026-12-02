@@ -545,22 +545,28 @@ final class Reviver {
 
 // MARK: - 메뉴 막대 UI
 
-/// 메뉴 막대 상태 아이콘: 휴대폰 윤곽 + 플러스. 윤곽은 검정(밝은 막대)·흰색(어두운 막대), 플러스는 상태색
-/// labelColor는 메뉴 막대에서 반투명 회색(#585858)으로 풀려 윤곽·플러스가 같은 회색이 돼서 쓰지 않는다
-/// 회색 = 연결됨 (초록은 메뉴 막대에서 잘 안 보여서, 2026-10-22 사용자 결정), 빨강 = 끊김, 주황 = 다시 붙이는 중
+/// 메뉴 막대 상태 아이콘: 휴대폰 윤곽과 노치 안의 상태 표시등. 윤곽은 밝은 막대에 검정, 어두운 막대에 흰색.
+/// 회색 = 연결됨, 빨강 = 끊김, 주황 = 다시 붙이는 중.
 enum LinkState { case connected, disconnected, working }
 
 /// 모양 마스크 (assets/make_icons.sh → 앱 Resources)
-let statusMasks = (body: Bundle.main.image(forResource: "status-body"), waves: Bundle.main.image(forResource: "status-waves"))
+let statusMasks = (body: Bundle.main.image(forResource: "status-body"), dot: Bundle.main.image(forResource: "status-dot"))
 
 /// 그림은 16pt, 좌우 4pt·위아래 1pt를 비운다 — 다른 메뉴 막대 아이콘들과 높이·앞뒤 간격(약 22pt)을 맞춤 (2026-10-28)
 func statusImage(_ state: LinkState) -> NSImage {
     let img = NSImage(size: NSSize(width: 24, height: 18), flipped: false) { bounds in
         let rect = bounds.insetBy(dx: 4, dy: 1)
         let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let accent: NSColor = state == .connected ? (dark ? NSColor(white: 0.63, alpha: 1) : NSColor(white: 0.29, alpha: 1))
-            : state == .disconnected ? NSColor(srgbRed: 1, green: 0.22, blue: 0.24, alpha: 1)
-            : NSColor(srgbRed: 0.98, green: 0.70, blue: 0.20, alpha: 1)
+        let accent: NSColor
+        switch state {
+        case .connected:
+            accent = NSColor(white: dark ? 0.72 : 0.34, alpha: 1)
+        case .disconnected:
+            accent = NSColor(srgbRed: dark ? 1 : 0.82, green: dark ? 0.28 : 0.08, blue: dark ? 0.30 : 0.14, alpha: 1)
+        case .working:
+            accent = dark ? NSColor(srgbRed: 1, green: 0.72, blue: 0.23, alpha: 1)
+                          : NSColor(srgbRed: 0.73, green: 0.36, blue: 0.02, alpha: 1)
+        }
         // 마스크를 그린 자리만 색으로 칠한다
         func paint(_ mask: NSImage?, _ color: NSColor) {
             guard let mask, let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -571,7 +577,7 @@ func statusImage(_ state: LinkState) -> NSImage {
             ctx.endTransparencyLayer()
         }
         paint(statusMasks.body, dark ? .white : .black)
-        paint(statusMasks.waves, accent)
+        paint(statusMasks.dot, accent)
         return true
     }
     img.isTemplate = false

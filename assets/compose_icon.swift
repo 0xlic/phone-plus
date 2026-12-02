@@ -1,4 +1,4 @@
-// The Phone Plus mark is two vector layers in a 16 × 16 point grid.
+// The Paneo mark is two vector layers in a 16 × 16 point grid.
 // The menu bar masks are rendered from these paths; the app icon uses icon.png.
 import CoreGraphics
 import CoreImage
@@ -25,22 +25,32 @@ func fill(_ path: CGPath, with color: CGColor, in context: CGContext,
     context.fillPath(using: rule)
 }
 
-// Use an even-odd cutout for the screen, then join a small notch to the top bezel.
-func drawPhone(in context: CGContext, color: CGColor) {
-    let bezel = CGMutablePath()
-    bezel.addPath(rounded(CGRect(x: 0.625, y: 0.625, width: 8.375, height: 14.75), radius: 2.25))
-    bezel.addPath(rounded(CGRect(x: 2.125, y: 2.125, width: 5.375, height: 11.75), radius: 0.875))
-    fill(bezel, with: color, in: context, rule: .evenOdd)
-    fill(rounded(CGRect(x: 3.375, y: 12.875, width: 2.875, height: 1.5), radius: 0.625),
-         with: color, in: context)
+// The status light sits in the camera cutout, with a small gap around it.
+let cameraCenter = CGPoint(x: 8, y: 12.75)
+
+func cameraRect(radius: CGFloat) -> CGRect {
+    CGRect(x: cameraCenter.x - radius, y: cameraCenter.y - radius, width: radius * 2, height: radius * 2)
 }
 
-// Leave a full point of space between the two layers at the menu bar's 16 pt size.
-func drawPlus(in context: CGContext, color: CGColor) {
-    let plus = CGMutablePath()
-    plus.addPath(rounded(CGRect(x: 10, y: 7.125, width: 5.5, height: 1.75), radius: 0.875))
-    plus.addPath(rounded(CGRect(x: 11.875, y: 5.25, width: 1.75, height: 5.5), radius: 0.875))
-    fill(plus, with: color, in: context)
+func drawPhone(in context: CGContext, color: CGColor) {
+    let bezel = CGMutablePath()
+    bezel.addPath(rounded(CGRect(x: 2.625, y: 0.5, width: 10.75, height: 15), radius: 2.5))
+    bezel.addPath(rounded(CGRect(x: 4.125, y: 2, width: 7.75, height: 12), radius: 1))
+    fill(bezel, with: color, in: context, rule: .evenOdd)
+
+    let notch = rounded(CGRect(x: 5.375, y: 10.5, width: 5.25, height: 4.25), radius: 1.25)
+    fill(notch, with: color, in: context)
+
+    // The cutout also crosses the inner edge of the top bezel.
+    context.saveGState()
+    context.setBlendMode(.clear)
+    context.fillEllipse(in: cameraRect(radius: 1.8))
+    context.restoreGState()
+}
+
+func drawStatusDot(in context: CGContext, color: CGColor) {
+    context.setFillColor(color)
+    context.fillEllipse(in: cameraRect(radius: 1.35))
 }
 
 func writePNG(_ image: CGImage, to url: URL) throws {
@@ -122,12 +132,11 @@ func generate(from sourceURL: URL, in output: URL) throws {
         }
     }
 
-    // Both PNGs are white alpha masks. Their color is applied at runtime; "waves" is the
-    // existing resource name for the status-colored layer, even though it now draws a plus.
+    // Both PNGs are white alpha masks; their colors are applied at runtime.
     let maskSize = 72
     let maskScale = CGFloat(maskSize) / 16
     let layers: [(String, (CGContext, CGColor) -> Void)] = [
-        ("status-body.png", drawPhone), ("status-waves.png", drawPlus)
+        ("status-body.png", drawPhone), ("status-dot.png", drawStatusDot)
     ]
     for (name, drawLayer) in layers {
         try writePNG(to: output.appendingPathComponent(name), size: maskSize) { context in

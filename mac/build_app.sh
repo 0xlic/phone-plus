@@ -30,7 +30,7 @@ lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/pane
 cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
 cp "$ROOT"/assets/sidebar-icons/sidebar-*.png "$APP/Contents/Resources/"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
-cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-waves.png" "$APP/Contents/Resources/"
+cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-dot.png" "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

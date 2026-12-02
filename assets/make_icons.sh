@@ -4,12 +4,12 @@ set -euo pipefail
 
 ASSETS="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 TMP_ROOT="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
-TMP="$(mktemp -d "$TMP_ROOT/phone-plus-icons.XXXXXXXX")"
+TMP="$(mktemp -d "$TMP_ROOT/paneo-icons.XXXXXXXX")"
 cleanup() {
     local resolved
     resolved="$(cd -- "${TMP:?}" && pwd -P)" || return
     case "$resolved" in
-        "$TMP_ROOT"/phone-plus-icons.????????)
+        "$TMP_ROOT"/paneo-icons.????????)
             if [[ "$resolved" == "$TMP" ]]; then
                 rm -rf -- "$resolved"
                 return
@@ -23,5 +23,5 @@ trap cleanup EXIT
 
 swift "$ASSETS/compose_icon.swift" "$ASSETS/icon.png" "$TMP"
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$TMP/AppIcon.icns"
-cp "$TMP/AppIcon.icns" "$TMP/status-body.png" "$TMP/status-waves.png" "$ASSETS/"
-printf 'Generated AppIcon.icns, status-body.png and status-waves.png (icon.png unchanged).\n'
+cp "$TMP/AppIcon.icns" "$TMP/status-body.png" "$TMP/status-dot.png" "$ASSETS/"
+printf 'Generated AppIcon.icns, status-body.png and status-dot.png (icon.png unchanged).\n'
