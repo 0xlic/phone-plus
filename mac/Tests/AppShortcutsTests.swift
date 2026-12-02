@@ -207,6 +207,7 @@ struct AppShortcutsTests {
         let layoutRoot = URL(fileURLWithPath: String(cString: canonicalPath), isDirectory: true)
             .appendingPathComponent("profile-layouts", isDirectory: true)
         try testProfileDirectories(root: layoutRoot, helper: helper, icon: icon, iconBytes: sourceIcon)
+        try testOldLaunchersAreUnmanaged(root: layoutRoot, helper: helper, icon: icon)
         try testReconciliationAfterProfileReplacement(root: layoutRoot, helper: helper, icon: icon)
         try testForeignActivePaths(root: layoutRoot, helper: helper, icon: icon)
         print("App shortcut naming, profile migration and deletion, active-folder switching, signatures, icons, and ownership checks passed")
@@ -216,7 +217,6 @@ struct AppShortcutsTests {
         let applications: URL
         let storage: URL
         var visible: URL { applications.appendingPathComponent("Paneo", isDirectory: true) }
-        var legacy: URL { applications.appendingPathComponent("Phone Plus", isDirectory: true) }
         func directory(_ profile: UUID) -> URL { AppShortcuts.directory(for: profile, storage: storage) }
 
         init(_ root: URL, _ scenario: String) {
@@ -235,7 +235,6 @@ struct AppShortcutsTests {
         let fm = FileManager.default
         let first = UUID(), second = UUID(), deleted = UUID()
         let package = "com.example.migration", stalePackage = "com.example.unmapped"
-        let name = "Migrated shortcut"
         let paths = ShortcutPaths(root, "migration")
         func install(_ profile: UUID, _ directory: URL, package: String = "com.example.migration",
                      name: String = "Migrated shortcut", refresh: Bool = false, iconURL: URL? = nil) throws -> URL {
@@ -259,24 +258,19 @@ struct AppShortcutsTests {
         try activate(nil)
         try expect(!entryExists(paths.visible), "No phone should mean no active link")
         let oldFirst = try install(first, paths.visible, iconURL: icon)
-        let oldSecond = try install(second, paths.legacy, iconURL: icon)
+        let oldSecond = try install(second, paths.visible, iconURL: icon)
         let deletedBundle = try install(deleted, paths.visible, name: "Deleted phone")
-        let staleBundle = try install(first, paths.legacy, package: stalePackage, name: "Removed mapping")
+        let staleBundle = try install(first, paths.visible, package: stalePackage, name: "Removed mapping")
         try Data("Finder metadata".utf8).write(to: paths.visible.appendingPathComponent(".DS_Store"))
-        let note = Data("preserve user-owned entries".utf8)
-        let legacyNote = paths.legacy.appendingPathComponent("Unrelated note.txt")
-        try note.write(to: legacyNote)
 
-        // Older Phone Plus helpers must stay signed and runnable after moving, without a rebuild.
-        let plistPath = "Contents/Info.plist", binaries = oldSecond.appendingPathComponent("Contents/MacOS", isDirectory: true)
-        var oldMetadata = try plist(oldSecond)
-        oldMetadata["CFBundleExecutable"] = "phone-plus-native-launcher"
-        try fm.moveItem(at: binaries.appendingPathComponent("paneo-native-launcher"),
-                        to: binaries.appendingPathComponent("phone-plus-native-launcher"))
-        try PropertyListSerialization.data(fromPropertyList: oldMetadata, format: .xml, options: 0)
-            .write(to: oldSecond.appendingPathComponent(plistPath))
-        try codesign(["--force", "--sign", "-", oldSecond.path])
-        try verifySignature(oldSecond)
+        // Even a current Paneo bundle in the pre-Paneo folder is outside the migration scope.
+        let prePaneo = paths.applications.appendingPathComponent("Phone Plus", isDirectory: true)
+        let skipped = try install(second, prePaneo, iconURL: icon)
+        let skippedInode = try inode(skipped)
+        let prePaneoInode = try inode(prePaneo)
+
+        let plistPath = "Contents/Info.plist"
+        let oldSecondMetadata = try plist(oldSecond)
         let firstInode = try inode(oldFirst), secondInode = try inode(oldSecond)
         let firstPlist = try Data(contentsOf: oldFirst.appendingPathComponent(plistPath))
         let secondPlist = try Data(contentsOf: oldSecond.appendingPathComponent(plistPath))
@@ -285,7 +279,6 @@ struct AppShortcutsTests {
         let firstDir = paths.directory(first), secondDir = paths.directory(second)
         let firstApp = firstDir.appendingPathComponent(oldFirst.lastPathComponent, isDirectory: true)
         let secondApp = secondDir.appendingPathComponent(oldSecond.lastPathComponent, isDirectory: true)
-        try expect(firstApp.lastPathComponent == secondApp.lastPathComponent, "Different phones can use identical app filenames")
         try expect(inode(firstApp) == firstInode && inode(secondApp) == secondInode, "Migration should move signed bundles intact")
         try expect(Data(contentsOf: firstApp.appendingPathComponent(plistPath)) == firstPlist &&
                    Data(contentsOf: secondApp.appendingPathComponent(plistPath)) == secondPlist, "Migration must preserve mapping metadata")
@@ -293,10 +286,11 @@ struct AppShortcutsTests {
         try verifySignature(secondApp)
         try expectIcon(firstApp, iconBytes)
         try expectIcon(secondApp, iconBytes)
-        try expect(!entryExists(oldSecond) && !entryExists(deletedBundle) && !entryExists(staleBundle),
-                   "Legacy mapping paths should be retired")
+        try expect(!entryExists(deletedBundle) && !entryExists(staleBundle), "Obsolete Paneo mappings should be retired")
         try expect(!entryExists(paths.directory(deleted)), "A deleted phone must not be recreated by migration")
-        try expect(Data(contentsOf: legacyNote) == note, "Migration must preserve unrelated legacy files")
+        try expect(inode(prePaneo) == prePaneoInode && inode(skipped) == skippedInode,
+                   "Activation must leave the pre-Paneo directory and its shortcuts in place")
+        try verifySignature(skipped)
         try expectVisible(first, bundle: firstApp)
         try activate(first)
         try expectVisible(first, bundle: firstApp)
@@ -311,12 +305,12 @@ struct AppShortcutsTests {
         // Updating the inactive phone has no effect on either the active link or its app.
         let migratedIcon = try AppShortcuts.iconData(profileID: second, package: package, directory: secondDir)
         try expect(migratedIcon == iconBytes, "Inactive shortcuts must still supply their installed icons")
-        let refreshed = try install(second, secondDir, package: package, name: name, refresh: true)
+        let refreshed = try install(second, secondDir, package: package, refresh: true)
         let refreshedMetadata = try plist(refreshed)
-        try expect(refreshed.lastPathComponent == secondApp.lastPathComponent && inode(refreshed) == inode(secondApp) &&
+        try expect(refreshed.lastPathComponent == firstApp.lastPathComponent && !entryExists(secondApp) &&
                    refreshedMetadata["CFBundleExecutable"] as? String == "paneo-native-launcher",
-                   "A later refresh should update the migrated legacy helper in place")
-        try expect(refreshedMetadata["CFBundleIdentifier"] as? String == oldMetadata["CFBundleIdentifier"] as? String,
+                   "After refresh, separate profile directories can use the same filename")
+        try expect(refreshedMetadata["CFBundleIdentifier"] as? String == oldSecondMetadata["CFBundleIdentifier"] as? String,
                    "Refresh must preserve the mapping's bundle identifier")
         try expectIcon(refreshed, iconBytes)
         try verifySignature(refreshed)
@@ -326,6 +320,7 @@ struct AppShortcutsTests {
         try expectVisible(second, bundle: refreshed)
 
         // Deleting a profile must not follow links or remove unrelated files in its directory.
+        let note = Data("preserve user-owned entries".utf8)
         let foreign = firstDir.appendingPathComponent("Foreign.app", isDirectory: true)
         let foreignNote = foreign.appendingPathComponent("sentinel")
         let foreignLink = firstDir.appendingPathComponent("Other phone.app", isDirectory: true)
@@ -341,6 +336,53 @@ struct AppShortcutsTests {
         try AppShortcuts.removeProfile(profileID: second, storage: paths.storage)
         try paths.activate(nil, saved: [])
         try expect(!entryExists(refreshed) && !entryExists(paths.visible), "Removing the active profile must not leave a visible link")
+    }
+
+    private static func testOldLaunchersAreUnmanaged(root: URL, helper: URL, icon: URL) throws {
+        let fm = FileManager.default
+        let profile = UUID(), package = "com.example.oldlauncher", name = "Old shortcut"
+        let paths = ShortcutPaths(root, "old-launcher")
+        func install(_ directory: URL, refresh: Bool = false) throws -> URL {
+            try AppShortcuts.install(profileID: profile, package: package, displayName: name, refresh: refresh,
+                                     directory: directory, launcherURL: helper, iconURL: icon, fallbackIconURL: nil)
+        }
+        let oldApp = try install(paths.visible)
+        let plistURL = oldApp.appendingPathComponent("Contents/Info.plist")
+        let binaries = oldApp.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        let oldExecutable = "phone-plus-native-launcher"
+        var metadata = try plist(oldApp)
+        metadata["CFBundleExecutable"] = oldExecutable
+        try fm.moveItem(at: binaries.appendingPathComponent("paneo-native-launcher"),
+                        to: binaries.appendingPathComponent(oldExecutable))
+        try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0).write(to: plistURL)
+        try codesign(["--force", "--sign", "-", oldApp.path])
+        try verifySignature(oldApp)
+        let visibleInode = try inode(paths.visible), oldInode = try inode(oldApp)
+
+        try fails { try paths.activate(profile, saved: [profile]) }
+        let storage = paths.directory(profile)
+        let storedOldApp = storage.appendingPathComponent(oldApp.lastPathComponent, isDirectory: true)
+        try expect(inode(paths.visible) == visibleInode && inode(oldApp) == oldInode && !entryExists(storedOldApp),
+                   "Do not migrate an old launcher or replace the Paneo directory that contains it")
+
+        try fm.createDirectory(at: storage, withIntermediateDirectories: true)
+        try fm.copyItem(at: oldApp, to: storedOldApp)
+        let storedOldInode = try inode(storedOldApp)
+        try expect(AppShortcuts.iconData(profileID: profile, package: package, directory: storage) == nil,
+                   "Do not read an old launcher as a managed shortcut")
+        try expect(!AppShortcuts.remove(profileID: profile, package: package, directory: storage),
+                   "Do not remove an old launcher as a managed shortcut")
+        let current = try install(storage, refresh: true)
+        try expect(current.lastPathComponent == "\(name) (2).app" && inode(storedOldApp) == storedOldInode,
+                   "Treat an old launcher as a foreign filename occupant instead of refreshing it")
+        try AppShortcuts.removeProfile(profileID: profile, storage: paths.storage)
+        try expect(!entryExists(current) && inode(storedOldApp) == storedOldInode,
+                   "Deleting a profile must remove its current shortcut but preserve the old launcher")
+        try paths.activate(nil, saved: [])
+        try expect(inode(storedOldApp) == storedOldInode && inode(oldApp) == oldInode,
+                   "Reconciliation must leave old launchers in storage and under Applications untouched")
+        try verifySignature(storedOldApp)
+        try verifySignature(oldApp)
     }
 
     private static func testReconciliationAfterProfileReplacement(root: URL, helper: URL, icon: URL) throws {

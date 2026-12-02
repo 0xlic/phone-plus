@@ -83,7 +83,7 @@ helper="/Applications/Paneo.app/Contents/Helpers/paneo-native-installer"
 
 从 `Phone Plus.app` 或更早的 `phone-plus.app` 升级时，请退出旧版，先在 Finder 的「应用程序」中将旧应用包移到废纸篓，再安装 `Paneo.app`。不要清理设置、应用支持目录或 ADB 密钥；Bundle ID 保持不变，已有设置和手机授权会保留。
 
-升级时，Paneo 会识别 `~/Applications/Phone Plus` 和 `~/Applications/Paneo` 中由手机配置生成的快捷方式，按配置迁移仍在使用的项目，并清理已移除的托管项目。不会覆盖不属于 Paneo 的文件或链接。如果 `~/Applications/Paneo` 仍被其他内容占用，请在 Finder 中将该目录或链接改名，再重启 Paneo。带旧版后缀的托管快捷方式会更新为简短名称。以前手动安装到 `/Applications/Phone Plus` 的快捷方式不会自动迁移；如需继续管理它们，请给安装或移除命令加上 `--directory "/Applications/Phone Plus"`。
+旧版 Phone Plus 生成的快捷方式不再受支持，Paneo 不会迁移、更新或删除它们。已添加到手机配置的应用会在 Paneo 中重新生成快捷方式；手动安装的快捷方式请用 Paneo 安装工具重新创建。如果旧快捷方式占用了同一路径，请先在 Finder 中将它移走。原有的 Paneo 快捷方式仍会按手机配置迁移。如果 `~/Applications/Paneo` 被其他内容占用，请在 Finder 中将该目录或链接改名，再重启 Paneo。
 
 ## 数据与网络
 

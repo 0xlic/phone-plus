@@ -67,21 +67,35 @@ install "$PACKAGE" "$NAME" "$PNG"
 /usr/bin/iconutil -c iconset -o "$TEMP/decoded.iconset" "$ICON"
 [ -f "$TEMP/decoded.iconset/icon_512x512@2x.png" ] || fail 'no 1024-pixel icon resource'
 
-legacy_executable_fixture() {
-    local binaries="$APP/Contents/MacOS"
-    [ -x "$binaries/paneo-native-launcher" ] && [ ! -e "$binaries/phone-plus-native-launcher" ] || fail 'legacy fixture state'
-    /bin/mv -- "$binaries/paneo-native-launcher" "$binaries/phone-plus-native-launcher"
-    /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable phone-plus-native-launcher' "$PLIST"
-    /usr/bin/codesign --force --sign - "$APP"
-}
-
 cp "$ICON" icon.icns
-legacy_executable_fixture
 install "$PACKAGE" "$NAME" icon.icns
-[ "$(plist CFBundleExecutable)" = 'paneo-native-launcher' ] || fail 'old bundle did not update'
-[ ! -e "$APP/Contents/MacOS/phone-plus-native-launcher" ] || fail 'old executable was not replaced'
+[ "$(plist CFBundleExecutable)" = 'paneo-native-launcher' ] || fail 'updated bundle executable'
 cmp icon.icns "$ICON"
 /usr/bin/codesign --verify --strict "$APP"
+
+# A signed bundle with the same ownership metadata but the old executable
+# name must be treated as unrelated and left intact by both actions.
+LEGACY_NAME='Legacy'
+LEGACY_APP="$DIR/$LEGACY_NAME.app"
+LEGACY_PLIST="$LEGACY_APP/Contents/Info.plist"
+LEGACY_BIN="$LEGACY_APP/Contents/MacOS/phone-plus-native-launcher"
+mkdir -p "$LEGACY_APP/Contents/MacOS" "$LEGACY_APP/Contents/Resources"
+cp "$PLIST" "$LEGACY_PLIST"
+cp "$LAUNCHER" "$LEGACY_BIN"
+cp "$ICON" "$LEGACY_APP/Contents/Resources/AppIcon.icns"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable phone-plus-native-launcher' "$LEGACY_PLIST"
+/usr/bin/codesign --sign - "$LEGACY_APP"
+cp -R "$LEGACY_APP" "$TEMP/legacy-original.app"
+
+reject_legacy_change() {
+    reject "$@"
+    [[ "$(<"$TEMP/rejection.log")" == *"it is not a Paneo launcher for $PACKAGE."* ]] || fail "expected an ownership conflict: $*"
+    /usr/bin/diff -r "$TEMP/legacy-original.app" "$LEGACY_APP" || fail "legacy bundle changed: $*"
+    [ -x "$LEGACY_BIN" ] || fail 'legacy launcher is no longer executable'
+    /usr/bin/codesign --verify --strict "$LEGACY_APP"
+}
+reject_legacy_change install "$PACKAGE" "$LEGACY_NAME" icon.icns
+reject_legacy_change remove "$PACKAGE" "$LEGACY_NAME"
 
 printf '%s\n' 'invalid PNG' > 'broken.png'
 reject install "$PACKAGE" "$NAME" broken.png
@@ -121,7 +135,6 @@ reject install "$PACKAGE" $'Accent/\u0301' icon.icns
 reject install "$PACKAGE" $'Accent:\u0301' icon.icns
 [ ! -e Escape.app ] || fail 'bundle escaped destination'
 
-legacy_executable_fixture
 remove "$PACKAGE" "$NAME"
 remove "$PACKAGE" "$NAME"
 [ ! -e "$APP" ] || fail 'managed bundle remains'

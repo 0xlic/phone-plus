@@ -37,10 +37,7 @@ enum AppShortcuts {
             try reconcileStorage(at: storage, savedProfiles: savedProfiles, wanted: wanted)
         }
         try withManagedRoot(applications, create: active != nil) { parent in
-            // Migrate the more recent location first; an already-migrated mapping wins over duplicates.
-            for name in [linkName, "Phone Plus"] {
-                attempt { try migrateLegacy(name, in: applications, parent: parent, storage: storage, wanted: wanted) }
-            }
+            attempt { try migratePaneoDirectory(in: applications, parent: parent, storage: storage, wanted: wanted) }
             if let active {
                 _ = try withProfileDirectory(active, storage: storage, create: true) { target, _ in
                     try publishLink(to: target, in: applications, parent: parent, storage: storage)
@@ -100,7 +97,7 @@ enum AppShortcuts {
             let icon = (iconURL.flatMap(readIcon) ?? existingIcon).map(AndroidAppIcons.roundedForMac)
                 ?? fallbackIconURL.flatMap(readIcon)
             let launcherHash = digest(launcher), iconHash = icon.map(digest) ?? ""
-            if let installed, installed.name == name, installed.executable == executable, installed.launcherHash == launcherHash,
+            if let installed, installed.name == name, installed.launcherHash == launcherHash,
                installed.iconHash == iconHash, existingIcon == icon {
                 try relocate(mapping, installed, to: filename, in: directory, parent: parent)
                 return target
@@ -202,12 +199,12 @@ enum AppShortcuts {
         let mapping: Mapping
         let identity: Identity
         let name: String?
-        let executable: String
         let launcherHash: String?
         let iconHash: String?
         let hasIcon: Bool
     }
 
+    // These keys and the mapping bundle identifier are stable across Paneo branding changes.
     private static let markerKey = "PhonePlusMappingFormat"
     private static let markerValue = "io.github.0xlic.phone-plus.profile-mapping.v1"
     private static let profileKey = "PhonePlusProfileID"
@@ -216,7 +213,6 @@ enum AppShortcuts {
     private static let iconHashKey = "PhonePlusMappingIconSHA256"
     private static let linkName = "Paneo"
     private static let executable = "paneo-native-launcher"
-    private static let legacyExecutable = "phone-plus-native-launcher"
     private static let fm = FileManager.default
     private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
 
@@ -268,31 +264,31 @@ enum AppShortcuts {
         }
     }
 
-    private static func migrateLegacy(_ name: String, in applications: URL, parent: Int32, storage: URL,
-                                      wanted: (Mapping) -> Bool) throws {
-        guard let status = try info(at: parent, name), isSafeDirectory(status) else { return }
-        let legacy = applications.appendingPathComponent(name, isDirectory: true)
-        try withManagedChild(name, at: parent, create: false) { fd, identity in
+    private static func migratePaneoDirectory(in applications: URL, parent: Int32, storage: URL,
+                                              wanted: (Mapping) -> Bool) throws {
+        guard let status = try info(at: parent, linkName), isSafeDirectory(status) else { return }
+        let previous = applications.appendingPathComponent(linkName, isDirectory: true)
+        try withManagedChild(linkName, at: parent, create: false) { fd, identity in
             let bundles = try appFilenames(at: fd).sorted().compactMap { try ownedBundle(nil, at: fd, $0) }
-            guard !bundles.isEmpty else { return }  // No marker in older folder formats; don't claim unrelated directories.
+            guard !bundles.isEmpty else { return }  // Without owned bundles, leave the directory alone.
             var firstError: Error?
             for bundle in bundles {
                 do {
                     let mapping = bundle.mapping
                     if !wanted(mapping) {
-                        try retireBundle(bundle, in: legacy, parent: fd)
+                        try retireBundle(bundle, in: previous, parent: fd)
                         continue
                     }
                     try withProfileDirectory(mapping.profileID, storage: storage, create: true) { _, destination in
                         if try existingBundle(mapping, at: destination) != nil {
                             // A newer copy is already in place. Retire the legacy duplicate only.
-                            try retireBundle(bundle, in: legacy, parent: fd)
+                            try retireBundle(bundle, in: previous, parent: fd)
                             return
                         }
                         let filename = try info(at: destination, bundle.filename) == nil ? bundle.filename :
                             availableFilename(for: displayLabel(bundle.name ?? mapping.package, fallback: mapping.package),
                                               at: destination, installed: nil)
-                        try withStage(in: legacy, parent: fd) { stage, stageFD, preserve in
+                        try withStage(in: previous, parent: fd) { stage, stageFD, preserve in
                             try withRetired(mapping, bundle, parent: fd, stage: stage, stageFD: stageFD,
                                             preserve: &preserve) { retired in
                                 // Same-volume rename preserves the original signature, icon, and inode.
@@ -303,7 +299,7 @@ enum AppShortcuts {
                 } catch { if firstError == nil { firstError = error } }
             }
             if let firstError { throw firstError }
-            try retireEmptyDirectory(name, at: parent, fd: fd, identity: identity, in: applications,
+            try retireEmptyDirectory(linkName, at: parent, fd: fd, identity: identity, in: applications,
                                      allowFinderMetadata: true)
         }
     }
@@ -466,8 +462,7 @@ enum AppShortcuts {
               let data = try? handle.read(upToCount: 65_537), data.count <= 65_536,
               let p = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               p[markerKey] as? String == markerValue, p["CFBundlePackageType"] as? String == "APPL",
-              let bundleExecutable = p["CFBundleExecutable"] as? String,
-              bundleExecutable == executable || bundleExecutable == legacyExecutable,
+              p["CFBundleExecutable"] as? String == executable,
               let profile = p[profileKey] as? String, let package = p[packageKey] as? String else { return nil }
         let mapping: Mapping
         if let requested {
@@ -479,7 +474,7 @@ enum AppShortcuts {
         guard profile == mapping.profile, package == mapping.package,
               p["CFBundleIdentifier"] as? String == mapping.bundleID else { return nil }
         return Installed(filename: filename, mapping: mapping, identity: identity, name: p["CFBundleDisplayName"] as? String,
-                         executable: bundleExecutable, launcherHash: p[launcherHashKey] as? String, iconHash: p[iconHashKey] as? String,
+                         launcherHash: p[launcherHashKey] as? String, iconHash: p[iconHashKey] as? String,
                          hasIcon: p["CFBundleIconFile"] as? String == "AppIcon.icns")
     }
 

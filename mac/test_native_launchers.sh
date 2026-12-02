@@ -21,9 +21,9 @@ expect_failure() {
     fi
 }
 
-schemes="$("$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes' "$APP/Contents/Info.plist")"
-printf '%s\n' "$schemes" | grep -Eq '^[[:space:]]+paneo$'
-printf '%s\n' "$schemes" | grep -Eq '^[[:space:]]+phoneplus$'
+[[ "$("$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$APP/Contents/Info.plist")" == paneo ]]
+expect_failure "$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:1' "$APP/Contents/Info.plist"
+expect_failure "$PB" -c 'Print :CFBundleURLTypes:1' "$APP/Contents/Info.plist"
 codesign --verify --deep --strict "$APP"
 for executable in "$APP/Contents/MacOS/paneo" "$INSTALLER" "$HELPERS/paneo-native-launcher"; do
     lipo "$executable" -verify_arch arm64 x86_64

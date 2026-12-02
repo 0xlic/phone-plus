@@ -6,7 +6,6 @@ import ImageIO
 
 private let defaultDirectory = "/Applications/Paneo"
 private let launcherExecutable = "paneo-native-launcher"
-private let legacyLauncherExecutable = "phone-plus-native-launcher"
 private let ownershipKey = "PhonePlusNativeLauncherFormat"
 private let ownershipValue = "io.github.0xlic.phone-plus.native-launcher.v1"
 private let packageKey = "PhonePlusAndroidPackage"
@@ -120,7 +119,7 @@ private func isType(_ info: stat, _ type: mode_t) -> Bool {
 }
 
 // Check the exact path without following a symlink at the bundle, Contents or
-// plist level. The marker, Android package and macOS bundle ID must all agree.
+// plist level. The marker, Android package, bundle ID and executable must agree.
 private func managedBundle(_ options: Options, parent: Int32, filename: String, path: String) throws -> Identity? {
     guard let info = try status(at: parent, filename) else { return nil }
     let conflict = InstallerError("Refusing to change \(path): it is not a Paneo launcher for \(options.package).")
@@ -145,8 +144,7 @@ private func managedBundle(_ options: Options, parent: Int32, filename: String, 
           dict[ownershipKey] as? String == ownershipValue,
           dict[packageKey] as? String == options.package,
           dict["CFBundleIdentifier"] as? String == options.bundleIdentifier,
-          let executable = dict["CFBundleExecutable"] as? String,
-           executable == launcherExecutable || executable == legacyLauncherExecutable,
+          dict["CFBundleExecutable"] as? String == launcherExecutable,
           dict["CFBundlePackageType"] as? String == "APPL" else { throw conflict }
     return Identity(info)
 }

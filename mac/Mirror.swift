@@ -32,10 +32,9 @@ struct AndroidAppLaunch: Equatable {
     let profileID: UUID?
 
     static func parse(_ url: URL) -> Self? {
-        // Old shortcuts still open phoneplus://; new shortcuts use paneo://.
+        let prefix = "paneo://launch?package="
         let raw = url.absoluteString
-        guard let prefix = ["paneo://launch?package=", "phoneplus://launch?package="].first(where: { raw.hasPrefix($0) })
-        else { return nil }
+        guard raw.hasPrefix(prefix) else { return nil }
         let fields = raw.dropFirst(prefix.count).components(separatedBy: "&profile=")
         guard fields.count <= 2, isValidPackage(fields[0]) else { return nil }
         if fields.count == 1 { return Self(package: fields[0], profileID: nil) }

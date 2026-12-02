@@ -52,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
         <dict>
             <key>CFBundleTypeRole</key><string>Viewer</string>
             <key>CFBundleURLName</key><string>$BUNDLE_ID.android-launch</string>
-            <key>CFBundleURLSchemes</key><array><string>paneo</string><string>phoneplus</string></array>
+            <key>CFBundleURLSchemes</key><array><string>paneo</string></array>
         </dict>
     </array>
     <key>UTExportedTypeDeclarations</key>
