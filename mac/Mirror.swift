@@ -2,6 +2,7 @@
 // scrcpy를 `ADB=<앱이 찾은 adb>` 환경변수로 실행해, 다른 adb(Homebrew 등)가 버전 불일치로 서버를 죽이는 일을 막는다.
 // 기기는 앱이 알고 있는 무선 serial을 `-s`로 지정 → USB가 같이 꽂혀 있어도 무선으로 미러링.
 import AppKit
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -48,17 +49,69 @@ struct AndroidAppLaunch: Equatable {
     }
 }
 
+/// The Android phone's effective (override-aware) display metrics. The flex client
+/// sends logical window points, so size and density must be scaled together.
+struct PhoneDisplayMetrics {
+    let size: AppResolution
+    let dpi: Int
+
+    static func parse(_ output: String) -> Self? {
+        var size: AppResolution?, dpi: Int?
+        for line in output.split(whereSeparator: \.isNewline) {
+            let fields = line.split(separator: ":", maxSplits: 1)
+            guard fields.count == 2 else { continue }
+            let value = fields[1].trimmingCharacters(in: .whitespaces)
+            switch fields[0] {
+            case "Physical size", "Override size":
+                let dimensions = value.split(separator: "x").compactMap { Int($0) }
+                if dimensions.count == 2 { size = AppResolution(width: dimensions[0], height: dimensions[1]) ?? size }
+            case "Physical density", "Override density":
+                if let value = Int(value), (72...1200).contains(value) { dpi = value }
+            default: break
+            }
+        }
+        guard let size, let dpi else { return nil }
+        return Self(size: size, dpi: dpi)
+    }
+
+    func flexibleDefaults(available: CGSize, backingScale: CGFloat) -> (size: AppResolution, dpi: Int)? {
+        let scale = min(1 / max(1, backingScale), available.width * 0.9 / CGFloat(size.width),
+                        available.height * 0.9 / CGFloat(size.height))
+        guard scale.isFinite, scale > 0 else { return nil }
+        // Round down to even video dimensions so the initial frame doesn't need a decoder realignment.
+        func even(_ points: CGFloat) -> Int { max(2, Int(points / 2) * 2) }
+        guard let initial = AppResolution(width: even(CGFloat(size.width) * scale),
+                                          height: even(CGFloat(size.height) * scale)) else { return nil }
+        return (initial, max(72, Int((CGFloat(dpi) * scale).rounded())))
+    }
+}
+
 final class ScreenMirror {
     enum Target: Hashable { case screen, app(String) }
 
+    struct AppDisplayReset: Equatable {
+        let profileID: UUID
+        let package: String
+        fileprivate let sessionID: UUID
+    }
+
     private final class Session {
+        let id = UUID()
         let process = Process()
         let serial: String
         let forwardsAudio: Bool
         var stopRequested = false
         var recording = false
         var startupFinished: (() -> Void)?
-        var partialLine = Data()
+        var profileID: UUID?
+        var flexDisplay = false
+        var lastTexture: AppResolution?
+        var savedResolution: AppResolution?
+        var resizeRequests: [(size: AppResolution, time: DispatchTime)] = []
+        var resettingDisplay = false
+        var restartAtDefault: ((@escaping () -> Void) -> (ok: Bool, message: String))?
+        var screenWindowTracker: ScreenWindowSizeTracker?
+        var resetButton: ProjectionResetButton?
 
         init(serial: String, forwardsAudio: Bool) {
             self.serial = serial
@@ -66,10 +119,99 @@ final class ScreenMirror {
         }
     }
 
+    /// scrcpy logs to C stdout, which is block-buffered on a pipe. Use a PTY for flex sessions so
+    /// the size is visible while the window is still running, without wrapping or changing its PID.
+    private final class ProcessOutput {
+        let writer: FileHandle
+        private let queue = DispatchQueue(label: "phone-plus.scrcpy-output")
+        private let source: DispatchSourceRead
+        private let descriptor: Int32
+        private let receive: (String) -> Void
+        private var line = Data()
+        private var discardLine = false
+
+        init?(lineBuffered: Bool, receive: @escaping (String) -> Void) {
+            var reader: Int32 = -1
+            var output: Int32 = -1
+            if !lineBuffered || openpty(&reader, &output, nil, nil, nil) != 0 {
+                var pair: [Int32] = [-1, -1]
+                guard Darwin.pipe(&pair) == 0 else { return nil }
+                reader = pair[0]
+                output = pair[1]
+            } else {
+                // Avoid the terminal translating the child's newlines; still keep isatty true.
+                var settings = termios()
+                if tcgetattr(output, &settings) == 0 {
+                    settings.c_oflag &= ~tcflag_t(OPOST)
+                    _ = tcsetattr(output, TCSANOW, &settings)
+                }
+            }
+            guard fcntl(reader, F_SETFL, O_NONBLOCK) != -1,
+                  fcntl(reader, F_SETFD, FD_CLOEXEC) != -1,
+                  fcntl(output, F_SETFD, FD_CLOEXEC) != -1 else {
+                Darwin.close(reader)
+                Darwin.close(output)
+                return nil
+            }
+            descriptor = reader
+            writer = FileHandle(fileDescriptor: output, closeOnDealloc: true)
+            self.receive = receive
+            source = DispatchSource.makeReadSource(fileDescriptor: reader, queue: queue)
+            source.setEventHandler { [weak self] in self?.drain() }
+            source.setCancelHandler { Darwin.close(reader) }
+            source.activate()
+        }
+
+        private func drain() {
+            guard !source.isCancelled else { return }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = Darwin.read(descriptor, &buffer, buffer.count)
+                if count > 0 {
+                    for byte in buffer.prefix(count) {
+                        if byte == 10 { emitLine() }
+                        else if !discardLine {
+                            if line.count < 8192 { line.append(byte) }
+                            else { line.removeAll(keepingCapacity: true); discardLine = true }
+                        }
+                    }
+                } else if count < 0 && errno == EINTR {
+                    continue
+                } else {
+                    // Darwin PTYs can report EIO rather than EOF when the last slave closes.
+                    if count == 0 || errno != EAGAIN { source.cancel() }
+                    return
+                }
+            }
+        }
+
+        private func emitLine() {
+            if !discardLine && !line.isEmpty {
+                if line.last == 13 { line.removeLast() } // PTYs use CRLF by default.
+                receive(String(decoding: line, as: UTF8.self))
+            }
+            line.removeAll(keepingCapacity: true)
+            discardLine = false
+        }
+
+        func finish(_ completion: @escaping () -> Void) {
+            queue.async {
+                self.drain()
+                self.emitLine()
+                self.source.cancel()
+                // Queue the exit after all the line data, including anything flushed just before exit.
+                DispatchQueue.main.async { completion() }
+            }
+        }
+    }
+
     // Session state and callbacks belong to the main queue.
     private var sessions: [Target: Session] = [:]
+    private var pendingAppReset: (target: Target, start: () -> Void)?
     var onExit: (Target, Int32, Bool) -> Void = { _, _, _ in }
     var onAppLaunchError: (String, String) -> Void = { _, _ in }
+    var onAppResolutionChange: (UUID, String, AppResolution?) -> Void = { _, _, _ in }
+    var onAppDisplayResetRequested: (AppDisplayReset) -> Void = { _ in }
 
     var isRunning: Bool { isRunning(.screen) }
     func isRunning(_ target: Target) -> Bool {
@@ -118,14 +260,27 @@ final class ScreenMirror {
 
     struct AppLaunchSupport {
         let canLaunch: Bool
+        let supportsFlexDisplay: Bool
         let iconOption: IconOption?
+        fileprivate let supportsUnlockingAspectRatio: Bool
+        fileprivate let supportsDisablingTerminalTitle: Bool
+        fileprivate let supportsRenderFit: Bool
 
         init(help: String, exitCode: Int32) {
-            let flags = Set(help.split(whereSeparator: \.isNewline).compactMap { line in
-                line.split(whereSeparator: { $0.isWhitespace || $0 == "[" || $0 == "=" }).first
+            let flags = Set(help.split(whereSeparator: \.isNewline).compactMap { line -> Substring? in
+                let words = line.split(whereSeparator: \.isWhitespace)
+                guard let first = words.first else { return nil }
+                // Options may share their line with a short name (e.g. "-x, --flex-display").
+                let flag = first.hasPrefix("-") && first.hasSuffix(",") ? words.dropFirst().first : first
+                return flag?.prefix(while: { $0 != "[" && $0 != "=" })
             })
-            canLaunch = exitCode == 0 && flags.contains("--new-display") && flags.contains("--start-app")
+            let canLaunch = exitCode == 0 && flags.contains("--new-display") && flags.contains("--start-app")
                 && flags.contains("--no-vd-system-decorations")
+            self.canLaunch = canLaunch
+            supportsFlexDisplay = canLaunch && flags.contains("--flex-display")
+            supportsUnlockingAspectRatio = flags.contains("--no-window-aspect-ratio-lock")
+            supportsDisablingTerminalTitle = flags.contains("--no-terminal-title")
+            supportsRenderFit = exitCode == 0 && flags.contains("--render-fit")
             iconOption = exitCode == 0 ? IconOption.allCases.first { flags.contains(Substring($0.rawValue)) } : nil
         }
     }
@@ -260,12 +415,17 @@ final class ScreenMirror {
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
-               preferences: MirrorPreferences, appIcon: (url: URL, option: IconOption?)? = nil,
+               preferences: MirrorPreferences, profileID: UUID? = nil, appLaunchSupport: AppLaunchSupport? = nil,
+               appResolution: AppResolution? = nil, appDisplayMode: AppDisplayMode = .phone,
+               flexDefaults: (size: AppResolution, dpi: Int)? = nil, appIcon: (url: URL, option: IconOption?)? = nil,
+               screenWindowSize: ScreenWindowSize? = nil,
+               onScreenWindowSizeChanged: ((ScreenWindowSize) -> Void)? = nil,
                onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
-        guard !isRunning(target) else {
+        guard !isRunning(target), pendingAppReset?.target != target else {
             DispatchQueue.main.async(execute: onStartupFinished)
             return (true, "")
         }
+        let flexDisplay = target != .screen && appDisplayMode == .flexible && appLaunchSupport?.supportsFlexDisplay == true
         var args = ["-s", serial, "--video-bit-rate=\(preferences.quality.rawValue)", "--window-title=\(title)"]
         if preferences.alwaysOnTop { args.append("--always-on-top") }
         // scrcpy captures device-wide audio, not just the audio of a virtual display.
@@ -276,6 +436,7 @@ final class ScreenMirror {
         switch target {
         case .screen:
             args += ["--stay-awake", "--keyboard=uhid"]   // HID 키보드: 한글 입력 호환
+            if let screenWindowSize { args += screenWindowSize.scrcpyArguments }
             if preferences.turnScreenOff { args.append("--turn-screen-off") }
             if preferences.record {
                 let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
@@ -285,12 +446,48 @@ final class ScreenMirror {
         case .app(let package):
             // The default SDK keyboard targets this virtual display, unlike UHID on older Android releases.
             // Keep the wallpaper service off the virtual display; it can disrupt the phone's home wallpaper.
-            args += ["--new-display", "--no-vd-system-decorations", "--start-app=\(package)", "--no-power-on"]
+            if flexDisplay {
+                args += ["--flex-display", "--verbosity=verbose"]
+                if appLaunchSupport?.supportsUnlockingAspectRatio == true { args.append("--no-window-aspect-ratio-lock") }
+                if appLaunchSupport?.supportsDisablingTerminalTitle == true { args.append("--no-terminal-title") }
+                if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
+            }
+            if appDisplayMode == .tablet {
+                // Separate the video resolution from the Mac window size. On a 2× Retina
+                // display, 1920×1200 fills a 960×600 point window without upscaling.
+                // At 240 dpi Android sees roughly 1280×800 dp, enough for common tablet breakpoints.
+                args += ["--new-display=1920x1200/240", "--window-width=960", "--window-height=600"]
+                if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
+            } else if flexDisplay, let initial = appResolution ?? flexDefaults?.size {
+                // Keep density independent of the remembered window size so reopening does not
+                // make Android controls large or change its logical layout at the same dimensions.
+                let density = flexDefaults.map { "/\($0.dpi)" } ?? ""
+                // With --flex-display, scrcpy derives the initial window size from --new-display
+                // and rejects explicit --window-width / --window-height (scrcpy 5.0.1).
+                args.append("--new-display=\(initial.width)x\(initial.height)\(density)")
+            } else {
+                // Follow the main display's native size and density. Do not reuse a flex
+                // resolution or let window dimensions reduce the video to logical points.
+                args.append("--new-display")
+            }
+            args += ["--no-vd-system-decorations", "--start-app=\(package)", "--no-power-on"]
         }
 
         let session = Session(serial: serial, forwardsAudio: forwardsAudio)
         session.recording = target == .screen && preferences.record
         session.startupFinished = onStartupFinished
+        session.flexDisplay = flexDisplay
+        session.profileID = profileID
+        session.savedResolution = flexDisplay ? appResolution : nil
+        if flexDisplay, let profileID {
+            session.restartAtDefault = { [weak self] done in
+                guard let self else { return (false, "") }
+                return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
+                                  preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
+                                  appDisplayMode: .flexible, flexDefaults: flexDefaults, appIcon: appIcon,
+                                  onStartupFinished: done)
+            }
+        }
         let p = session.process
         p.executableURL = URL(fileURLWithPath: scrcpy)
         p.arguments = args
@@ -316,22 +513,31 @@ final class ScreenMirror {
         p.environment = env
         let output = openLogForAppending(mirrorLogURL)
         try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
-        let pipe = Pipe()
-        p.standardOutput = pipe; p.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { [weak self, weak session] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
-            try? output?.write(contentsOf: data)
+        guard let processOutput = ProcessOutput(lineBuffered: flexDisplay, receive: { [weak self, weak session] line in
+            // Verbose input and clipboard messages may contain newlines. Even a line starting
+            // with INFO could be pasted text, so never persist raw flex-session output.
+            let resizeRequest = flexDisplay ? Self.requestedResolution(line) : nil
+            if flexDisplay && resizeRequest == nil {
+                let diagnostic = line.hasPrefix("[server] ") ? line.dropFirst(9) : line[...]
+                if !["INFO: ", "WARN: ", "ERROR: ", "CRITICAL: "].contains(where: { diagnostic.hasPrefix($0) }) { return }
+            }
+            if !flexDisplay { try? output?.write(contentsOf: Data((line + "\n").utf8)) }
             DispatchQueue.main.async { [weak self, weak session] in
                 guard let self, let session, self.sessions[target] === session else { return }
-                self.handleOutput(data, from: session, target: target)
+                self.handleOutput(line, resizeRequest: resizeRequest, from: session, target: target)
             }
+        }) else {
+            if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
+            return (false, L("미러링 로그를 열지 못했어요.", "Couldn't open the mirroring log."))
         }
+        p.standardOutput = processOutput.writer; p.standardError = processOutput.writer
         p.terminationHandler = { [weak self, weak session, iconDirectory] proc in
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
             let code = proc.terminationStatus
-            DispatchQueue.main.async { [weak self, weak session] in
+            processOutput.finish { [weak self, weak session] in
                 guard let self, let session, self.sessions[target] === session else { return }
+                session.screenWindowTracker?.finish()
+                session.resetButton?.detach()
                 self.sessions.removeValue(forKey: target)
                 log(L("  미러링 종료, 코드 ", "  Mirroring ended, code ") + "\(code) · \(title)")
                 self.onExit(target, code, session.stopRequested)
@@ -340,11 +546,16 @@ final class ScreenMirror {
         }
         do { try p.run() } catch {
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
-            pipe.fileHandleForReading.readabilityHandler = nil
+            try? processOutput.writer.close()
+            processOutput.finish {}
             log(L("  scrcpy 실행 실패: ", "  Failed to start scrcpy: ") + "\(error)")
             return (false, L("scrcpy를 실행하지 못했어요: ", "Couldn't start scrcpy: ") + error.localizedDescription)
         }
+        try? processOutput.writer.close()
         sessions[target] = session
+        if target == .screen, let onScreenWindowSizeChanged {
+            session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, onChange: onScreenWindowSizeChanged)
+        }
         let startupDeadline = DispatchTime.now() + 8
         activateWindow(for: target, session: session, until: startupDeadline)
         // scrcpy instances share the same remote server-jar path. Wait for startup (not for
@@ -365,11 +576,20 @@ final class ScreenMirror {
         // Match the window by PID without relying on scrcpy's version-specific log messages.
         if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited,
            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-           windows.contains(where: { window in
+           let window = windows.first(where: { window in
                guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
                      let layer = window[kCGWindowLayer as String] as? CGWindowLevel else { return false }
                return layer == CGWindowLevelForKey(.normalWindow) || layer == CGWindowLevelForKey(.floatingWindow)
            }) {
+            if session.resetButton == nil, session.flexDisplay, case .app(let package) = target,
+               let profileID = session.profileID, let windowID = window[kCGWindowNumber as String] as? CGWindowID {
+                let context = AppDisplayReset(profileID: profileID, package: package, sessionID: session.id)
+                let button = ProjectionResetButton(accessibilityLabel: L("기본 크기로 재설정", "Reset to Default Size")) { [weak self] in
+                    self?.onAppDisplayResetRequested(context)
+                }
+                session.resetButton = button
+                button.attach(to: windowID, ownerPID: pid)
+            }
             guard !app.isActive else { return }
             // Transfer focus once. The separate always-on-top setting still controls the window level.
             if #available(macOS 14, *) {
@@ -389,44 +609,132 @@ final class ScreenMirror {
         }
     }
 
-    private func handleOutput(_ data: Data, from session: Session, target: Target) {
-        session.partialLine.append(data)
-        while let newline = session.partialLine.firstIndex(of: 10) {
-            let line = String(decoding: session.partialLine[..<newline], as: UTF8.self)
-            session.partialLine.removeFirst(newline - session.partialLine.startIndex + 1)
-            if line.hasPrefix("INFO: Texture:") { finishStartup(session) }
-            if case .app(let package) = target, !session.stopRequested {
-                let failure: String?
-                if line.hasSuffix("No app found for package \"\(package)\"") || line.hasSuffix("Cannot create launch intent for app \(package)") {
-                    failure = L("휴대폰에 앱이 없거나 실행할 수 없어요.", "The app is missing or cannot be launched on the phone.")
-                } else if line.hasSuffix("No known display id to start app \"\(package)\"") {
-                    failure = L("가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요.", "The virtual display was not ready. See the mirroring log.")
-                } else { failure = nil }
-                if let failure {
-                    stop(target)
-                    onAppLaunchError(package, failure)
+    private static func resolution(_ dimensions: Substring, separator: Character) -> AppResolution? {
+        let values = dimensions.split(separator: separator, omittingEmptySubsequences: false)
+        guard values.count == 2, values.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let width = Int(values[0]), let height = Int(values[1]) else { return nil }
+        return AppResolution(width: width, height: height)
+    }
+
+    private static func requestedResolution(_ line: String) -> AppResolution? {
+        let request = "VERBOSE: resize_display("
+        if line.hasPrefix(request), line.hasSuffix(")") {
+            let dimensions = line.dropFirst(request.count).dropLast()
+            guard let comma = dimensions.firstIndex(of: ","), dimensions[comma...].hasPrefix(", ") else { return nil }
+            let size = "\(dimensions[..<comma])x\(dimensions.dropFirst(dimensions.distance(from: dimensions.startIndex, to: comma) + 2))"
+            return resolution(size[...], separator: "x")
+        }
+        let constrained = "[server] VERBOSE: NewDisplayCapture: constrained size = "
+        guard line.hasPrefix(constrained) else { return nil }
+        return resolution(line.dropFirst(constrained.count), separator: "x")
+    }
+
+    private func handleOutput(_ line: String, resizeRequest: AppResolution?, from session: Session, target: Target) {
+        if let prefix = ["INFO: Texture: ", "INFO: Texture (VideoToolbox): "].first(where: { line.hasPrefix($0) }),
+           let texture = Self.resolution(line.dropFirst(prefix.count), separator: "x") {
+            if case .app(let package) = target, session.flexDisplay, !session.resettingDisplay,
+               let profileID = session.profileID {
+                let previous = session.lastTexture
+                session.lastTexture = texture
+                // A new decoder texture can come from app rotation or codec reinitialization as well
+                // as an SDL resize. Require a matching request, and save what was actually rendered.
+                session.resizeRequests.removeAll { $0.time + 3 < .now() }
+                if let index = session.resizeRequests.lastIndex(where: {
+                    abs($0.size.width - texture.width) < 16 && abs($0.size.height - texture.height) < 16
+                }) {
+                    session.resizeRequests.removeFirst(index + 1)
+                    if previous != texture, session.savedResolution != texture {
+                        session.savedResolution = texture
+                        onAppResolutionChange(profileID, package, texture)
+                    }
                 }
             }
+            finishStartup(session)
         }
-        if session.partialLine.count > 4096 { session.partialLine.removeAll() }
+        if let resizeRequest, session.lastTexture != nil, !session.resettingDisplay {
+            // The first texture is a baseline, not a saved size. In particular, scrcpy
+            // may fit its initial window to the Mac display before showing that texture.
+            if session.resizeRequests.count >= 32 { session.resizeRequests.removeFirst() }
+            session.resizeRequests.append((resizeRequest, .now()))
+        }
+        if case .app(let package) = target, !session.stopRequested {
+            let failure: String?
+            if line.hasSuffix("No app found for package \"\(package)\"") || line.hasSuffix("Cannot create launch intent for app \(package)") {
+                failure = L("휴대폰에 앱이 없거나 실행할 수 없어요.", "The app is missing or cannot be launched on the phone.")
+            } else if line.hasSuffix("No known display id to start app \"\(package)\"") {
+                failure = L("가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요.", "The virtual display was not ready. See the mirroring log.")
+            } else { failure = nil }
+            if let failure {
+                stop(target)
+                session.stopRequested = true // The process may have already exited with the same error.
+                onAppLaunchError(package, failure)
+            }
+        }
     }
 
     private func finishStartup(_ session: Session) {
         let callback = session.startupFinished
         session.startupFinished = nil
         callback?()
+        restartAppDisplayIfReady()
+    }
+
+    func appDisplayResets(for profileID: UUID) -> [AppDisplayReset] {
+        sessions.compactMap { target, session in
+            guard case .app(let package) = target, session.profileID == profileID,
+                  session.restartAtDefault != nil, isRunning(target) else { return nil }
+            return AppDisplayReset(profileID: profileID, package: package, sessionID: session.id)
+        }.sorted { $0.package < $1.package }
+    }
+
+    @discardableResult
+    func resetAppDisplay(_ context: AppDisplayReset, onStartupFinished: (() -> Void)? = nil) -> Bool {
+        let target = Target.app(context.package)
+        guard pendingAppReset == nil, let session = sessions[target], isRunning(target),
+              session.id == context.sessionID, session.profileID == context.profileID,
+              let restart = session.restartAtDefault else { return false }
+        session.resettingDisplay = true // Ignore any stale resize logs while shutting down.
+        pendingAppReset = (target, { [weak self] in
+            let result = restart { onStartupFinished?() }
+            if !result.ok {
+                self?.onAppLaunchError(context.package, result.message)
+                onStartupFinished?()
+            }
+        })
+        stopSession(session)
+        onAppResolutionChange(context.profileID, context.package, nil)
+        return true
+    }
+
+    private func restartAppDisplayIfReady() {
+        // The old process must exit first (including scrcpy's remote cleanup), and another
+        // launch must not be pushing to the same scrcpy-server.jar path concurrently.
+        guard let reset = pendingAppReset, sessions[reset.target] == nil,
+              sessions.values.allSatisfy({ $0.startupFinished == nil }) else { return }
+        pendingAppReset = nil
+        reset.start()
     }
 
     func stop(_ target: Target = .screen) {
-        guard let session = sessions[target], session.process.isRunning, !session.stopRequested else { return }
+        if pendingAppReset?.target == target { pendingAppReset = nil }
+        guard let session = sessions[target] else { return }
+        stopSession(session)
+    }
+
+    private func stopSession(_ session: Session) {
+        guard !session.stopRequested else { return }
         session.stopRequested = true
+        session.screenWindowTracker?.finish()
+        session.resetButton?.detach()
         let p = session.process
+        guard p.isRunning else { return }
         p.terminate()                       // SIGTERM → scrcpy가 정상 종료 (녹화 파일도 마무리)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
     }
 
     func stopAll() {
-        for target in sessions.keys { stop(target) }
+        pendingAppReset = nil
+        for session in sessions.values { stopSession(session) }
         // At app termination the main queue will not run the delayed SIGKILL.
         if !waitUntil(3, { !hasActiveSessions }) {
             for s in sessions.values where s.process.isRunning { kill(s.process.processIdentifier, SIGKILL) }

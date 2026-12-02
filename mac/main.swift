@@ -695,6 +695,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
         mirror.onExit = { [weak self] target, code, user in self?.mirrorDidExit(target, code: code, byUser: user) }
+        mirror.onAppResolutionChange = { [weak self] profileID, package, resolution in
+            self?.store.setAppResolution(resolution, profileID: profileID, package: package)
+        }
+        mirror.onAppDisplayResetRequested = { [weak self] context in self?.resetAppDisplay(context) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
         DispatchQueue.global().async { [weak self] in
             let version = self?.reviver.adbVersion()
@@ -1319,6 +1323,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if switchTransport { setConnected(nil) }
         show(.working, L("미러링 준비 중…", "Preparing mirroring…"))
         let preserve = !switchTransport && mirror.hasActiveSessions
+        let wantsFlex: Bool
+        if case .app(let package) = target { wantsFlex = profile.appDisplayModes[package] == .flexible }
+        else { wantsFlex = false }
         queue.async {
             let reusing = switchTransport ? nil : self.reviver.connected()
             let r: (device: Device?, message: String)
@@ -1333,6 +1340,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let denied = self.reviver.needsPermission, auth = self.reviver.authenticationFailed
             let adb = self.reviver.adb
             let appSupport = r.device.map { _ in ScreenMirror.appLaunchSupport(scrcpy) }
+            let flexMetrics: PhoneDisplayMetrics?
+            if wantsFlex, appSupport?.supportsFlexDisplay == true, let device = r.device,
+               let metrics = self.reviver.adbCommand(["-s", device.serial, "shell", "wm size; wm density"], timeout: 3),
+               metrics.code == 0 {
+                flexMetrics = PhoneDisplayMetrics.parse(metrics.out)
+            } else { flexMetrics = nil }
             DispatchQueue.main.async {
                 guard let device = r.device, let adb, let details else {
                     self.pendingApps.removeAll { $0.profileID == nil || $0.profileID == profile.id }
@@ -1351,16 +1364,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if reusing == nil { self.setConnected(nil) }
                 self.adopt(profile, device: device, details: details)
                 if case .app(let package) = target, appSupport?.canLaunch != true {
-                    self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb, iconOption: appSupport?.iconOption)
+                    self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb, appSupport: appSupport)
                     return
                 }
-                self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb, iconOption: appSupport?.iconOption)
+                self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb,
+                                  appSupport: appSupport, flexMetrics: flexMetrics)
             }
         }
     }
 
     private func offerScreenFallback(_ package: String, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
-                                     iconOption: ScreenMirror.IconOption?) {
+                                     appSupport: ScreenMirror.AppLaunchSupport?) {
         let alert = NSAlert()
         alert.messageText = L("휴대폰 미러링에서 열까요?", "Open in phone mirroring?")
         alert.informativeText = L("현재 scrcpy는 독립 앱 창을 지원하지 않아요. 앱을 열면 휴대폰의 전체 화면을 미러링합니다.", "This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror.")
@@ -1375,29 +1389,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.appLaunchFailed(package, L("앱을 시작하지 못했어요.", "The app could not be started on the phone.")); self.finishWork(); return
                 }
                 if self.mirror.isRunning { self.finishWork() }
-                else { self.launchMirror(.screen, phone: phone, device: device, scrcpy: scrcpy, adb: adb, iconOption: iconOption) }
+                else { self.launchMirror(.screen, phone: phone, device: device, scrcpy: scrcpy, adb: adb, appSupport: appSupport) }
             }
         }
     }
 
     private func launchMirror(_ target: ScreenMirror.Target, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
-                              iconOption: ScreenMirror.IconOption?) {
+                              appSupport: ScreenMirror.AppLaunchSupport?, flexMetrics: PhoneDisplayMetrics? = nil) {
         let current = store.phone(phone.id) ?? phone
         let title: String
+        let iconOption = appSupport?.iconOption
+        var resolution: AppResolution?
+        var displayMode: AppDisplayMode = .phone
         var appIcon: (url: URL, option: ScreenMirror.IconOption?)?
         switch target {
         case .screen:
             title = current.name
             appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").map { ($0, iconOption) }
         case .app(let package):
+            resolution = current.appResolutions[package]
+            displayMode = current.appDisplayModes[package] ?? .phone
             title = current.apps.first { $0.package == package }?.name ?? package
             if let iconOption {
                 appIcon = (AndroidAppIcons.cachedIcon(profileID: current.id, package: package), iconOption)
             }
         }
+        let flexDefaults = NSScreen.main.flatMap { screen in
+            flexMetrics?.flexibleDefaults(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
+        }
         let result = mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial,
                                   title: title + " · " + appName, preferences: current.mirror,
-                                  appIcon: appIcon) { [weak self] in self?.finishWork() }
+                                  profileID: current.id, appLaunchSupport: appSupport, appResolution: resolution,
+                                  appDisplayMode: displayMode, flexDefaults: flexDefaults, appIcon: appIcon,
+                                  screenWindowSize: current.screenWindowSize,
+                                  onScreenWindowSizeChanged: { [weak self, id = current.id] size in
+                                      guard let store = self?.store, store.phone(id)?.screenWindowSize != size else { return }
+                                      store.update(id) { $0.screenWindowSize = size }
+                                  }) { [weak self] in self?.finishWork() }
         panelModel.mirroring = mirror.isRunning
         if !result.ok {
             if case .app(let package) = target { appLaunchFailed(package, result.message) }
@@ -1469,6 +1497,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .permission: panel.dismiss { self.openNetworkSettings() }
         case .settings: panel.dismiss { self.showPhoneSettings() }
         case .quit: panel.dismiss { NSApp.terminate(nil) }
+        }
+    }
+
+    private func resetAppDisplay(_ context: ScreenMirror.AppDisplayReset) {
+        let profileID = context.profileID, package = context.package
+        guard !busy, store.activeID == profileID, settingsModel.connectedID == profileID,
+              let phone = store.phone(profileID), mirror.appDisplayResets(for: profileID).contains(context) else { return }
+        let connection = settingsModel.connectionGeneration
+        let name = phone.apps.first { $0.package == package }?.name ?? package
+        let alert = NSAlert()
+        alert.messageText = L("{0} 크기를 기본값으로 되돌릴까요?", "Reset {0} to Default Size?", name)
+        alert.informativeText = L("앱 창이 기본 크기와 화면 비율로 다시 열립니다. 앱에서 저장하지 않은 변경 사항이 사라질 수 있어요.", "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost.")
+        alert.addButton(withTitle: L("크기 재설정", "Reset Size"))
+        alert.addButton(withTitle: L("취소", "Cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        // A modal alert can process new launches or connection changes. Mirror also checks the live session token.
+        guard alert.runModal() == .alertFirstButtonReturn, !busy, store.activeID == profileID,
+              settingsModel.connectedID == profileID,
+              settingsModel.connectionGeneration == connection else { return }
+        if mirror.resetAppDisplay(context, onStartupFinished: { [weak self] in self?.finishWork() }) {
+            busy = true
         }
     }
 

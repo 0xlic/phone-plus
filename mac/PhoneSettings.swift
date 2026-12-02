@@ -875,6 +875,7 @@ private struct PhoneSettingsView: View {
                             if index > 0 { Divider() }
                             ProjectionAppRow(
                                 app: app, phoneID: phone.id, store: store,
+                                displayMode: appDisplayModeBinding(phone, package: app.package),
                                 icon: model.appIcons[phone.id]?[app.package],
                                 canMoveUp: index > 0, canMoveDown: index < phone.apps.count - 1,
                                 canOpen: !model.working, open: { model.launch(phone.id, app.package) }
@@ -884,7 +885,17 @@ private struct PhoneSettingsView: View {
                     .padding(.horizontal, 12)
                 }
             }
+            if !phone.apps.isEmpty {
+                Text(ProjectionAppRow.displayModeHint)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func appDisplayModeBinding(_ phone: PhoneProfile, package: String) -> Binding<AppDisplayMode> {
+        Binding(get: { (store.phone(phone.id) ?? phone).appDisplayModes[package] ?? .phone },
+                set: { store.setAppDisplayMode($0, profileID: phone.id, package: package) })
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -1002,9 +1013,15 @@ private struct ProjectionAppDrop: DropDelegate {
 }
 
 private struct ProjectionAppRow: View {
+    static var displayModeHint: String {
+        L("변경 사항은 다음 앱 실행부터 적용돼요. HD 태블릿 모드를 사용하려면 앱이 넓은 화면 레이아웃을 지원해야 해요.",
+          "Changes apply the next time you launch the app. HD Tablet requires the app to support wide layouts.")
+    }
+
     let app: ProjectionApp
     let phoneID: UUID
     let store: PhoneStore
+    @Binding var displayMode: AppDisplayMode
     let icon: NSImage?
     let canMoveUp: Bool
     let canMoveDown: Bool
@@ -1035,6 +1052,7 @@ private struct ProjectionAppRow: View {
                 }
             }
             Spacer(minLength: 4)
+            displayModePicker
             Button(L("열기", "Open"), action: open).disabled(!canOpen)
             Button(role: .destructive) {
                 editing = false
@@ -1055,6 +1073,18 @@ private struct ProjectionAppRow: View {
             guard source.phoneID == phoneID, source.package != app.package else { return }
             move(source.package, to: app.package)
         })
+    }
+
+    private var displayModePicker: some View {
+        Picker(L("‘{0}’의 프로젝션 모드", "Projection Mode for “{0}”", app.name), selection: $displayMode) {
+            Text(L("휴대폰 화면에 맞춤 (기본)", "Follow Phone (Default)")).tag(AppDisplayMode.phone)
+            Text(L("크기 자유 조절", "Free Resize")).tag(AppDisplayMode.flexible)
+            Text(L("HD 태블릿 (가로)", "HD Tablet (Landscape)")).tag(AppDisplayMode.tablet)
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
+        .help(Self.displayModeHint)
     }
 
     private var dragHandle: some View {

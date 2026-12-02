@@ -18,6 +18,7 @@ struct PhoneProfilesTests {
         precondition(store.activeID == primary.id && primary.mirror.quality == .high)
         precondition(primary.transport == .wireless && primary.usbSerial == nil)
         testSavedTransport()
+        testProjectionSizes()
         let backup = PhoneProfile(name: "Backup", model: "Pixel")
         store.add(backup)
         let app = ProjectionApp(package: "com.example.app", name: "Example")
@@ -77,9 +78,11 @@ struct PhoneProfilesTests {
         testSetupRoutes()
         testAndroidAppIcons()
         testMirrorAudio()
+        testProjectionLaunchSizes()
+        testScreenWindowObservation()
         testCastAvailability()
         testLatencyProbe()
-        print("Phone profiles, migration, USB and wizard routes, catalog, app routing, icon transfer and menu tests passed")
+        print("Phone profiles, migration, USB and wizard routes, catalog, app routing, icon transfer, projection sizing and reset, and menu tests passed")
     }
 
     private static func testSavedTransport() {
@@ -101,6 +104,75 @@ struct PhoneProfilesTests {
         precondition(restored.phone(wired.id)?.transport == .usb && restored.phone(wired.id)?.usbSerial == "CableSerial123")
         precondition(restored.phone(wired.id)?.address == nil && restored.phone(wired.id)?.service == nil)
         precondition(restored.phone(legacy.id)?.transport == .wireless)
+    }
+
+    private static func testProjectionSizes() {
+        let metrics = PhoneDisplayMetrics.parse("""
+        Physical size: 1440x3200
+        Override size: 1080x2400
+        Physical density: 520
+        Override density: 480
+        """)!
+        let flex = metrics.flexibleDefaults(available: CGSize(width: 1600, height: 1000), backingScale: 2)!
+        precondition(metrics.size == AppResolution(width: 1080, height: 2400) && metrics.dpi == 480)
+        precondition(flex.size == AppResolution(width: 404, height: 900) && flex.dpi == 180)
+        precondition(PhoneDisplayMetrics.parse("Physical size: 1080x2400") == nil)
+        let suite = "PhonePlusTests.ProjectionSizes.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let firstApp = ProjectionApp(package: "com.example.first", name: "First")
+        let secondApp = ProjectionApp(package: "com.example.second", name: "Second")
+        let phone = PhoneProfile(name: "Phone", model: "Pixel", apps: [firstApp, secondApp])
+        let other = PhoneProfile(name: "Other phone", model: "Pixel", apps: [firstApp])
+        let firstSize = AppResolution(width: 960, height: 1440)!
+        let secondSize = AppResolution(width: 1120, height: 640)!
+        let otherSize = AppResolution(width: 720, height: 1280)!
+        let screenSize = ScreenWindowSize(width: 393, height: 824)!
+        let otherScreenSize = ScreenWindowSize(width: 520, height: 930)!
+
+        let encoded = try! JSONEncoder().encode(phone)
+        var oldProfile = (try! JSONSerialization.jsonObject(with: encoded)) as! [String: Any]
+        oldProfile.removeValue(forKey: "appResolutions")
+        oldProfile.removeValue(forKey: "screenWindowSize")
+        let storageKey = "phoneProfiles.v1"
+        defaults.set(try! JSONSerialization.data(withJSONObject: ["activeID": phone.id.uuidString, "paused": false, "phones": [oldProfile]]),
+                     forKey: storageKey)
+        let store = PhoneStore(defaults: defaults)
+        precondition(store.activeID == phone.id && store.phone(phone.id)?.apps == phone.apps)
+        precondition(store.phone(phone.id)?.appResolutions.isEmpty == true && store.phone(phone.id)?.screenWindowSize == nil,
+                     "Legacy profiles without size fields must load with the default projection sizes")
+        store.add(other)
+        store.setAppResolution(firstSize, profileID: phone.id, package: firstApp.package)
+        store.setAppResolution(secondSize, profileID: phone.id, package: secondApp.package)
+        store.setAppResolution(otherSize, profileID: other.id, package: firstApp.package)
+        store.setAppResolution(firstSize, profileID: phone.id, package: "not a package")
+        store.update(phone.id) { $0.screenWindowSize = screenSize }
+        store.update(other.id) { $0.screenWindowSize = otherScreenSize }
+        store.select(other.id, paused: true)
+
+        let reopened = PhoneStore(defaults: defaults)
+        precondition(reopened.activeID == other.id && reopened.paused)
+        precondition(reopened.phone(phone.id)?.appResolutions == [firstApp.package: firstSize, secondApp.package: secondSize])
+        precondition(reopened.phone(other.id)?.appResolutions == [firstApp.package: otherSize])
+        precondition(reopened.phone(phone.id)?.screenWindowSize == screenSize)
+        precondition(reopened.phone(other.id)?.screenWindowSize == otherScreenSize)
+        reopened.setAppResolution(nil, profileID: phone.id, package: firstApp.package)
+
+        let reset = PhoneStore(defaults: defaults)
+        precondition(reset.phone(phone.id)?.apps == phone.apps, "Reset must not remove shortcuts")
+        precondition(reset.phone(phone.id)?.appResolutions == [secondApp.package: secondSize], "Reset must affect only this package")
+        precondition(reset.phone(other.id)?.appResolutions == [firstApp.package: otherSize], "Reset must not clear the same package on another phone")
+        precondition(reset.phone(phone.id)?.screenWindowSize == screenSize && reset.phone(other.id)?.screenWindowSize == otherScreenSize,
+                     "App reset must not affect either full-mirror size")
+
+        oldProfile["appResolutions"] = [firstApp.package: ["width": 0, "height": 720],
+                                        secondApp.package: ["width": secondSize.width, "height": secondSize.height],
+                                        "not a package": ["width": 960, "height": 1440]]
+        oldProfile["screenWindowSize"] = ["width": 393, "height": -1]
+        let recovered = try! JSONDecoder().decode(PhoneProfile.self, from: JSONSerialization.data(withJSONObject: oldProfile))
+        precondition(recovered.apps == phone.apps && recovered.appResolutions == [secondApp.package: secondSize],
+                     "Invalid saved dimensions or package keys must not discard the phone or its valid app size")
+        precondition(recovered.screenWindowSize == nil, "Invalid saved screen dimensions must fall back to the default")
     }
 
     private static func testUSBTransport() {
@@ -413,6 +485,9 @@ struct PhoneProfilesTests {
             precondition(args.filter { $0 == "--no-audio" }.count == (expected ? 0 : 1), name)
             if case .app(let package) = target {
                 precondition(args.contains("--new-display") && args.contains("--start-app=\(package)") && args.contains("--no-power-on"), name)
+            } else {
+                precondition(!args.contains { $0.hasPrefix("--window-width") || $0.hasPrefix("--window-height") },
+                             "Full mirroring without a saved size must keep scrcpy's default sizing")
             }
         }
         func close(_ target: ScreenMirror.Target) {
@@ -435,6 +510,233 @@ struct PhoneProfilesTests {
         close(.screen)
         check(.screen, "screen-on", audio: true, expected: true)
         check(app, "app-shares-screen-audio", audio: true, expected: false)
+    }
+
+    private static func testProjectionLaunchSizes() {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("phone-plus-projection-sizes-\(UUID())")
+        try! files.createDirectory(at: root, withIntermediateDirectories: false)
+        let suite = "PhonePlusTests.ProjectionLaunchSizes.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        let store = PhoneStore(defaults: defaults)
+        let mirror = ScreenMirror()
+        defer {
+            mirror.stopAll()
+            defaults.removePersistentDomain(forName: suite)
+            try? files.removeItem(at: root)
+        }
+        let fake = root.appendingPathComponent("fake-scrcpy")
+        try! #"""
+        #!/bin/sh
+        saved=0
+        for arg do
+            case "$arg" in
+                --window-title=*) receipt=${arg#*=} ;;
+                --new-display=960x1440/176) saved=1 ;;
+            esac
+        done
+        printf '%s\n' "$$" "$@" > "$receipt.tmp"
+        /bin/mv "$receipt.tmp" "$receipt"
+        printf 'INFO: Texture: 960x1440\r\n'
+        case "$receipt" in
+            */learn)
+                if [ "$saved" = 1 ]; then
+                    attempts=0
+                    while [ ! -f "$receipt.resize" ]; do
+                        attempts=$((attempts + 1))
+                        [ "$attempts" -lt 200 ] || exit 1
+                        /bin/sleep 0.02
+                    done
+                    # An ordinary rotation texture is not a user resize.
+                    printf 'INFO: Texture (VideoToolbox): 1440x960\r\n'
+                    # A resize request can arrive across multiple reads, and the accepted size can differ.
+                    printf 'VERBOSE: resize_dis'
+                    /bin/sleep 0.03
+                    printf 'play(901, 721)\r\n' >&2
+                    printf 'INFO: Texture (VideoToolbox): 900x720\r\n'
+                fi ;;
+            */screen|*/legacy)
+                printf 'VERBOSE: resize_display(701, 501)\r\nINFO: Texture: 700x500\r\n' ;;
+            */quick-exit)
+                printf 'VERBOSE: resize_display(1001, 801)\nINFO: Texture: 1000x800'
+                exit 0 ;;
+        esac
+        exec /bin/sleep 15
+        """#.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        let package = "com.example.learn"
+        let sibling = "com.example.sibling"
+        let legacyPackage = "com.example.legacy"
+        let appTarget = ScreenMirror.Target.app(package)
+        let siblingTarget = ScreenMirror.Target.app(sibling)
+        let oldSize = AppResolution(width: 960, height: 1440)!
+        let learned = AppResolution(width: 900, height: 720)!
+        let siblingSize = AppResolution(width: 1200, height: 720)!
+        let screenSize = ScreenWindowSize(width: 393, height: 824)!
+        let tabletPackage = "com.example.tablet"
+        let phone = PhoneProfile(name: "Phone", model: "Pixel", apps: [.init(package: tabletPackage, name: "Tablet")],
+                                 appResolutions: [package: oldSize, sibling: siblingSize], screenWindowSize: screenSize)
+        let other = PhoneProfile(name: "Other", model: "Pixel", appResolutions: [package: siblingSize])
+        store.add(phone)
+        store.add(other)
+        var changes: [(UUID, String, AppResolution?)] = []
+        mirror.onAppResolutionChange = { profileID, package, size in
+            changes.append((profileID, package, size))
+            store.setAppResolution(size, profileID: profileID, package: package)
+        }
+        let coreFlags = "  --new-display[=size]\n  --start-app=name\n  --no-vd-system-decorations\n"
+        let legacySupport = ScreenMirror.AppLaunchSupport(help: coreFlags, exitCode: 0)
+        let flexFlags = coreFlags + "  -x, --flex-display\n"
+        let flexSupport = ScreenMirror.AppLaunchSupport(help: flexFlags + "  --no-window-aspect-ratio-lock\n", exitCode: 0)
+        let flexWithoutAspectFlag = ScreenMirror.AppLaunchSupport(help: flexFlags, exitCode: 0)
+
+        func receipt(_ name: String) -> [String] {
+            let text = try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)
+            return text?.split(separator: "\n").map(String.init) ?? []
+        }
+        func launch(_ target: ScreenMirror.Target, _ name: String, _ support: ScreenMirror.AppLaunchSupport,
+                    _ size: AppResolution?, mode: AppDisplayMode = .flexible,
+                    defaults: (size: AppResolution, dpi: Int)? = nil) -> [String] {
+            var startupFinished = false
+            let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "phone",
+                                      title: root.appendingPathComponent(name).path,
+                                      preferences: MirrorPreferences(audio: false, alwaysOnTop: true, turnScreenOff: true, record: true),
+                                      profileID: phone.id, appLaunchSupport: support, appResolution: size,
+                                      appDisplayMode: mode, flexDefaults: defaults, screenWindowSize: screenSize) { startupFinished = true }
+            precondition(result.ok, result.message)
+            wait("Timed out waiting for \(name) scrcpy startup") { startupFinished && !receipt(name).isEmpty }
+            return receipt(name)
+        }
+        func assertFlexArgs(_ args: [String], display: String) {
+            precondition(args.contains("--flex-display") &&
+                         args.filter { $0 == "--new-display" || $0.hasPrefix("--new-display=") } == [display],
+                         "Flexible projection must use \(display) for its initial display")
+            precondition(!args.contains { $0.hasPrefix("--window-width") || $0.hasPrefix("--window-height") },
+                         "scrcpy 5.0.1 rejects explicit window dimensions with --flex-display (\(display))")
+        }
+
+        store.setAppDisplayMode(.tablet, profileID: phone.id, package: tabletPackage)
+        let savedMode = PhoneStore(defaults: defaults).phone(phone.id)?.appDisplayModes[tabletPackage]
+        precondition(savedMode == .tablet && store.phone(other.id)?.appDisplayModes.isEmpty == true)
+        let tabletArgs = launch(.app(tabletPackage), "tablet", legacySupport, oldSize, mode: savedMode!)
+        precondition(tabletArgs.contains("--new-display=1920x1200/240") && tabletArgs.contains("--window-width=960") &&
+                     tabletArgs.contains("--window-height=600") && !tabletArgs.contains("--flex-display") &&
+                     !tabletArgs.contains("--new-display=960x1440"), "HD Tablet must keep a fixed high-resolution virtual display")
+        precondition(!tabletArgs.contains("--render-fit=letterbox") &&
+                     !mirror.appDisplayResets(for: phone.id).contains { $0.package == tabletPackage })
+        let modernTablet = launch(.app("com.example.tabletmodern"), "tablet-modern",
+                                  .init(help: flexFlags + "  --render-fit=mode\n", exitCode: 0), nil, mode: .tablet)
+        precondition(modernTablet.contains("--render-fit=letterbox") && !modernTablet.contains("--flex-display"))
+        store.setAppDisplayMode(.flexible, profileID: phone.id, package: tabletPackage)
+        precondition(PhoneStore(defaults: defaults).phone(phone.id)?.appDisplayModes[tabletPackage] == .flexible)
+        store.setAppDisplayMode(.phone, profileID: phone.id, package: tabletPackage)
+        precondition(PhoneStore(defaults: defaults).phone(phone.id)?.appDisplayModes.isEmpty == true)
+
+        var defaultReady = false
+        let phonePackage = "com.example.phoneaspect"
+        let defaultTarget = ScreenMirror.Target.app(phonePackage)
+        let defaultResult = mirror.start(defaultTarget, scrcpy: fake.path, adb: "/usr/bin/false", serial: "phone",
+                                         title: root.appendingPathComponent("phone-aspect").path,
+                                         preferences: MirrorPreferences(audio: false), profileID: phone.id,
+                                         appLaunchSupport: flexSupport, appResolution: siblingSize) { defaultReady = true }
+        precondition(defaultResult.ok, defaultResult.message)
+        wait("Timed out waiting for default phone aspect") { defaultReady && !receipt("phone-aspect").isEmpty }
+        let defaultArgs = receipt("phone-aspect")
+        precondition(defaultArgs.contains("--new-display") && defaultArgs.contains("--start-app=\(phonePackage)") &&
+                     !defaultArgs.contains("--flex-display") &&
+                     !defaultArgs.contains { $0.hasPrefix("--new-display=") || $0.hasPrefix("--window-width") || $0.hasPrefix("--window-height") },
+                     "The default must use the phone's display even with stale landscape size and flex support")
+
+        let screenArgs = launch(.screen, "screen", flexSupport, oldSize, mode: .tablet)
+        precondition(screenArgs.contains("--window-width=393") && screenArgs.contains("--window-height=824"))
+        precondition(screenArgs.contains("--stay-awake") && screenArgs.contains("--keyboard=uhid") &&
+                     screenArgs.contains("--turn-screen-off") && screenArgs.contains("--always-on-top") &&
+                     screenArgs.contains { $0.hasPrefix("--record=") })
+        precondition(!screenArgs.contains { $0.hasPrefix("--new-display") || $0.hasPrefix("--start-app") || $0.hasPrefix("--verbosity") } &&
+                     !screenArgs.contains("--flex-display") && !screenArgs.contains("--no-window-aspect-ratio-lock"),
+                     "Full mirroring may restore its window but must not use virtual-display controls")
+
+        let legacyArgs = launch(.app(legacyPackage), "legacy", legacySupport, oldSize)
+        precondition(legacyArgs.contains("--start-app=\(legacyPackage)") && legacyArgs.contains("--new-display") &&
+                     !legacyArgs.contains("--flex-display") && !legacyArgs.contains("--no-window-aspect-ratio-lock") &&
+                     !legacyArgs.contains { $0.hasPrefix("--verbosity") || $0.hasPrefix("--new-display=") },
+                     "Older scrcpy versions must continue launching without flex options")
+
+        let siblingArgs = launch(siblingTarget, "sibling", flexWithoutAspectFlag, siblingSize)
+        assertFlexArgs(siblingArgs, display: "--new-display=1200x720")
+        precondition(!siblingArgs.contains("--no-window-aspect-ratio-lock"), "Use only the aspect-ratio options supported by this build")
+        let calibrated = (size: AppResolution(width: 400, height: 880)!, dpi: 176)
+        let freshFlexArgs = launch(.app("com.example.freshflex"), "fresh-flex", flexSupport, nil, defaults: calibrated)
+        assertFlexArgs(freshFlexArgs, display: "--new-display=400x880/176")
+        let appArgs = launch(appTarget, "learn", flexSupport, oldSize, defaults: calibrated)
+        assertFlexArgs(appArgs, display: "--new-display=960x1440/176")
+        precondition(appArgs.contains("--no-window-aspect-ratio-lock") && appArgs.contains("--verbosity=verbose") &&
+                     appArgs.contains("--no-vd-system-decorations") && appArgs.contains("--no-power-on") &&
+                     appArgs.contains("--start-app=\(package)"))
+        precondition(!appArgs.contains { $0.hasPrefix("--record") } && !appArgs.contains("--stay-awake") && !appArgs.contains("--turn-screen-off"),
+                     "App projection must not inherit screen-only preferences")
+        precondition(changes.isEmpty, "Startup textures and unsupported sessions must not learn a size")
+
+        try! Data().write(to: root.appendingPathComponent("learn.resize"))
+        wait("Timed out waiting for the accepted app resolution") { store.phone(phone.id)?.appResolutions[package] == learned }
+        precondition(changes.count == 1 && changes[0].0 == phone.id && changes[0].1 == package && changes[0].2 == learned,
+                     "Only a confirmed resize, not the rotation, baseline, or unaccepted request, should be saved")
+        precondition(PhoneStore(defaults: defaults).phone(phone.id)?.appResolutions[package] == learned)
+
+        precondition(mirror.appDisplayResets(for: other.id).isEmpty, "A running app cannot be reset through another phone's context")
+        let context = mirror.appDisplayResets(for: phone.id).first { $0.package == package }!
+        var resetStartupFinished = false
+        precondition(mirror.resetAppDisplay(context, onStartupFinished: { resetStartupFinished = true }),
+                     "Reset should restart the selected app")
+        wait("Timed out waiting for the reset app to relaunch") {
+            let newArgs = receipt("learn")
+            return resetStartupFinished && !newArgs.isEmpty && newArgs.first != appArgs.first && mirror.isRunning(appTarget)
+        }
+        precondition(!mirror.resetAppDisplay(context), "A stale confirmation must not restart the replacement session")
+        let resetArgs = receipt("learn")
+        assertFlexArgs(resetArgs, display: "--new-display=400x880/176")
+        precondition(resetArgs.contains("--start-app=\(package)"), "Reset must relaunch the selected app")
+        precondition(changes.count == 2 && changes[1].0 == phone.id && changes[1].1 == package && changes[1].2 == nil)
+        let reopened = PhoneStore(defaults: defaults)
+        precondition(reopened.phone(phone.id)?.appResolutions == [sibling: siblingSize] && reopened.phone(other.id)?.appResolutions == [package: siblingSize])
+        precondition(reopened.phone(phone.id)?.screenWindowSize == screenSize && mirror.isRunning(.screen) && mirror.isRunning(siblingTarget) &&
+                     receipt("screen") == screenArgs && receipt("sibling") == siblingArgs,
+                     "Reset must leave full mirroring and other apps untouched")
+
+        let quickPackage = "com.example.quickexit"
+        let quickTarget = ScreenMirror.Target.app(quickPackage)
+        var quickExited = false
+        mirror.onExit = { target, code, _ in
+            guard target == quickTarget else { return }
+            precondition(code == 0 && store.phone(phone.id)?.appResolutions[quickPackage] == AppResolution(width: 1000, height: 800),
+                         "Final scrcpy output must be handled before the exit callback, even without a final newline")
+            quickExited = true
+        }
+        let quickArgs = launch(quickTarget, "quick-exit", flexSupport, nil)
+        assertFlexArgs(quickArgs, display: "--new-display")
+        wait("Timed out waiting for quick scrcpy exit") { quickExited }
+    }
+
+    private static func testScreenWindowObservation() {
+        let frame = CGRect(x: -250, y: 110, width: 393, height: 852)
+        let initial = ScreenWindowSize(windowFrame: frame, titleBarHeight: 28)
+        precondition(initial == ScreenWindowSize(width: 393, height: 824),
+                     "Use SDL content size in logical points, excluding the title bar")
+        precondition(ScreenWindowSize(windowFrame: frame, titleBarHeight: frame.height) == nil)
+        let resized = ScreenWindowSize(width: 440, height: 900)!
+        let final = ScreenWindowSize(width: 430, height: 875)!
+        var observation = ScreenWindowSizeObservation(settleDelay: 0.25)
+        precondition(observation.observe(nil, at: 0) == nil)
+        precondition(observation.observe(initial, at: 1) == nil && observation.observe(initial, at: 2) == nil,
+                     "Never persist the auto-sized baseline")
+        precondition(observation.observe(resized, at: 3) == nil)
+        precondition(observation.observe(resized, at: 3.20) == nil, "Wait for resizing to settle")
+        precondition(observation.observe(resized, at: 3.30) == resized)
+        precondition(observation.observe(resized, at: 4) == nil, "Report a settled size only once")
+        precondition(observation.observe(final, at: 5) == nil && observation.observe(nil, at: 5.1) == nil)
+        precondition(observation.finish() == final && observation.finish() == nil,
+                     "Closing during a resize must save the last observed content size once")
     }
 
     private static func testCastAvailability() {

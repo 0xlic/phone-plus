@@ -26,6 +26,19 @@ struct ProjectionApp: Identifiable, Hashable, Codable {
     private enum CodingKeys: String, CodingKey { case package, name }
 }
 
+struct AppResolution: Codable, Equatable {
+    let width: Int
+    let height: Int
+
+    init?(width: Int, height: Int) {
+        guard (1...16384).contains(width), (1...16384).contains(height) else { return nil }
+        self.width = width
+        self.height = height
+    }
+}
+
+enum AppDisplayMode: String, Codable { case phone, flexible, tablet }
+
 enum PhoneTransport: String, Codable { case wireless, usb }
 
 struct PhoneProfile: Identifiable, Codable {
@@ -39,6 +52,9 @@ struct PhoneProfile: Identifiable, Codable {
     var usbSerial: String? = nil
     var mirror = MirrorPreferences()
     var apps: [ProjectionApp] = []
+    var appResolutions: [String: AppResolution] = [:]
+    var screenWindowSize: ScreenWindowSize? = nil
+    var appDisplayModes: [String: AppDisplayMode] = [:]
 }
 
 extension PhoneProfile {
@@ -55,6 +71,18 @@ extension PhoneProfile {
         usbSerial = try values.decodeIfPresent(String.self, forKey: .usbSerial)
         mirror = try values.decode(MirrorPreferences.self, forKey: .mirror)
         apps = try values.decode([ProjectionApp].self, forKey: .apps)
+        // Missing in older profiles. Invalid size preferences must not prevent loading a phone.
+        screenWindowSize = try? values.decode(ScreenWindowSize.self, forKey: .screenWindowSize)
+        struct SavedSize: Decodable {
+            let size: AppResolution?
+            init(from decoder: Decoder) {
+                size = (try? AppResolution(from: decoder)).flatMap { AppResolution(width: $0.width, height: $0.height) }
+            }
+        }
+        let sizes = (try? values.decode([String: SavedSize].self, forKey: .appResolutions)) ?? [:]
+        appResolutions = sizes.filter { AndroidAppLaunch.isValidPackage($0.key) }.compactMapValues(\.size)
+        let modes = (try? values.decode([String: String].self, forKey: .appDisplayModes)) ?? [:]
+        appDisplayModes = modes.filter { AndroidAppLaunch.isValidPackage($0.key) }.compactMapValues(AppDisplayMode.init(rawValue:))
     }
 }
 
@@ -93,6 +121,18 @@ final class PhoneStore: ObservableObject {
         guard let index = phones.firstIndex(where: { $0.id == id }) else { return }
         change(&phones[index])
         save()
+    }
+
+    func setAppResolution(_ size: AppResolution?, profileID: UUID, package: String) {
+        guard let profile = phone(profileID), AndroidAppLaunch.isValidPackage(package),
+              profile.appResolutions[package] != size else { return }
+        update(profileID) { $0.appResolutions[package] = size }
+    }
+
+    func setAppDisplayMode(_ mode: AppDisplayMode, profileID: UUID, package: String) {
+        guard let profile = phone(profileID), profile.apps.contains(where: { $0.package == package }),
+              (profile.appDisplayModes[package] ?? .phone) != mode else { return }
+        update(profileID) { $0.appDisplayModes[package] = mode == .phone ? nil : mode }
     }
 
     func add(_ phone: PhoneProfile) {
