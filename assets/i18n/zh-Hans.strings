@@ -468,8 +468,8 @@
 "Cancel" = "取消";
 /* ko: 휴대폰 삭제 */
 "Remove Phone" = "移除手机";
-/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 목록을 삭제합니다. */
-"This removes the saved settings and projection app list for “{0}” from this Mac." = "这将从此 Mac 上移除“{0}”的已保存设置和投屏应用列表。";
+/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 바로가기를 삭제합니다. 휴대폰의 앱은 삭제되지 않습니다. */
+"This removes the settings and projection app shortcuts for “{0}” from this Mac. Apps on the phone are not uninstalled." = "这将从此 Mac 移除“{0}”的设置和投屏应用快捷方式，不会卸载手机上的应用。";
 /* ko: 저장된 휴대폰 */
 "Saved Phones" = "已保存的手机";
 /* ko: 휴대폰 추가… */
@@ -500,8 +500,8 @@
 "Connect this phone to add projection apps." = "连接此手机后，即可添加投屏应用。";
 /* ko: 프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요. */
 "Switch to this phone to add projection apps." = "切换到此手机后，即可添加投屏应用。";
-/* ko: 앱 바로가기는 ~/Applications/Phone Plus에 저장돼요. */
-"App shortcuts are saved in ~/Applications/Phone Plus." = "应用快捷方式保存在 ~/Applications/Phone Plus。";
+/* ko: 바로가기는 휴대폰별로 따로 저장돼요. */
+"Shortcuts are stored separately for each phone." = "每部手机的投屏快捷方式单独保存。";
 /* ko: Finder에서 보기 */
 "Show in Finder" = "在 Finder 中显示";
 /* ko: Mac 앱을 업데이트하지 못했어요 */

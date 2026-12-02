@@ -468,8 +468,8 @@
 "Cancel" = "キャンセル";
 /* ko: 휴대폰 삭제 */
 "Remove Phone" = "スマートフォンを削除";
-/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 목록을 삭제합니다. */
-"This removes the saved settings and projection app list for “{0}” from this Mac." = "この Mac から「{0}」の設定と投影アプリのリストが削除されます。";
+/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 바로가기를 삭제합니다. 휴대폰의 앱은 삭제되지 않습니다. */
+"This removes the settings and projection app shortcuts for “{0}” from this Mac. Apps on the phone are not uninstalled." = "この Mac から「{0}」の設定と投影アプリのショートカットを削除します。スマートフォンのアプリは削除されません。";
 /* ko: 저장된 휴대폰 */
 "Saved Phones" = "登録済みのスマートフォン";
 /* ko: 휴대폰 추가… */
@@ -500,8 +500,8 @@
 "Connect this phone to add projection apps." = "投影アプリを追加するには、このスマートフォンを接続してください。";
 /* ko: 프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요. */
 "Switch to this phone to add projection apps." = "投影アプリを追加するには、このスマートフォンに切り替えてください。";
-/* ko: 앱 바로가기는 ~/Applications/Phone Plus에 저장돼요. */
-"App shortcuts are saved in ~/Applications/Phone Plus." = "アプリのショートカットは ~/Applications/Phone Plus に保存されます。";
+/* ko: 바로가기는 휴대폰별로 따로 저장돼요. */
+"Shortcuts are stored separately for each phone." = "ショートカットはスマートフォンごとに保存されます。";
 /* ko: Finder에서 보기 */
 "Show in Finder" = "Finder に表示";
 /* ko: Mac 앱을 업데이트하지 못했어요 */

@@ -65,7 +65,7 @@ final class SettingsModel: ObservableObject {
         done(.failure(CocoaError(.featureUnsupported)))
     }
     var launch: (UUID, String) -> Void = { _, _ in }
-    var revealShortcuts: () -> Void = {}
+    var revealShortcuts: (UUID) -> Void = { _ in }
     var diagnostics: () -> Void = {}
 
     init(store: PhoneStore) { self.store = store }
@@ -464,7 +464,7 @@ private struct PhoneSettingsView: View {
                 model.remove(phone.id)
             }
         } message: { phone in
-            Text(L("이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 목록을 삭제합니다.", "This removes the saved settings and projection app list for “{0}” from this Mac.", phone.name))
+            Text(L("이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 바로가기를 삭제합니다. 휴대폰의 앱은 삭제되지 않습니다.", "This removes the settings and projection app shortcuts for “{0}” from this Mac. Apps on the phone are not uninstalled.", phone.name))
         }
     }
 
@@ -857,10 +857,10 @@ private struct PhoneSettingsView: View {
             }
             if !phone.apps.isEmpty {
                 HStack {
-                    Text(L("앱 바로가기는 ~/Applications/Phone Plus에 저장돼요.", "App shortcuts are saved in ~/Applications/Phone Plus."))
+                    Text(L("바로가기는 휴대폰별로 따로 저장돼요.", "Shortcuts are stored separately for each phone."))
                         .font(.callout).foregroundStyle(.secondary)
                     Spacer()
-                    Button(L("Finder에서 보기", "Show in Finder"), action: model.revealShortcuts)
+                    Button(L("Finder에서 보기", "Show in Finder")) { model.revealShortcuts(phone.id) }
                 }
             }
             settingsCard {

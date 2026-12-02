@@ -662,6 +662,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let package: String
     }
     private var shortcutNames: [ShortcutKey: String] = [:]
+    private var shortcutProfiles: Set<UUID>? // nil until the first sync, including an empty store
+    private var shortcutActiveID: UUID?
     private let shortcutQueue = DispatchQueue(label: "phone-app-shortcuts", qos: .utility)
     private var pendingIconPackages: Set<String> = []
     private var readingIcons = false
@@ -698,9 +700,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.repair = { [weak self] in self?.addPhone(repair: $0) }
         settingsModel.catalog = { [weak self] id, refresh, done in self?.loadCatalog(id, refresh: refresh, done: done) }
         settingsModel.launch = { [weak self] id, package in self?.openApp(id, package: package) }
-        settingsModel.revealShortcuts = { [weak self] in
+        settingsModel.revealShortcuts = { [weak self] id in
             self?.shortcutQueue.async {
-                DispatchQueue.main.async { NSWorkspace.shared.open(AppShortcuts.defaultDirectory) }
+                DispatchQueue.main.async { NSWorkspace.shared.open(AppShortcuts.directory(for: id)) }
             }
         }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
@@ -771,12 +773,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for key in removed where key.profileID == connectedID { pendingIconPackages.remove(key.package) }
         }
         shortcutNames = desired
-        guard !changed.isEmpty || !removed.isEmpty else { return }
+        let packages = Dictionary(uniqueKeysWithValues: store.phones.map { ($0.id, Set($0.apps.map(\.package))) })
+        let profiles = Set(packages.keys), activeID = store.activeID
+        let updateLink = shortcutProfiles != profiles || shortcutActiveID != activeID
+        shortcutProfiles = profiles
+        shortcutActiveID = activeID
+        guard updateLink || !changed.isEmpty || !removed.isEmpty else { return }
         shortcutQueue.async {
             var firstError: Error?
             func record(_ error: Error) {
                 log("Mac app shortcut: \(error)")
                 if firstError == nil { firstError = error }
+            }
+            if updateLink {
+                do { try AppShortcuts.activate(profileID: activeID, savedProfiles: profiles, savedPackages: packages) }
+                catch { record(error) }
             }
             for (key, name) in changed {
                 do { try Self.installShortcut(key, name: name) }
@@ -784,8 +795,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.publishShortcutIcon(key)
             }
             for key in removed {
-                do { _ = try AppShortcuts.remove(profileID: key.profileID, package: key.package) }
-                catch { record(error) }
+                // On a profile change, activate already reconciled every folder with this snapshot.
+                if !updateLink {
+                    do { _ = try AppShortcuts.remove(profileID: key.profileID, package: key.package) }
+                    catch { record(error) }
+                }
                 DispatchQueue.main.async {
                     self.settingsModel.setAppIcon(nil, profileID: key.profileID, package: key.package)
                 }
