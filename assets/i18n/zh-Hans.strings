@@ -520,10 +520,10 @@
 "Follow Phone (Default)" = "跟随手机（默认）";
 /* ko: 크기 자유 조절 */
 "Free Resize" = "自由调整大小";
-/* ko: HD 태블릿 (가로) */
-"HD Tablet (Landscape)" = "高清平板（横屏）";
-/* ko: 변경 사항은 다음 앱 실행부터 적용돼요. HD 태블릿 모드를 사용하려면 앱이 넓은 화면 레이아웃을 지원해야 해요. */
-"Changes apply the next time you launch the app. HD Tablet requires the app to support wide layouts." = "更改将在下次启动应用时生效。使用高清平板模式要求应用支持宽屏布局。";
+/* ko: HD 태블릿 (와이드) */
+"HD Tablet (Wide)" = "高清平板（宽屏）";
+/* ko: HD 태블릿은 넓은 가상 화면을 요청하지만, 앱은 세로로 표시될 수 있어요. 돌아가려면 ‘{0}’을 선택하세요. 변경 사항은 다음 앱 실행부터 적용돼요. */
+"HD Tablet requests a wide virtual display, but apps may stay in portrait. To switch back, choose “{0}”. Changes apply on the next app launch." = "高清平板模式会请求宽屏虚拟显示器，但应用可能仍以竖屏显示。要切换回去，请选择“{0}”。更改将在下次启动应用时生效。";
 /* ko: 열기 */
 "Open" = "打开";
 /* ko: 위로 이동 */
@@ -688,6 +688,12 @@
 "This shortcut’s phone or app was removed from Paneo." = "此快捷方式对应的手机或应用已从 Paneo 中移除。";
 /* ko: Android 앱을 열지 못했어요 */
 "Couldn't open Android app" = "无法打开 Android 应用";
+/* ko: {0} 열기 준비 중… */
+"Opening {0}…" = "正在打开 {0}…";
+/* ko: {0} 앱을 여는 데 시간이 너무 오래 걸렸어요 */
+"{0} took too long to open" = "打开 {0} 超时";
+/* ko: 휴대폰에서 영상이 들어오지 않아 앱 창 열기를 중단했어요. 휴대폰 연결을 확인하고 다시 시도하세요. */
+"No video arrived from your phone, so Paneo stopped opening the app. Check your phone’s connection and try again." = "Paneo 未收到手机的视频画面，已停止打开应用。请检查手机连接后重试。";
 /* ko: 연결 상태와 미러링 로그를 확인하세요. */
 "Check the connection and mirroring log." = "请检查连接状态和镜像日志。";
 /* ko: scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요. */

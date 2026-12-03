@@ -520,10 +520,10 @@
 "Follow Phone (Default)" = "スマートフォンに合わせる（デフォルト）";
 /* ko: 크기 자유 조절 */
 "Free Resize" = "自由にサイズ変更";
-/* ko: HD 태블릿 (가로) */
-"HD Tablet (Landscape)" = "HD タブレット（横向き）";
-/* ko: 변경 사항은 다음 앱 실행부터 적용돼요. HD 태블릿 모드를 사용하려면 앱이 넓은 화면 레이아웃을 지원해야 해요. */
-"Changes apply the next time you launch the app. HD Tablet requires the app to support wide layouts." = "変更は次回のアプリ起動時に適用されます。HD タブレットを使うには、アプリが横幅の広い画面レイアウトに対応している必要があります。";
+/* ko: HD 태블릿 (와이드) */
+"HD Tablet (Wide)" = "HD タブレット（ワイド）";
+/* ko: HD 태블릿은 넓은 가상 화면을 요청하지만, 앱은 세로로 표시될 수 있어요. 돌아가려면 ‘{0}’을 선택하세요. 변경 사항은 다음 앱 실행부터 적용돼요. */
+"HD Tablet requests a wide virtual display, but apps may stay in portrait. To switch back, choose “{0}”. Changes apply on the next app launch." = "HD タブレットは横長の仮想ディスプレイを要求しますが、アプリは縦向きのままの場合があります。元に戻すには「{0}」を選択してください。変更は次回のアプリ起動時に適用されます。";
 /* ko: 열기 */
 "Open" = "開く";
 /* ko: 위로 이동 */
@@ -688,6 +688,12 @@
 "This shortcut’s phone or app was removed from Paneo." = "このショートカットに対応するスマートフォンまたはアプリは、Paneo から削除されています。";
 /* ko: Android 앱을 열지 못했어요 */
 "Couldn't open Android app" = "Android アプリを開けませんでした";
+/* ko: {0} 열기 준비 중… */
+"Opening {0}…" = "{0} を開いています…";
+/* ko: {0} 앱을 여는 데 시간이 너무 오래 걸렸어요 */
+"{0} took too long to open" = "{0} を開くのに時間がかかりすぎました";
+/* ko: 휴대폰에서 영상이 들어오지 않아 앱 창 열기를 중단했어요. 휴대폰 연결을 확인하고 다시 시도하세요. */
+"No video arrived from your phone, so Paneo stopped opening the app. Check your phone’s connection and try again." = "スマートフォンから映像を受信できなかったため、Paneo はアプリを開く処理を中止しました。スマートフォンの接続を確認してから、もう一度お試しください。";
 /* ko: 연결 상태와 미러링 로그를 확인하세요. */
 "Check the connection and mirroring log." = "接続状態とミラーリングのログを確認してください。";
 /* ko: scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요. */

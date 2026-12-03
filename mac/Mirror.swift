@@ -48,9 +48,18 @@ struct AndroidAppLaunch: Equatable {
     }
 }
 
-/// The Android phone's effective (override-aware) display metrics. The flex client
-/// sends logical window points, so size and density must be scaled together.
-struct PhoneDisplayMetrics {
+struct VirtualDisplaySpec: Equatable {
+    let size: AppResolution
+    let dpi: Int
+    var scrcpyValue: String { "\(size.width)x\(size.height)/\(dpi)" }
+}
+
+/// The Android phone's effective (override-aware) display metrics.
+/// Decoupled virtual displays stay near the phone's native density so Retina
+/// windows stay sharp and apps that cache main-display DPI don't blow up.
+struct PhoneDisplayMetrics: Equatable {
+    static let fallback = Self(size: AppResolution(width: 1080, height: 2400)!, dpi: 420)
+
     let size: AppResolution
     let dpi: Int
 
@@ -73,15 +82,69 @@ struct PhoneDisplayMetrics {
         return Self(size: size, dpi: dpi)
     }
 
-    func flexibleDefaults(available: CGSize, backingScale: CGFloat) -> (size: AppResolution, dpi: Int)? {
+    func defaultFlexWindow(available: CGSize, backingScale: CGFloat) -> AppResolution? {
         let scale = min(1 / max(1, backingScale), available.width * 0.9 / CGFloat(size.width),
                         available.height * 0.9 / CGFloat(size.height))
         guard scale.isFinite, scale > 0 else { return nil }
-        // Round down to even video dimensions so the initial frame doesn't need a decoder realignment.
         func even(_ points: CGFloat) -> Int { max(2, Int(points / 2) * 2) }
-        guard let initial = AppResolution(width: even(CGFloat(size.width) * scale),
-                                          height: even(CGFloat(size.height) * scale)) else { return nil }
-        return (initial, max(72, Int((CGFloat(dpi) * scale).rounded())))
+        return AppResolution(width: even(CGFloat(size.width) * scale),
+                             height: even(CGFloat(size.height) * scale))
+    }
+
+    /// Computes a high-DPI Android virtual display matching `window`'s aspect ratio.
+    /// Aims for 1 Android dp per macOS point (at least 360 dp on the short edge)
+    /// while keeping DPI close to the handset's native density within a smooth encoder budget.
+    func virtualDisplay(forWindow window: AppResolution) -> VirtualDisplaySpec {
+        let shortPt = CGFloat(min(window.width, window.height))
+        let dpScale = max(1.0, 360.0 / max(1.0, shortPt))
+        let targetWidthDp = CGFloat(window.width) * dpScale
+        let targetHeightDp = CGFloat(window.height) * dpScale
+        let nativeDensityScale = CGFloat(dpi) / 160.0
+        let rawWidth = targetWidthDp * nativeDensityScale
+        let rawHeight = targetHeightDp * nativeDensityScale
+        let maxPixels = max(CGFloat(size.width) * CGFloat(size.height), 3_686_400)
+        let maxLongEdge = max(CGFloat(max(size.width, size.height)), 2560)
+        let fit = min(1.0, maxLongEdge / max(1.0, max(rawWidth, rawHeight)),
+                      sqrt(maxPixels / max(1.0, rawWidth * rawHeight)))
+        func align8(_ value: CGFloat) -> Int { max(16, Int((value / 8).rounded()) * 8) }
+        let width = align8(rawWidth * fit)
+        let height = align8(rawHeight * fit)
+        let virtualDPI = max(160, min(1200, Int((CGFloat(dpi) * fit).rounded())))
+        return VirtualDisplaySpec(size: AppResolution(width: width, height: height)!, dpi: virtualDPI)
+    }
+
+    /// Fixed 16:10 high-DPI tablet display (~960×600 dp, hitting sw600dp / w840dp
+    /// breakpoints at 1:1 Android dp to macOS points inside the 960×600 window).
+    var tabletDisplay: VirtualDisplaySpec {
+        if dpi >= 440 {
+            return VirtualDisplaySpec(size: AppResolution(width: 2560, height: 1600)!, dpi: 420)
+        }
+        return VirtualDisplaySpec(size: AppResolution(width: 1920, height: 1200)!, dpi: 320)
+    }
+}
+
+struct FlexibleDisplayGeometry {
+    static let fallbackWindow = AppResolution(width: 400, height: 840)!
+
+    static func initialWindowSize(remembered: AppResolution?, defaultWindow: AppResolution) -> AppResolution {
+        guard let remembered else { return defaultWindow }
+        let minimum = min(defaultWindow.width, defaultWindow.height, 280)
+        return min(remembered.width, remembered.height) >= minimum ? remembered : defaultWindow
+    }
+
+    /// Re-creating the virtual display is only needed when the window's aspect ratio
+    /// changes noticeably or crosses a major layout size threshold; pure proportional
+    /// scaling already has 2×–3× Retina source pixels and needs no flicker.
+    static func shouldReapplyDisplay(from oldWindow: AppResolution, to newWindow: AppResolution) -> Bool {
+        let oldRatio = Double(oldWindow.width) / Double(oldWindow.height)
+        let newRatio = Double(newWindow.width) / Double(newWindow.height)
+        if abs(newRatio - oldRatio) / max(oldRatio, newRatio) >= 0.06 { return true }
+        let oldTablet = min(oldWindow.width, oldWindow.height) >= 600 || max(oldWindow.width, oldWindow.height) >= 840
+        let newTablet = min(newWindow.width, newWindow.height) >= 600 || max(newWindow.width, newWindow.height) >= 840
+        if oldTablet != newTablet { return true }
+        let widthDelta = abs(Double(newWindow.width - oldWindow.width)) / Double(max(1, oldWindow.width))
+        let heightDelta = abs(Double(newWindow.height - oldWindow.height)) / Double(max(1, oldWindow.height))
+        return max(newWindow.width, newWindow.height) >= 560 && max(widthDelta, heightDelta) >= 0.30
     }
 }
 
@@ -98,30 +161,36 @@ final class ScreenMirror {
         let id = UUID()
         let process = Process()
         let serial: String
+        let adb: String
         let forwardsAudio: Bool
         var stopRequested = false
         var recording = false
         var startupFinished: (() -> Void)?
+        var startupTimedOut = false
         var profileID: UUID?
         var flexDisplay = false
-        var lastTexture: AppResolution?
+        var lockLandscapeOrientation = false
+        var appliedOrientationLock = false
+        var activeFlexWindow: AppResolution?
         var savedResolution: AppResolution?
-        var resizeRequests: [(size: AppResolution, time: DispatchTime)] = []
         var resettingDisplay = false
         var restartAtDefault: ((@escaping () -> Void) -> (ok: Bool, message: String))?
+        var restartAtSize: ((AppResolution, ScreenWindowPlacement?) -> (ok: Bool, message: String))?
         var screenWindowTracker: ScreenWindowSizeTracker?
         var resetButton: ProjectionResetButton?
 
-        init(serial: String, forwardsAudio: Bool) {
+        init(serial: String, adb: String, forwardsAudio: Bool) {
             self.serial = serial
+            self.adb = adb
             self.forwardsAudio = forwardsAudio
         }
     }
 
-    /// scrcpy logs to C stdout, which is block-buffered on a pipe. Use a PTY for flex sessions so
-    /// the size is visible while the window is still running, without wrapping or changing its PID.
+    /// scrcpy logs to C stdout, which is block-buffered on a pipe. Use a PTY for app sessions so
+    /// startup and resize events arrive while scrcpy is still running, without changing its PID.
     private final class ProcessOutput {
         let writer: FileHandle
+        let usesPTY: Bool
         private let queue = DispatchQueue(label: "paneo.scrcpy-output")
         private let source: DispatchSourceRead
         private let descriptor: Int32
@@ -132,7 +201,8 @@ final class ScreenMirror {
         init?(lineBuffered: Bool, receive: @escaping (String) -> Void) {
             var reader: Int32 = -1
             var output: Int32 = -1
-            if !lineBuffered || openpty(&reader, &output, nil, nil, nil) != 0 {
+            let usesPTY = lineBuffered && openpty(&reader, &output, nil, nil, nil) == 0
+            if !usesPTY {
                 var pair: [Int32] = [-1, -1]
                 guard Darwin.pipe(&pair) == 0 else { return nil }
                 reader = pair[0]
@@ -152,6 +222,7 @@ final class ScreenMirror {
                 Darwin.close(output)
                 return nil
             }
+            self.usesPTY = usesPTY
             descriptor = reader
             writer = FileHandle(fileDescriptor: output, closeOnDealloc: true)
             self.receive = receive
@@ -209,8 +280,14 @@ final class ScreenMirror {
     private var pendingAppReset: (target: Target, start: () -> Void)?
     var onExit: (Target, Int32, Bool) -> Void = { _, _, _ in }
     var onAppLaunchError: (String, String) -> Void = { _, _ in }
+    var onAppStartupTimeout: (UUID?, String) -> Void = { _, _ in }
+    private let appStartupTimeout: TimeInterval
     var onAppResolutionChange: (UUID, String, AppResolution?) -> Void = { _, _, _ in }
     var onAppDisplayResetRequested: (AppDisplayReset) -> Void = { _ in }
+
+    init(appStartupTimeout: TimeInterval = 15) {
+        self.appStartupTimeout = appStartupTimeout
+    }
 
     var isRunning: Bool { isRunning(.screen) }
     func isRunning(_ target: Target) -> Bool {
@@ -392,23 +469,27 @@ final class ScreenMirror {
             guard AndroidAppLaunch.isValidPackage(package) else { return nil }
             identifier = package.replacingOccurrences(of: "_", with: "-")
         }
-        guard let icon = NSImage(contentsOf: directory.appendingPathComponent("scrcpy.png")) else { return nil }
         let bundle = directory.appendingPathComponent("Projection.app", isDirectory: true)
         let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
         let binaries = contents.appendingPathComponent("MacOS", isDirectory: true)
+        let resources = contents.appendingPathComponent("Resources", isDirectory: true)
         let executable = binaries.appendingPathComponent("scrcpy")
         let info = ["CFBundleIdentifier": "io.github.0xlic.phone-plus.projection.\(identifier)",
                     "CFBundleName": title, "CFBundleDisplayName": title,
-                    "CFBundleExecutable": "scrcpy", "CFBundlePackageType": "APPL", "CFBundleVersion": "1"]
+                    "CFBundleExecutable": "scrcpy", "CFBundlePackageType": "APPL", "CFBundleVersion": "2",
+                    "CFBundleIconFile": "scrcpy.png"]
         do {
             let files = FileManager.default
             try files.createDirectory(at: binaries, withIntermediateDirectories: true)
+            try files.createDirectory(at: resources, withIntermediateDirectories: false)
+            // LaunchServices can resolve the bundle icon before SDL applies the window icon.
+            try files.copyItem(at: directory.appendingPathComponent("scrcpy.png"),
+                               to: resources.appendingPathComponent("scrcpy.png"))
             // Use the installed executable directly; keep its signature, dependencies and resolved resource paths.
             try files.createSymbolicLink(at: executable, withDestinationURL: scrcpy)
             let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             try plist.write(to: contents.appendingPathComponent("Info.plist"))
-            // SDL registers the app before loading scrcpy.png. Give LaunchServices the same icon first.
-            return NSWorkspace.shared.setIcon(icon, forFile: bundle.path) ? executable : nil
+            return executable
         } catch { return nil }
     }
 
@@ -416,7 +497,9 @@ final class ScreenMirror {
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
                preferences: MirrorPreferences, profileID: UUID? = nil, appLaunchSupport: AppLaunchSupport? = nil,
                appResolution: AppResolution? = nil, appDisplayMode: AppDisplayMode = .phone,
-               flexDefaults: (size: AppResolution, dpi: Int)? = nil, appIcon: (url: URL, option: IconOption?)? = nil,
+               phoneMetrics: PhoneDisplayMetrics? = nil, defaultFlexWindow: AppResolution? = nil,
+               windowPlacement: ScreenWindowPlacement? = nil,
+               appIcon: (url: URL?, option: IconOption?)? = nil, fallbackIconURL: URL? = paneoIconURL,
                screenWindowSize: ScreenWindowSize? = nil,
                onScreenWindowSizeChanged: ((ScreenWindowSize) -> Void)? = nil,
                onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
@@ -424,7 +507,10 @@ final class ScreenMirror {
             DispatchQueue.main.async(execute: onStartupFinished)
             return (true, "")
         }
-        let flexDisplay = target != .screen && appDisplayMode == .flexible && appLaunchSupport?.supportsFlexDisplay == true
+        // Decoupled high-DPI free resize requires unlocking the window's aspect ratio;
+        // older scrcpy builds fall back to the phone's native virtual display.
+        let flexDisplay = target != .screen && appDisplayMode == .flexible &&
+            appLaunchSupport?.supportsUnlockingAspectRatio == true
         var args = ["-s", serial, "--video-bit-rate=\(preferences.quality.rawValue)", "--window-title=\(title)"]
         if preferences.alwaysOnTop { args.append("--always-on-top") }
         // scrcpy captures device-wide audio, not just the audio of a virtual display.
@@ -432,6 +518,8 @@ final class ScreenMirror {
             $0.serial == serial && $0.forwardsAudio && $0.process.isRunning
         }
         if !forwardsAudio { args.append("--no-audio") }
+        var activeFlexWindow: AppResolution?
+        var lockLandscapeOrientation = false
         switch target {
         case .screen:
             args += ["--stay-awake", "--keyboard=uhid"]   // HID 키보드: 한글 입력 호환
@@ -445,25 +533,30 @@ final class ScreenMirror {
         case .app(let package):
             // The default SDK keyboard targets this virtual display, unlike UHID on older Android releases.
             // Keep the wallpaper service off the virtual display; it can disrupt the phone's home wallpaper.
-            if flexDisplay {
-                args += ["--flex-display", "--verbosity=verbose"]
-                if appLaunchSupport?.supportsUnlockingAspectRatio == true { args.append("--no-window-aspect-ratio-lock") }
-                if appLaunchSupport?.supportsDisablingTerminalTitle == true { args.append("--no-terminal-title") }
-                if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
-            }
             if appDisplayMode == .tablet {
-                // Separate the video resolution from the Mac window size. On a 2× Retina
-                // display, 1920×1200 fills a 960×600 point window without upscaling.
-                // At 240 dpi Android sees roughly 1280×800 dp, enough for common tablet breakpoints.
-                args += ["--new-display=1920x1200/240", "--window-width=960", "--window-height=600"]
+                // Use a high-DPI 16:10 display (~960×600 dp, hitting sw600dp / w840dp
+                // breakpoints at 1:1 Android dp to macOS points) and lock the virtual
+                // display to landscape once created, just like a physical Android tablet.
+                let spec = (phoneMetrics ?? PhoneDisplayMetrics.fallback).tabletDisplay
+                args += ["--new-display=\(spec.scrcpyValue)", "--window-width=960", "--window-height=600"]
                 if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
-            } else if flexDisplay, let initial = appResolution ?? flexDefaults?.size {
-                // Keep density independent of the remembered window size so reopening does not
-                // make Android controls large or change its logical layout at the same dimensions.
-                let density = flexDefaults.map { "/\($0.dpi)" } ?? ""
-                // With --flex-display, scrcpy derives the initial window size from --new-display
-                // and rejects explicit --window-width / --window-height (scrcpy 5.0.1).
-                args.append("--new-display=\(initial.width)x\(initial.height)\(density)")
+                lockLandscapeOrientation = true
+            } else if flexDisplay {
+                // Keep the Android virtual display decoupled from 1× macOS logical points:
+                // scrcpy's --flex-display sends logical points as pixels and forces ultra-low
+                // DPIs that break apps caching main-display density (such as WeChat).
+                let metrics = phoneMetrics ?? PhoneDisplayMetrics.fallback
+                let defaultWindow = defaultFlexWindow ?? FlexibleDisplayGeometry.fallbackWindow
+                let initialWindow = FlexibleDisplayGeometry.initialWindowSize(remembered: appResolution,
+                                                                              defaultWindow: defaultWindow)
+                let spec = metrics.virtualDisplay(forWindow: initialWindow)
+                activeFlexWindow = initialWindow
+                lockLandscapeOrientation = initialWindow.width > initialWindow.height
+                args += ["--new-display=\(spec.scrcpyValue)",
+                         "--window-width=\(initialWindow.width)", "--window-height=\(initialWindow.height)"]
+                if let windowPlacement { args += windowPlacement.scrcpyArguments }
+                args.append("--no-window-aspect-ratio-lock")
+                if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
             } else {
                 // Follow the main display's native size and density. Do not reuse a flex
                 // resolution or let window dimensions reduce the video to logical points.
@@ -472,10 +565,12 @@ final class ScreenMirror {
             args += ["--no-vd-system-decorations", "--start-app=\(package)", "--no-power-on"]
         }
 
-        let session = Session(serial: serial, forwardsAudio: forwardsAudio)
+        let session = Session(serial: serial, adb: adb, forwardsAudio: forwardsAudio)
         session.recording = target == .screen && preferences.record
         session.startupFinished = onStartupFinished
         session.flexDisplay = flexDisplay
+        session.lockLandscapeOrientation = lockLandscapeOrientation
+        session.activeFlexWindow = activeFlexWindow
         session.profileID = profileID
         session.savedResolution = flexDisplay ? appResolution : nil
         if flexDisplay, let profileID {
@@ -483,8 +578,17 @@ final class ScreenMirror {
                 guard let self else { return (false, "") }
                 return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
                                   preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
-                                  appDisplayMode: .flexible, flexDefaults: flexDefaults, appIcon: appIcon,
+                                  appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
+                                  defaultFlexWindow: defaultFlexWindow, appIcon: appIcon, fallbackIconURL: fallbackIconURL,
                                   onStartupFinished: done)
+            }
+            session.restartAtSize = { [weak self] newSize, placement in
+                guard let self else { return (false, "") }
+                return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
+                                  preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
+                                  appResolution: newSize, appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
+                                  defaultFlexWindow: defaultFlexWindow, windowPlacement: placement,
+                                  appIcon: appIcon, fallbackIconURL: fallbackIconURL, onStartupFinished: {})
             }
         }
         let p = session.process
@@ -496,7 +600,8 @@ final class ScreenMirror {
         env["ADB"] = adb
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         var iconDirectory: URL?
-        if let appIcon, let directory = Self.prepareIconDirectory(from: appIcon.url, option: appIcon.option, target: target) {
+        if let appIcon, let directory = appIcon.url.flatMap({ Self.prepareIconDirectory(from: $0, option: appIcon.option, target: target) })
+            ?? fallbackIconURL.flatMap({ Self.prepareIconDirectory(from: $0, option: appIcon.option, target: .screen) }) {
             iconDirectory = directory
             if let bundled = Self.prepareDockExecutable(URL(fileURLWithPath: scrcpy), in: directory,
                                                         target: target, title: title) {
@@ -512,18 +617,11 @@ final class ScreenMirror {
         p.environment = env
         let output = openLogForAppending(mirrorLogURL)
         try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
-        guard let processOutput = ProcessOutput(lineBuffered: flexDisplay, receive: { [weak self, weak session] line in
-            // Verbose input and clipboard messages may contain newlines. Even a line starting
-            // with INFO could be pasted text, so never persist raw flex-session output.
-            let resizeRequest = flexDisplay ? Self.requestedResolution(line) : nil
-            if flexDisplay && resizeRequest == nil {
-                let diagnostic = line.hasPrefix("[server] ") ? line.dropFirst(9) : line[...]
-                if !["INFO: ", "WARN: ", "ERROR: ", "CRITICAL: "].contains(where: { diagnostic.hasPrefix($0) }) { return }
-            }
-            if !flexDisplay { try? output?.write(contentsOf: Data((line + "\n").utf8)) }
+        guard let processOutput = ProcessOutput(lineBuffered: target != .screen, receive: { [weak self, weak session] line in
+            try? output?.write(contentsOf: Data((line + "\n").utf8))
             DispatchQueue.main.async { [weak self, weak session] in
                 guard let self, let session, self.sessions[target] === session else { return }
-                self.handleOutput(line, resizeRequest: resizeRequest, from: session, target: target)
+                self.handleOutput(line, from: session, target: target)
             }
         }) else {
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
@@ -540,6 +638,9 @@ final class ScreenMirror {
                 self.sessions.removeValue(forKey: target)
                 log(L("  미러링 종료, 코드 ", "  Mirroring ended, code ") + "\(code) · \(title)")
                 self.onExit(target, code, session.stopRequested)
+                if session.startupTimedOut, case .app(let package) = target {
+                    self.onAppStartupTimeout(session.profileID, package)
+                }
                 self.finishStartup(session)
             }
         }
@@ -554,14 +655,38 @@ final class ScreenMirror {
         sessions[target] = session
         if target == .screen, let onScreenWindowSizeChanged {
             session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, onChange: onScreenWindowSizeChanged)
+        } else if flexDisplay, case .app(let package) = target, let profileID {
+            session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, settleDelay: 0.45) { [weak self, weak session] size, placement in
+                guard let self, let session, self.sessions[target] === session, !session.resettingDisplay,
+                      let newSize = AppResolution(width: size.width, height: size.height) else { return }
+                if session.savedResolution != newSize {
+                    session.savedResolution = newSize
+                    self.onAppResolutionChange(profileID, package, newSize)
+                }
+                guard session.startupFinished == nil, !session.stopRequested, session.process.isRunning,
+                      self.pendingAppReset == nil, let currentWindow = session.activeFlexWindow,
+                      FlexibleDisplayGeometry.shouldReapplyDisplay(from: currentWindow, to: newSize) else { return }
+                self.reapplyFlexDisplay(session, target: target, package: package, newSize: newSize, placement: placement)
+            }
         }
-        let startupDeadline = DispatchTime.now() + 8
-        activateWindow(for: target, session: session, until: startupDeadline)
+        // Without a PTY, the texture log may be buffered even after video is visible.
+        // Keep the bounded startup handoff, but don't kill a possibly healthy session.
+        let canDetectTimeout = target != .screen && processOutput.usesPTY
+        let deadline = DispatchTime.now() + (target == .screen ? 8 : appStartupTimeout)
+        activateWindow(for: target, session: session, until: deadline)
         // scrcpy instances share the same remote server-jar path. Wait for startup (not for
-        // the window to close) before letting another instance push its jar. Bound the wait
-        // in case a scrcpy build does not emit the expected startup log.
-        DispatchQueue.main.asyncAfter(deadline: startupDeadline) { [weak self, weak session] in
-            if let session { self?.finishStartup(session) }
+        // the window to close) before letting another instance push its jar.
+        DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self, weak session] in
+            guard let self, let session, self.sessions[target] === session,
+                  session.startupFinished != nil, !session.stopRequested else { return }
+            if canDetectTimeout {
+                guard session.process.isRunning else { return }
+                // End the unsuccessful projection so Retry won't just focus a black window.
+                session.startupTimedOut = true
+                self.stopSession(session)
+            } else {
+                self.finishStartup(session)
+            }
         }
         log(L("▶ 미러링 시작 pid ", "▶ Mirroring started pid ") + "\(p.processIdentifier) · \(serial) · \(scrcpy) · ADB=\(adb)")
         return (true, "")
@@ -615,46 +740,39 @@ final class ScreenMirror {
         return AppResolution(width: width, height: height)
     }
 
-    private static func requestedResolution(_ line: String) -> AppResolution? {
-        let request = "VERBOSE: resize_display("
-        if line.hasPrefix(request), line.hasSuffix(")") {
-            let dimensions = line.dropFirst(request.count).dropLast()
-            guard let comma = dimensions.firstIndex(of: ","), dimensions[comma...].hasPrefix(", ") else { return nil }
-            let size = "\(dimensions[..<comma])x\(dimensions.dropFirst(dimensions.distance(from: dimensions.startIndex, to: comma) + 2))"
-            return resolution(size[...], separator: "x")
-        }
-        let constrained = "[server] VERBOSE: NewDisplayCapture: constrained size = "
-        guard line.hasPrefix(constrained) else { return nil }
-        return resolution(line.dropFirst(constrained.count), separator: "x")
+    static func virtualDisplayID(_ line: String) -> Int? {
+        let prefix = "[server] INFO: New display: "
+        guard line.hasPrefix(prefix),
+              let idRange = line.range(of: " (id="),
+              line.hasSuffix(")") else { return nil }
+        let digits = line[idRange.upperBound..<line.index(before: line.endIndex)]
+        guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              let id = Int(digits), id > 0 else { return nil }
+        return id
     }
 
-    private func handleOutput(_ line: String, resizeRequest: AppResolution?, from session: Session, target: Target) {
-        if let prefix = ["INFO: Texture: ", "INFO: Texture (VideoToolbox): "].first(where: { line.hasPrefix($0) }),
-           let texture = Self.resolution(line.dropFirst(prefix.count), separator: "x") {
-            if case .app(let package) = target, session.flexDisplay, !session.resettingDisplay,
-               let profileID = session.profileID {
-                let previous = session.lastTexture
-                session.lastTexture = texture
-                // A new decoder texture can come from app rotation or codec reinitialization as well
-                // as an SDL resize. Require a matching request, and save what was actually rendered.
-                session.resizeRequests.removeAll { $0.time + 3 < .now() }
-                if let index = session.resizeRequests.lastIndex(where: {
-                    abs($0.size.width - texture.width) < 16 && abs($0.size.height - texture.height) < 16
-                }) {
-                    session.resizeRequests.removeFirst(index + 1)
-                    if previous != texture, session.savedResolution != texture {
-                        session.savedResolution = texture
-                        onAppResolutionChange(profileID, package, texture)
-                    }
-                }
-            }
-            finishStartup(session)
+    private func lockLandscapeDisplay(id: Int, session: Session) {
+        let adb = session.adb
+        let serial = session.serial
+        DispatchQueue.global(qos: .userInitiated).async {
+            // Keep widescreen virtual displays in landscape even when an app requests portrait,
+            // matching physical Android tablet display behavior. Never touches display 0.
+            let command = "wm set-ignore-orientation-request -d \(id) true; wm user-rotation -d \(id) lock 0"
+            _ = run(adb, ["-s", serial, "shell", command], env: Reviver.clientEnvironment, timeout: 3)
         }
-        if let resizeRequest, session.lastTexture != nil, !session.resettingDisplay {
-            // The first texture is a baseline, not a saved size. In particular, scrcpy
-            // may fit its initial window to the Mac display before showing that texture.
-            if session.resizeRequests.count >= 32 { session.resizeRequests.removeFirst() }
-            session.resizeRequests.append((resizeRequest, .now()))
+    }
+
+    private func handleOutput(_ line: String, from session: Session, target: Target) {
+        // Once we commit to a timeout, wait for cleanup even if a late texture comes in.
+        guard !session.startupTimedOut else { return }
+        if session.lockLandscapeOrientation, !session.appliedOrientationLock,
+           let displayID = Self.virtualDisplayID(line) {
+            session.appliedOrientationLock = true
+            lockLandscapeDisplay(id: displayID, session: session)
+        }
+        if let prefix = ["INFO: Texture: ", "INFO: Texture (VideoToolbox): "].first(where: { line.hasPrefix($0) }),
+           Self.resolution(line.dropFirst(prefix.count), separator: "x") != nil {
+            finishStartup(session)
         }
         if case .app(let package) = target, !session.stopRequested {
             let failure: String?
@@ -669,6 +787,19 @@ final class ScreenMirror {
                 onAppLaunchError(package, failure)
             }
         }
+    }
+
+    private func reapplyFlexDisplay(_ session: Session, target: Target, package: String,
+                                    newSize: AppResolution, placement: ScreenWindowPlacement?) {
+        guard pendingAppReset == nil, let restart = session.restartAtSize else { return }
+        session.resettingDisplay = true
+        pendingAppReset = (target, { [weak self] in
+            let result = restart(newSize, placement)
+            if !result.ok {
+                self?.onAppLaunchError(package, result.message)
+            }
+        })
+        stopSession(session)
     }
 
     private func finishStartup(_ session: Session) {

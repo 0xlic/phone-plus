@@ -22,6 +22,8 @@ expect_failure() {
 }
 
 [[ "$("$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$APP/Contents/Info.plist")" == paneo ]]
+host_icon="$("$PB" -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist")"
+cmp "$APP/Contents/Resources/$host_icon" "$ROOT/assets/AppIcon.icns"
 expect_failure "$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:1' "$APP/Contents/Info.plist"
 expect_failure "$PB" -c 'Print :CFBundleURLTypes:1' "$APP/Contents/Info.plist"
 codesign --verify --deep --strict "$APP"

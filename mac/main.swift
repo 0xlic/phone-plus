@@ -5,11 +5,14 @@
 import AppKit
 import Combine
 import Network
+import UserNotifications
 
 // MARK: - 경로, 로그
 
 let home = FileManager.default.homeDirectoryForCurrentUser
 let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Paneo"
+let paneoIconURL = (Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String)
+    .flatMap { Bundle.main.url(forResource: $0, withExtension: nil) }
 
 /// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (PANEO_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
 /// 어느 언어를 쓸지는 macOS가 번들의 lproj 중에서 고른다 (권한 안내문 InfoPlist.strings와 같은 규칙)
@@ -57,12 +60,17 @@ func log(_ msg: String) {
 
 // MARK: - Native alerts
 
+private func whenNotModal(_ action: @escaping () -> Void) {
+    guard NSApp.modalWindow != nil else { action(); return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { whenNotModal(action) }
+}
+
 private enum AppAlert {
     private static var pending: [() -> Void] = []
     private static var presenting = false
 
     static func show(title: String, body: String,
-                     actions: [(title: String, run: () -> Void)] = []) {
+                     actions: [(title: String, run: () -> Void)] = [], onDismissed: (() -> Void)? = nil) {
         // Present after the current action finishes updating the app's state.
         DispatchQueue.main.async {
             pending.append {
@@ -76,6 +84,7 @@ private enum AppAlert {
                 let response = alert.runModal()
                 let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
                 if actions.indices.contains(index) { actions[index].run() }
+                if let onDismissed { DispatchQueue.main.async(execute: onDismissed) }
             }
             presentNext()
         }
@@ -85,10 +94,13 @@ private enum AppAlert {
         // AppKit runs a nested event loop while the dialog is open.
         guard !presenting, !pending.isEmpty else { return }
         presenting = true
-        let present = pending.removeFirst()
-        present()
-        presenting = false
-        if !pending.isEmpty { DispatchQueue.main.async { presentNext() } }
+        // Direct confirmation dialogs also run a modal loop; never stack a queued alert over one.
+        whenNotModal {
+            let present = pending.removeFirst()
+            present()
+            presenting = false
+            if !pending.isEmpty { DispatchQueue.main.async { presentNext() } }
+        }
     }
 }
 
@@ -639,7 +651,7 @@ final class MenuLatencyProbe {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let reviver = Reviver()
     let queue = DispatchQueue(label: "phone-connection")
     let store = PhoneStore()
@@ -652,8 +664,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let menuLatencyProbe = MenuLatencyProbe()
     private var setupWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var pendingApps: [AndroidAppLaunch] = []
-    private var openingApp: AndroidAppLaunch?
+    private var pendingLaunches: [AndroidAppLaunch] = []
+    private var openingLaunch: AndroidAppLaunch?
+    private var launchQueueWaitingForModal = false
+    private var appStartupFeedbackID: String?
+    private var appStartupDecisionPending = false
     private var catalogResult: Result<[ProjectionApp], Error>?
     private var catalogReaders: [(Result<[ProjectionApp], Error>) -> Void] = []
     private var needsCatalogRefresh = false
@@ -674,6 +689,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastPoll = 0
     private var retryAfter = Date.distantPast
     private var autoRetry = true
+
+    func applicationWillFinishLaunching(_ note: Notification) {
+        if let paneoIconURL, let icon = NSImage(contentsOf: paneoIconURL) {
+            NSApp.applicationIconImage = icon
+        }
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = self
+        }
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         PaneoAppearance.applySaved()
@@ -712,6 +736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         mirror.onAppDisplayResetRequested = { [weak self] context in self?.resetAppDisplay(context) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
+        mirror.onAppStartupTimeout = { [weak self] profileID, package in self?.appStartupTimedOut(profileID, package: package) }
         DispatchQueue.global().async { [weak self] in
             let version = self?.reviver.adbVersion()
             DispatchQueue.main.async { self?.panelModel.adbVersion = version }
@@ -722,7 +747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         ready = true
         restingStatus()
-        if !pendingApps.isEmpty { openNextAndroidApp() }
+        if !pendingLaunches.isEmpty { openNextProjection() }
         else if store.phones.isEmpty && (!UserDefaults.standard.bool(forKey: "setupShown") || CommandLine.arguments.contains("--after-move")) {
             addPhone()
         } else if CommandLine.arguments.contains("--after-move"), store.activeID != nil {
@@ -741,12 +766,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             guard let request = AndroidAppLaunch.parse(url) else { continue }
-            enqueueApp(request)
+            enqueueLaunch(request)
         }
-        openNextAndroidApp()
+        openNextProjection()
     }
 
-    func applicationWillTerminate(_ n: Notification) { mirror.stopAll(); reviver.shutdown() }
+    func applicationWillTerminate(_ n: Notification) {
+        endAppStartupFeedback()
+        mirror.stopAll()
+        reviver.shutdown()
+    }
+
+    @MainActor
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        appStartupFeedbackID == notification.request.identifier ? [.banner] : []
+    }
 
     private func syncProfiles() {
         panelModel.phones = store.phones
@@ -954,11 +988,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishWork() {
-        openingApp = nil
+        endAppStartupFeedback()
         settingsModel.connectingID = nil
+        // Keep launches and catalog reads parked until the timeout alert has been dismissed.
+        guard !appStartupDecisionPending else { restingStatus(); return }
+        openingLaunch = nil
         busy = false
         restingStatus()
-        openNextAndroidApp()
+        resumePendingWork()
+    }
+
+    private func resumePendingWork() {
+        openNextProjection()
+        guard !launchQueueWaitingForModal else { return }
         refreshCatalogIfNeeded()
         readShortcutIconsIfNeeded()
     }
@@ -1084,7 +1126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastPoll += 1
         busy = true
         autoRetry = false
-        pendingApps.removeAll()
+        pendingLaunches.removeAll()
         clearFailure()
         show(.working, L("연결을 끊는 중…", "Disconnecting…"))
         queue.async {
@@ -1134,7 +1176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastPoll += 1
         busy = true
         let before = store.activeID
-        pendingApps.removeAll()
+        pendingLaunches.removeAll()
         show(.working, L("페어링 준비 중…", "Preparing to pair…"))
         queue.async {
             let disconnected = self.reviver.disconnect()
@@ -1289,31 +1331,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openApp(_ id: UUID, package: String) {
-        enqueueApp(AndroidAppLaunch(package: package, profileID: id))
-        openNextAndroidApp()
+        guard AndroidAppLaunch.isValidPackage(package) else { return }
+        enqueueLaunch(AndroidAppLaunch(package: package, profileID: id))
+        openNextProjection()
     }
 
-    private func enqueueApp(_ request: AndroidAppLaunch) {
-        guard AndroidAppLaunch.isValidPackage(request.package), openingApp != request, !pendingApps.contains(request) else { return }
-        pendingApps.append(request)
+    private func enqueueLaunch(_ request: AndroidAppLaunch) {
+        guard openingLaunch != request, !pendingLaunches.contains(request) else { return }
+        pendingLaunches.append(request)
     }
 
-    private func openNextAndroidApp() {
-        guard ready, !busy, openingApp == nil else { return }
-        while !pendingApps.isEmpty {
-            let request = pendingApps.removeFirst()
+    private func openNextProjection() {
+        guard ready, !busy, openingLaunch == nil, !pendingLaunches.isEmpty else { return }
+        // A shortcut URL can arrive inside a confirmation's nested event loop.
+        if NSApp.modalWindow != nil {
+            guard !launchQueueWaitingForModal else { return }
+            launchQueueWaitingForModal = true
+            whenNotModal { [weak self] in
+                self?.launchQueueWaitingForModal = false
+                self?.resumePendingWork()
+            }
+            return
+        }
+        while !pendingLaunches.isEmpty {
+            let request = pendingLaunches.removeFirst()
             let id = request.profileID ?? store.activeID
             guard let profile = store.phone(id), request.profileID == nil || profile.apps.contains(where: { $0.package == request.package }) else {
-                if request.profileID != nil {
-                    appLaunchFailed(request.package, L("이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요.", "This shortcut’s phone or app was removed from Paneo."))
-                } else {
-                    appLaunchFailed(request.package, L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect."))
-                }
+                let message = request.profileID == nil
+                    ? L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect.")
+                    : L("이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요.", "This shortcut’s phone or app was removed from Paneo.")
+                appLaunchFailed(request.package, message)
                 continue
             }
             let target = ScreenMirror.Target.app(request.package)
             if settingsModel.connectedID == id, mirror.focus(target) { continue }
-            openingApp = request
+            openingLaunch = request
             startMirror(target, profile: profile)
             return
         }
@@ -1326,9 +1378,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startMirror(_ target: ScreenMirror.Target, profile: PhoneProfile) {
-        guard AppInstall.isInApplications, reviver.adb != nil else { pendingApps.removeAll(); openingApp = nil; showPrerequisites(); return }
+        guard AppInstall.isInApplications, reviver.adb != nil else { pendingLaunches.removeAll(); openingLaunch = nil; showPrerequisites(); return }
         guard let scrcpy = ScreenMirror.findScrcpy() else {
-            pendingApps.removeAll(); openingApp = nil
+            pendingLaunches.removeAll(); openingLaunch = nil
             AppAlert.show(title: L("scrcpy가 필요해요", "scrcpy is required"),
                           body: L("설치 화면에서 화면 미러링을 설치하세요.", "Install screen mirroring from the setup window."))
             openWizard(step: .install, repair: nil, pair: false)
@@ -1345,11 +1397,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.select(profile.id)
         clearFailure()
         if switchTransport { setConnected(nil) }
-        show(.working, L("미러링 준비 중…", "Preparing mirroring…"))
+        if case .app(let package) = target {
+            beginAppStartupFeedback(name: profile.apps.first { $0.package == package }?.name ?? package)
+        } else {
+            show(.working, L("미러링 준비 중…", "Preparing mirroring…"))
+        }
         let preserve = !switchTransport && mirror.hasActiveSessions
-        let wantsFlex: Bool
-        if case .app(let package) = target { wantsFlex = profile.appDisplayModes[package] == .flexible }
-        else { wantsFlex = false }
+        let wantsDisplayMetrics: Bool
+        if case .app(let package) = target {
+            let mode = profile.appDisplayModes[package] ?? .phone
+            wantsDisplayMetrics = mode == .flexible || mode == .tablet
+        } else { wantsDisplayMetrics = false }
         queue.async {
             let reusing = switchTransport ? nil : self.reviver.connected()
             let r: (device: Device?, message: String)
@@ -1364,21 +1422,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let denied = self.reviver.needsPermission, auth = self.reviver.authenticationFailed
             let adb = self.reviver.adb
             let appSupport = r.device.map { _ in ScreenMirror.appLaunchSupport(scrcpy) }
-            let flexMetrics: PhoneDisplayMetrics?
-            if wantsFlex, appSupport?.supportsFlexDisplay == true, let device = r.device,
+            let phoneMetrics: PhoneDisplayMetrics?
+            if wantsDisplayMetrics, appSupport?.canLaunch == true, let device = r.device,
                let metrics = self.reviver.adbCommand(["-s", device.serial, "shell", "wm size; wm density"], timeout: 3),
                metrics.code == 0 {
-                flexMetrics = PhoneDisplayMetrics.parse(metrics.out)
-            } else { flexMetrics = nil }
+                phoneMetrics = PhoneDisplayMetrics.parse(metrics.out)
+            } else { phoneMetrics = nil }
             DispatchQueue.main.async {
                 guard let device = r.device, let adb, let details else {
-                    self.pendingApps.removeAll { $0.profileID == nil || $0.profileID == profile.id }
+                    self.pendingLaunches.removeAll { $0.profileID == nil || $0.profileID == profile.id }
                     self.autoRetry = false
-                    let request = self.openingApp
+                    let request = self.openingLaunch
                     let retry: (() -> Void)? = request.map { request in
                         { [weak self] in
-                            self?.enqueueApp(request)
-                            self?.openNextAndroidApp()
+                            self?.enqueueLaunch(request)
+                            self?.openNextProjection()
                         }
                     }
                     self.connectionFailure(profile.id, previous: previous, message: r.message, notify: true, denied: denied, auth: auth, retry: retry)
@@ -1388,11 +1446,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if reusing == nil { self.setConnected(nil) }
                 self.adopt(profile, device: device, details: details)
                 if case .app(let package) = target, appSupport?.canLaunch != true {
-                    self.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb, appSupport: appSupport)
+                    self.endAppStartupFeedback()
+                    whenNotModal { [weak self] in
+                        self?.offerScreenFallback(package, phone: profile, device: device, scrcpy: scrcpy, adb: adb, appSupport: appSupport)
+                    }
                     return
                 }
                 self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb,
-                                  appSupport: appSupport, flexMetrics: flexMetrics)
+                                  appSupport: appSupport, phoneMetrics: phoneMetrics)
             }
         }
     }
@@ -1419,32 +1480,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func launchMirror(_ target: ScreenMirror.Target, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
-                              appSupport: ScreenMirror.AppLaunchSupport?, flexMetrics: PhoneDisplayMetrics? = nil) {
+                              appSupport: ScreenMirror.AppLaunchSupport?, phoneMetrics: PhoneDisplayMetrics? = nil) {
         let current = store.phone(phone.id) ?? phone
         let title: String
         let iconOption = appSupport?.iconOption
         var resolution: AppResolution?
         var displayMode: AppDisplayMode = .phone
-        var appIcon: (url: URL, option: ScreenMirror.IconOption?)?
+        let iconURL: URL?
         switch target {
         case .screen:
             title = current.name
-            appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").map { ($0, iconOption) }
+            iconURL = nil
         case .app(let package):
             resolution = current.appResolutions[package]
             displayMode = current.appDisplayModes[package] ?? .phone
             title = current.apps.first { $0.package == package }?.name ?? package
-            if let iconOption {
-                appIcon = (AndroidAppIcons.cachedIcon(profileID: current.id, package: package), iconOption)
-            }
+            iconURL = AndroidAppIcons.cachedIcon(profileID: current.id, package: package)
         }
-        let flexDefaults = NSScreen.main.flatMap { screen in
-            flexMetrics?.flexibleDefaults(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
+        let defaultFlexWindow = NSScreen.main.flatMap { screen in
+            phoneMetrics?.defaultFlexWindow(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
         }
         let result = mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial,
                                   title: title + " · " + appName, preferences: current.mirror,
                                   profileID: current.id, appLaunchSupport: appSupport, appResolution: resolution,
-                                  appDisplayMode: displayMode, flexDefaults: flexDefaults, appIcon: appIcon,
+                                  appDisplayMode: displayMode, phoneMetrics: phoneMetrics,
+                                  defaultFlexWindow: defaultFlexWindow, appIcon: (iconURL, iconOption),
                                   screenWindowSize: current.screenWindowSize,
                                   onScreenWindowSizeChanged: { [weak self, id = current.id] size in
                                       guard let store = self?.store, store.phone(id)?.screenWindowSize != size else { return }
@@ -1460,6 +1520,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             finishWork()
         }
+    }
+
+    private func beginAppStartupFeedback(name: String) {
+        let message = L("{0} 열기 준비 중…", "Opening {0}…", name)
+        show(.working, message)
+        let id = UUID().uuidString
+        appStartupFeedbackID = id
+        // Wait before asking for permission or posting a banner, so fast launches stay quiet.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard self?.appStartupFeedbackID == id else { return }
+            whenNotModal { [weak self] in
+                guard let self, self.appStartupFeedbackID == id else { return }
+                self.postAppStartupNotification(message, id: id)
+            }
+        }
+    }
+
+    private func postAppStartupNotification(_ message: String, id: String) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { [weak self] granted, error in
+            if let error { log("Could not request notification permission: \(error)") }
+            guard granted else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.appStartupFeedbackID == id else { return }
+                let content = UNMutableNotificationContent()
+                content.title = message
+                let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+                center.add(request) { [weak self] error in
+                    if let error { log("Could not post app launch notification: \(error)"); return }
+                    DispatchQueue.main.async { [weak self] in
+                        // Startup can finish before the system accepts the request.
+                        if self?.appStartupFeedbackID != id { Self.removeAppStartupNotification(id) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func endAppStartupFeedback() {
+        guard let id = appStartupFeedbackID else { return }
+        appStartupFeedbackID = nil
+        Self.removeAppStartupNotification(id)
+    }
+
+    private static func removeAppStartupNotification(_ id: String) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
+    private func appStartupTimedOut(_ profileID: UUID?, package: String) {
+        endAppStartupFeedback()
+        appStartupDecisionPending = true
+        let request = openingLaunch
+        let name = store.phone(profileID)?.apps.first { $0.package == package }?.name ?? package
+        var retry = false
+        var actions: [(title: String, run: () -> Void)] = []
+        if profileID != nil { actions.append((L("다시 시도", "Try again"), { retry = true })) }
+        actions.append((L("진단 보기", "Diagnostics"), { [weak self] in self?.openLog(.mirror) }))
+        AppAlert.show(title: L("{0} 앱을 여는 데 시간이 너무 오래 걸렸어요", "{0} took too long to open", name),
+                      body: L("휴대폰에서 영상이 들어오지 않아 앱 창 열기를 중단했어요. 휴대폰 연결을 확인하고 다시 시도하세요.",
+                              "No video arrived from your phone, so Paneo stopped opening the app. Check your phone’s connection and try again."),
+                      actions: actions, onDismissed: { [weak self] in
+            guard let self else { return }
+            self.appStartupDecisionPending = false
+            if retry, let phone = self.store.phone(profileID),
+               request?.profileID == nil || phone.apps.contains(where: { $0.package == package }) {
+                // Retry the exact phone and app even if the original URL did not specify a phone.
+                self.busy = false
+                self.openingLaunch = request ?? AndroidAppLaunch(package: package, profileID: phone.id)
+                self.startMirror(.app(package), profile: phone)
+            } else {
+                self.finishWork()
+            }
+        })
     }
 
     private func appLaunchFailed(_ package: String, _ message: String) {
@@ -1542,6 +1677,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               settingsModel.connectionGeneration == connection else { return }
         if mirror.resetAppDisplay(context, onStartupFinished: { [weak self] in self?.finishWork() }) {
             busy = true
+            openingLaunch = AndroidAppLaunch(package: package, profileID: profileID)
+            beginAppStartupFeedback(name: name)
         }
     }
 

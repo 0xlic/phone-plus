@@ -1013,9 +1013,12 @@ private struct ProjectionAppDrop: DropDelegate {
 }
 
 private struct ProjectionAppRow: View {
+    private static var followPhoneTitle: String { L("휴대폰 화면에 맞춤 (기본)", "Follow Phone (Default)") }
+
     static var displayModeHint: String {
-        L("변경 사항은 다음 앱 실행부터 적용돼요. HD 태블릿 모드를 사용하려면 앱이 넓은 화면 레이아웃을 지원해야 해요.",
-          "Changes apply the next time you launch the app. HD Tablet requires the app to support wide layouts.")
+        L("HD 태블릿은 넓은 가상 화면을 요청하지만, 앱은 세로로 표시될 수 있어요. 돌아가려면 ‘{0}’을 선택하세요. 변경 사항은 다음 앱 실행부터 적용돼요.",
+          "HD Tablet requests a wide virtual display, but apps may stay in portrait. To switch back, choose “{0}”. Changes apply on the next app launch.",
+          followPhoneTitle)
     }
 
     let app: ProjectionApp
@@ -1077,9 +1080,9 @@ private struct ProjectionAppRow: View {
 
     private var displayModePicker: some View {
         Picker(L("‘{0}’의 프로젝션 모드", "Projection Mode for “{0}”", app.name), selection: $displayMode) {
-            Text(L("휴대폰 화면에 맞춤 (기본)", "Follow Phone (Default)")).tag(AppDisplayMode.phone)
+            Text(Self.followPhoneTitle).tag(AppDisplayMode.phone)
             Text(L("크기 자유 조절", "Free Resize")).tag(AppDisplayMode.flexible)
-            Text(L("HD 태블릿 (가로)", "HD Tablet (Landscape)")).tag(AppDisplayMode.tablet)
+            Text(L("HD 태블릿 (와이드)", "HD Tablet (Wide)")).tag(AppDisplayMode.tablet)
         }
         .pickerStyle(.menu)
         .labelsHidden()

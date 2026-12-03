@@ -83,6 +83,7 @@ struct PhoneProfilesTests {
         testAndroidAppIcons()
         testMirrorAudio()
         testProjectionLaunchSizes()
+        testProjectionStartupTimeout()
         testScreenWindowObservation()
         testCastAvailability()
         testLatencyProbe()
@@ -117,9 +118,30 @@ struct PhoneProfilesTests {
         Physical density: 520
         Override density: 480
         """)!
-        let flex = metrics.flexibleDefaults(available: CGSize(width: 1600, height: 1000), backingScale: 2)!
+        let flexWindow = metrics.defaultFlexWindow(available: CGSize(width: 1600, height: 1000), backingScale: 2)!
         precondition(metrics.size == AppResolution(width: 1080, height: 2400) && metrics.dpi == 480)
-        precondition(flex.size == AppResolution(width: 404, height: 900) && flex.dpi == 180)
+        precondition(flexWindow == AppResolution(width: 404, height: 900))
+        precondition(metrics.tabletDisplay == VirtualDisplaySpec(size: AppResolution(width: 2560, height: 1600)!, dpi: 420))
+        precondition(PhoneDisplayMetrics.fallback.tabletDisplay == VirtualDisplaySpec(size: AppResolution(width: 1920, height: 1200)!, dpi: 320))
+        let observedPhone = PhoneDisplayMetrics(size: AppResolution(width: 1260, height: 2800)!, dpi: 560)
+        let compactWindow = observedPhone.defaultFlexWindow(available: CGSize(width: 1920, height: 965), backingScale: 2)!
+        precondition(compactWindow == AppResolution(width: 390, height: 868))
+        let compactDisplay = observedPhone.virtualDisplay(forWindow: compactWindow)
+        precondition(compactDisplay.size == AppResolution(width: 1256, height: 2800) && compactDisplay.dpi == 516,
+                     "Free resize must keep virtual display resolution and DPI near the handset's native metrics")
+        let wideDisplay = observedPhone.virtualDisplay(forWindow: AppResolution(width: 960, height: 600)!)
+        precondition(wideDisplay.size == AppResolution(width: 2432, height: 1520) && wideDisplay.dpi == 405)
+        let tinyDisplay = observedPhone.virtualDisplay(forWindow: AppResolution(width: 300, height: 668)!)
+        precondition(tinyDisplay.size.width >= 1200 && tinyDisplay.dpi >= 500,
+                     "Narrow windows must preserve at least 360 dp at high DPI")
+        precondition(!FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 390, height: 868)!,
+                                                                   to: AppResolution(width: 430, height: 956)!))
+        precondition(FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 390, height: 868)!,
+                                                                  to: AppResolution(width: 700, height: 800)!))
+        precondition(FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 480, height: 480)!,
+                                                                  to: AppResolution(width: 640, height: 640)!))
+        precondition(ScreenMirror.virtualDisplayID("[server] INFO: New display: 2560x1600/420 (id=71)") == 71)
+        precondition(ScreenMirror.virtualDisplayID("[server] INFO: New display: 1260x2800/560 (id=0)") == nil)
         precondition(PhoneDisplayMetrics.parse("Physical size: 1080x2400") == nil)
         let suite = "PaneoTests.ProjectionSizes.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -327,10 +349,12 @@ struct PhoneProfilesTests {
         done
         printf '%s\n%s\n%s\n' "$SCRCPY_ICON_DIR" "$SCRCPY_ICON_PATH" "$0" > "$receipt"
         case "$receipt" in
-            */modern-*|*/legacy|*/screen)
+            */modern-*|*/legacy|*/screen|*/missing|*/bundle-only)
                 contents=${0%/MacOS/scrcpy}
                 /usr/bin/plutil -lint "$contents/Info.plist" > /dev/null || exit 1
-                [ -f "$contents/../$(printf 'Icon\r')" ] || exit 1 ;;
+                icon=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$contents/Info.plist")
+                [ "$icon" = scrcpy.png ] &&
+                /usr/bin/cmp -s "$contents/Resources/$icon" "$contents/../../$icon" || exit 1 ;;
         esac
         case "$receipt" in
             */screen)
@@ -338,12 +362,14 @@ struct PhoneProfilesTests {
                 [ "$id" = io.github.0xlic.phone-plus.projection.screen ] || exit 1 ;;
         esac
         case "$receipt" in
-            */modern-*|*/screen)
+            */modern-*|*/screen|*/missing)
                 [ -z "$SCRCPY_ICON_PATH" ] || exit 1
                 /bin/cp "$SCRCPY_ICON_DIR/scrcpy.png" "$receipt.png" &&
                 /usr/bin/cmp -s "$SCRCPY_ICON_DIR/scrcpy.png" "$SCRCPY_ICON_DIR/disconnected.png" ;;
             */legacy)
                 /bin/cp "$SCRCPY_ICON_PATH" "$receipt.png" ;;
+            */bundle-only)
+                /bin/cp "$contents/Resources/$icon" "$receipt.png" ;;
         esac
         """#.write(to: fake, atomically: true, encoding: .utf8)
         try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
@@ -351,18 +377,19 @@ struct PhoneProfilesTests {
         let mirror = ScreenMirror()
         var exits: [ScreenMirror.Target: Int32] = [:]
         mirror.onExit = { target, code, _ in exits[target] = code }
-        let cases: [(ScreenMirror.Target, String, URL, ScreenMirror.IconOption)] = [
+        let cases: [(ScreenMirror.Target, String, URL?, ScreenMirror.IconOption?)] = [
             (.app("com.example.first"), "modern-first", icns, .directory),
             (.app("com.example.second"), "modern-second", icns, .directory),
             (.app(paddedPackage), "modern-padded", paddedICNS, .directory),
             (.app("com.example.legacy"), "legacy", icns, .file),
             (.app("com.example.missing"), "missing", root.appendingPathComponent("missing.icns"), .directory),
-            (.screen, "screen", paneoIcon, .directory),
+            (.app("com.example.bundleonly"), "bundle-only", nil, nil),
+            (.screen, "screen", nil, .directory),
         ]
         for (target, receipt, url, option) in cases {
             let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "test",
                                       title: root.appendingPathComponent(receipt).path, preferences: MirrorPreferences(),
-                                      appIcon: (url, option)) {}
+                                      appIcon: (url, option), fallbackIconURL: paneoIcon) {}
             precondition(result.ok, result.message)
         }
         let deadline = Date().addingTimeInterval(5)
@@ -411,14 +438,16 @@ struct PhoneProfilesTests {
         for (_, name, _, option) in cases {
             let url = root.appendingPathComponent(name)
             let receipt = try! String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
-            if name == "missing" {
+            let directory: URL
+            if option == nil {
                 precondition(receipt[0] == (env["SCRCPY_ICON_DIR"] ?? "") && receipt[1] == (env["SCRCPY_ICON_PATH"] ?? ""))
-                precondition(receipt[2] == fake.path, "\(name): launch scrcpy directly when there is no app icon")
-                continue
+                directory = URL(fileURLWithPath: receipt[2]).deletingLastPathComponent()
+                    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            } else {
+                let path = option == .directory ? receipt[0] : receipt[1]
+                precondition(!path.isEmpty)
+                directory = option == .directory ? URL(fileURLWithPath: path) : URL(fileURLWithPath: path).deletingLastPathComponent()
             }
-            let path = option == .directory ? receipt[0] : receipt[1]
-            precondition(!path.isEmpty)
-            let directory = option == .directory ? URL(fileURLWithPath: path) : URL(fileURLWithPath: path).deletingLastPathComponent()
             precondition(directories.insert(directory).inserted && !files.fileExists(atPath: directory.path))
             let pngURL = url.appendingPathExtension("png")
             let source = CGImageSourceCreateWithURL(pngURL as CFURL, nil)!
@@ -427,8 +456,8 @@ struct PhoneProfilesTests {
             precondition(image.width == size && image.height == size, "\(name): expected a 256 × 256 macOS icon raster")
             let received = pixelSampler(in: image)
             precondition(received(canvasCorners).allSatisfy { $0[3] == 0 }, "\(name): scrcpy PNG canvas corners must be transparent")
-            if name == "screen" {
-                precondition(received(samplePoints) == paneoPixels, "Full-screen projection must preserve the Paneo icon and its native padding")
+            if name == "screen" || name == "missing" || name == "bundle-only" {
+                precondition(received(samplePoints) == paneoPixels, "\(name): expected the Paneo icon with its native padding")
                 continue
             }
             if name == "modern-padded" {
@@ -532,40 +561,31 @@ struct PhoneProfilesTests {
             try? files.removeItem(at: root)
         }
         let fake = root.appendingPathComponent("fake-scrcpy")
+        let fakeAdb = root.appendingPathComponent("fake-adb")
+        let adbLog = root.appendingPathComponent("adb.log")
+        try! """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> "\(adbLog.path)"
+        """.write(to: fakeAdb, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeAdb.path)
         try! #"""
         #!/bin/sh
-        saved=0
         for arg do
             case "$arg" in
                 --window-title=*) receipt=${arg#*=} ;;
-                --new-display=960x1440/176) saved=1 ;;
             esac
         done
         printf '%s\n' "$$" "$@" > "$receipt.tmp"
         /bin/mv "$receipt.tmp" "$receipt"
-        printf 'INFO: Texture: 960x1440\r\n'
         case "$receipt" in
-            */learn)
-                if [ "$saved" = 1 ]; then
-                    attempts=0
-                    while [ ! -f "$receipt.resize" ]; do
-                        attempts=$((attempts + 1))
-                        [ "$attempts" -lt 200 ] || exit 1
-                        /bin/sleep 0.02
-                    done
-                    # An ordinary rotation texture is not a user resize.
-                    printf 'INFO: Texture (VideoToolbox): 1440x960\r\n'
-                    # A resize request can arrive across multiple reads, and the accepted size can differ.
-                    printf 'VERBOSE: resize_dis'
-                    /bin/sleep 0.03
-                    printf 'play(901, 721)\r\n' >&2
-                    printf 'INFO: Texture (VideoToolbox): 900x720\r\n'
-                fi ;;
-            */screen|*/legacy)
-                printf 'VERBOSE: resize_display(701, 501)\r\nINFO: Texture: 700x500\r\n' ;;
+            */tablet-bilibili)
+                printf '[server] INFO: New display: 2560x1600/420 (id=71)\r\n'
+                printf 'INFO: Texture (VideoToolbox): 2560x1600\r\n' ;;
             */quick-exit)
-                printf 'VERBOSE: resize_display(1001, 801)\nINFO: Texture: 1000x800'
+                printf 'INFO: Texture: 1256x2800'
                 exit 0 ;;
+            *)
+                printf 'INFO: Texture: 1256x2800\r\n' ;;
         esac
         exec /bin/sleep 15
         """#.write(to: fake, atomically: true, encoding: .utf8)
@@ -576,9 +596,8 @@ struct PhoneProfilesTests {
         let legacyPackage = "com.example.legacy"
         let appTarget = ScreenMirror.Target.app(package)
         let siblingTarget = ScreenMirror.Target.app(sibling)
-        let oldSize = AppResolution(width: 960, height: 1440)!
-        let learned = AppResolution(width: 900, height: 720)!
-        let siblingSize = AppResolution(width: 1200, height: 720)!
+        let oldSize = AppResolution(width: 700, height: 800)!
+        let siblingSize = AppResolution(width: 960, height: 600)!
         let screenSize = ScreenWindowSize(width: 393, height: 824)!
         let tabletPackage = "com.example.tablet"
         let phone = PhoneProfile(name: "Phone", model: "Pixel", apps: [.init(package: tabletPackage, name: "Tablet")],
@@ -594,8 +613,10 @@ struct PhoneProfilesTests {
         let coreFlags = "  --new-display[=size]\n  --start-app=name\n  --no-vd-system-decorations\n"
         let legacySupport = ScreenMirror.AppLaunchSupport(help: coreFlags, exitCode: 0)
         let flexFlags = coreFlags + "  -x, --flex-display\n"
-        let flexSupport = ScreenMirror.AppLaunchSupport(help: flexFlags + "  --no-window-aspect-ratio-lock\n", exitCode: 0)
+        let flexSupport = ScreenMirror.AppLaunchSupport(help: flexFlags + "  --no-window-aspect-ratio-lock\n  --render-fit=mode\n", exitCode: 0)
         let flexWithoutAspectFlag = ScreenMirror.AppLaunchSupport(help: flexFlags, exitCode: 0)
+        let highDPIPhone = PhoneDisplayMetrics(size: AppResolution(width: 1260, height: 2800)!, dpi: 560)
+        let defaultWindow = AppResolution(width: 390, height: 868)!
 
         func receipt(_ name: String) -> [String] {
             let text = try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)
@@ -603,37 +624,50 @@ struct PhoneProfilesTests {
         }
         func launch(_ target: ScreenMirror.Target, _ name: String, _ support: ScreenMirror.AppLaunchSupport,
                     _ size: AppResolution?, mode: AppDisplayMode = .flexible,
-                    defaults: (size: AppResolution, dpi: Int)? = nil) -> [String] {
+                    phoneMetrics: PhoneDisplayMetrics? = nil, defaultFlexWindow: AppResolution? = nil) -> [String] {
             var startupFinished = false
-            let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "phone",
+            let result = mirror.start(target, scrcpy: fake.path, adb: fakeAdb.path, serial: "phone",
                                       title: root.appendingPathComponent(name).path,
                                       preferences: MirrorPreferences(audio: false, alwaysOnTop: true, turnScreenOff: true, record: true),
                                       profileID: phone.id, appLaunchSupport: support, appResolution: size,
-                                      appDisplayMode: mode, flexDefaults: defaults, screenWindowSize: screenSize) { startupFinished = true }
+                                      appDisplayMode: mode, phoneMetrics: phoneMetrics,
+                                      defaultFlexWindow: defaultFlexWindow, screenWindowSize: screenSize) { startupFinished = true }
             precondition(result.ok, result.message)
             wait("Timed out waiting for \(name) scrcpy startup") { startupFinished && !receipt(name).isEmpty }
             return receipt(name)
         }
-        func assertFlexArgs(_ args: [String], display: String) {
-            precondition(args.contains("--flex-display") &&
-                         args.filter { $0 == "--new-display" || $0.hasPrefix("--new-display=") } == [display],
-                         "Flexible projection must use \(display) for its initial display")
-            precondition(!args.contains { $0.hasPrefix("--window-width") || $0.hasPrefix("--window-height") },
-                         "scrcpy 5.0.1 rejects explicit window dimensions with --flex-display (\(display))")
+        func assertFlexArgs(_ args: [String], display: String, window: AppResolution) {
+            precondition(!args.contains("--flex-display"), "Decoupled high-DPI free resize must not use 1× --flex-display")
+            precondition(args.contains("--no-window-aspect-ratio-lock"), "Free resize must unlock window aspect ratio")
+            precondition(args.filter { $0 == "--new-display" || $0.hasPrefix("--new-display=") } == [display],
+                         "Free resize must use \(display), got \(args)")
+            precondition(args.contains("--window-width=\(window.width)") && args.contains("--window-height=\(window.height)"),
+                         "Free resize must set logical Mac window dimensions \(window.width)x\(window.height)")
         }
 
         store.setAppDisplayMode(.tablet, profileID: phone.id, package: tabletPackage)
         let savedMode = PhoneStore(defaults: defaults).phone(phone.id)?.appDisplayModes[tabletPackage]
         precondition(savedMode == .tablet && store.phone(other.id)?.appDisplayModes.isEmpty == true)
         let tabletArgs = launch(.app(tabletPackage), "tablet", legacySupport, oldSize, mode: savedMode!)
-        precondition(tabletArgs.contains("--new-display=1920x1200/240") && tabletArgs.contains("--window-width=960") &&
-                     tabletArgs.contains("--window-height=600") && !tabletArgs.contains("--flex-display") &&
-                     !tabletArgs.contains("--new-display=960x1440"), "HD Tablet must keep a fixed high-resolution virtual display")
+        precondition(tabletArgs.contains("--new-display=1920x1200/320") && tabletArgs.contains("--window-width=960") &&
+                     tabletArgs.contains("--window-height=600") && !tabletArgs.contains("--flex-display"),
+                     "HD Tablet fallback must use 1920x1200/320 at 1:1 Android dp to Mac points")
         precondition(!tabletArgs.contains("--render-fit=letterbox") &&
                      !mirror.appDisplayResets(for: phone.id).contains { $0.package == tabletPackage })
         let modernTablet = launch(.app("com.example.tabletmodern"), "tablet-modern",
                                   .init(help: flexFlags + "  --render-fit=mode\n", exitCode: 0), nil, mode: .tablet)
-        precondition(modernTablet.contains("--render-fit=letterbox") && !modernTablet.contains("--flex-display"))
+        precondition(modernTablet.contains("--new-display=1920x1200/320") &&
+                     modernTablet.contains("--render-fit=letterbox") && !modernTablet.contains("--flex-display"))
+        let bili = launch(.app("tv.danmaku.bili"), "tablet-bilibili", flexSupport, nil,
+                          mode: .tablet, phoneMetrics: highDPIPhone)
+        precondition(["--new-display=2560x1600/420", "--window-width=960", "--window-height=600",
+                      "--render-fit=letterbox"].allSatisfy(bili.contains),
+                     "Bilibili in HD Tablet mode must use widescreen high-DPI display without portrait hardcoding")
+        precondition(!bili.contains("--flex-display") && !bili.contains("--no-window-aspect-ratio-lock"))
+        wait("Timed out waiting for tablet display landscape lock") {
+            let log = (try? String(contentsOf: adbLog, encoding: .utf8)) ?? ""
+            return log.contains("wm set-ignore-orientation-request -d 71 true; wm user-rotation -d 71 lock 0")
+        }
         store.setAppDisplayMode(.flexible, profileID: phone.id, package: tabletPackage)
         precondition(PhoneStore(defaults: defaults).phone(phone.id)?.appDisplayModes[tabletPackage] == .flexible)
         store.setAppDisplayMode(.phone, profileID: phone.id, package: tabletPackage)
@@ -642,7 +676,7 @@ struct PhoneProfilesTests {
         var defaultReady = false
         let phonePackage = "com.example.phoneaspect"
         let defaultTarget = ScreenMirror.Target.app(phonePackage)
-        let defaultResult = mirror.start(defaultTarget, scrcpy: fake.path, adb: "/usr/bin/false", serial: "phone",
+        let defaultResult = mirror.start(defaultTarget, scrcpy: fake.path, adb: fakeAdb.path, serial: "phone",
                                          title: root.appendingPathComponent("phone-aspect").path,
                                          preferences: MirrorPreferences(audio: false), profileID: phone.id,
                                          appLaunchSupport: flexSupport, appResolution: siblingSize) { defaultReady = true }
@@ -670,25 +704,27 @@ struct PhoneProfilesTests {
                      "Older scrcpy versions must continue launching without flex options")
 
         let siblingArgs = launch(siblingTarget, "sibling", flexWithoutAspectFlag, siblingSize)
-        assertFlexArgs(siblingArgs, display: "--new-display=1200x720")
-        precondition(!siblingArgs.contains("--no-window-aspect-ratio-lock"), "Use only the aspect-ratio options supported by this build")
-        let calibrated = (size: AppResolution(width: 400, height: 880)!, dpi: 176)
-        let freshFlexArgs = launch(.app("com.example.freshflex"), "fresh-flex", flexSupport, nil, defaults: calibrated)
-        assertFlexArgs(freshFlexArgs, display: "--new-display=400x880/176")
-        let appArgs = launch(appTarget, "learn", flexSupport, oldSize, defaults: calibrated)
-        assertFlexArgs(appArgs, display: "--new-display=960x1440/176")
-        precondition(appArgs.contains("--no-window-aspect-ratio-lock") && appArgs.contains("--verbosity=verbose") &&
-                     appArgs.contains("--no-vd-system-decorations") && appArgs.contains("--no-power-on") &&
+        precondition(siblingArgs.contains("--new-display") && !siblingArgs.contains("--no-window-aspect-ratio-lock"),
+                     "Without --no-window-aspect-ratio-lock, fall back cleanly to the phone's display")
+
+        let freshFlexArgs = launch(.app("com.example.freshflex"), "fresh-flex", flexSupport, nil,
+                                   phoneMetrics: highDPIPhone, defaultFlexWindow: defaultWindow)
+        assertFlexArgs(freshFlexArgs, display: "--new-display=1256x2800/516", window: defaultWindow)
+        precondition(freshFlexArgs.contains("--render-fit=letterbox"))
+
+        let tiny = AppResolution(width: 230, height: 620)!
+        let compactArgs = launch(.app("com.example.compactflex"), "compact-flex", flexSupport, tiny,
+                                 phoneMetrics: highDPIPhone, defaultFlexWindow: defaultWindow)
+        assertFlexArgs(compactArgs, display: "--new-display=1256x2800/516", window: defaultWindow)
+
+        let appArgs = launch(appTarget, "learn", flexSupport, oldSize,
+                             phoneMetrics: highDPIPhone, defaultFlexWindow: defaultWindow)
+        assertFlexArgs(appArgs, display: "--new-display=1792x2056/411", window: oldSize)
+        precondition(appArgs.contains("--no-vd-system-decorations") && appArgs.contains("--no-power-on") &&
                      appArgs.contains("--start-app=\(package)"))
         precondition(!appArgs.contains { $0.hasPrefix("--record") } && !appArgs.contains("--stay-awake") && !appArgs.contains("--turn-screen-off"),
                      "App projection must not inherit screen-only preferences")
         precondition(changes.isEmpty, "Startup textures and unsupported sessions must not learn a size")
-
-        try! Data().write(to: root.appendingPathComponent("learn.resize"))
-        wait("Timed out waiting for the accepted app resolution") { store.phone(phone.id)?.appResolutions[package] == learned }
-        precondition(changes.count == 1 && changes[0].0 == phone.id && changes[0].1 == package && changes[0].2 == learned,
-                     "Only a confirmed resize, not the rotation, baseline, or unaccepted request, should be saved")
-        precondition(PhoneStore(defaults: defaults).phone(phone.id)?.appResolutions[package] == learned)
 
         precondition(mirror.appDisplayResets(for: other.id).isEmpty, "A running app cannot be reset through another phone's context")
         let context = mirror.appDisplayResets(for: phone.id).first { $0.package == package }!
@@ -701,9 +737,9 @@ struct PhoneProfilesTests {
         }
         precondition(!mirror.resetAppDisplay(context), "A stale confirmation must not restart the replacement session")
         let resetArgs = receipt("learn")
-        assertFlexArgs(resetArgs, display: "--new-display=400x880/176")
+        assertFlexArgs(resetArgs, display: "--new-display=1256x2800/516", window: defaultWindow)
         precondition(resetArgs.contains("--start-app=\(package)"), "Reset must relaunch the selected app")
-        precondition(changes.count == 2 && changes[1].0 == phone.id && changes[1].1 == package && changes[1].2 == nil)
+        precondition(changes.count == 1 && changes[0].0 == phone.id && changes[0].1 == package && changes[0].2 == nil)
         let reopened = PhoneStore(defaults: defaults)
         precondition(reopened.phone(phone.id)?.appResolutions == [sibling: siblingSize] && reopened.phone(other.id)?.appResolutions == [package: siblingSize])
         precondition(reopened.phone(phone.id)?.screenWindowSize == screenSize && mirror.isRunning(.screen) && mirror.isRunning(siblingTarget) &&
@@ -715,13 +751,58 @@ struct PhoneProfilesTests {
         var quickExited = false
         mirror.onExit = { target, code, _ in
             guard target == quickTarget else { return }
-            precondition(code == 0 && store.phone(phone.id)?.appResolutions[quickPackage] == AppResolution(width: 1000, height: 800),
-                         "Final scrcpy output must be handled before the exit callback, even without a final newline")
+            precondition(code == 0)
             quickExited = true
         }
         let quickArgs = launch(quickTarget, "quick-exit", flexSupport, nil)
-        assertFlexArgs(quickArgs, display: "--new-display")
+        assertFlexArgs(quickArgs, display: "--new-display=1048x2208/420", window: FlexibleDisplayGeometry.fallbackWindow)
         wait("Timed out waiting for quick scrcpy exit") { quickExited }
+    }
+
+    private static func testProjectionStartupTimeout() {
+        let mirror = ScreenMirror(appStartupTimeout: 0.6)
+        let profile = UUID()
+        let package = "com.example.startup"
+        let target = ScreenMirror.Target.app(package)
+        var events: [String] = []
+        mirror.onExit = { ended, _, stopped in
+            precondition(ended == target && stopped)
+            events.append("exit")
+        }
+        mirror.onAppStartupTimeout = { id, app in
+            precondition(id == profile && app == package && !mirror.hasActiveSessions && !mirror.focus(target))
+            events.append("timeout")
+        }
+        let files = FileManager.default
+        let fake = files.temporaryDirectory.appendingPathComponent("paneo-startup-test-\(UUID())")
+        defer { mirror.stopAll(); try? files.removeItem(at: fake) }
+        try! """
+        #!/bin/sh
+        # A real scrcpy process emits a timely texture line only on a terminal.
+        case "$*" in *--window-title=ready*) [ -t 1 ] || exit 2; printf 'INFO: Texture (VideoToolbox): 400x840\\n' ;; esac
+        exec /bin/sleep 30
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        func launch(_ title: String) {
+            let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "test",
+                                      title: title, preferences: MirrorPreferences(), profileID: profile) {
+                events.append("finished")
+            }
+            precondition(result.ok, result.message)
+        }
+        launch("waiting")
+        wait("The app must time out if no video texture arrives") { events.count >= 3 }
+        precondition(events == ["exit", "timeout", "finished"], "Retry must be offered only after cleanup")
+
+        events.removeAll()
+        launch("ready")
+        wait("A video texture must complete app startup") { !events.isEmpty }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+        precondition(events == ["finished"] && mirror.isRunning(target), "A ready app must not time out")
+        mirror.stop(target)
+        wait("Timed out waiting for normal projection stop") { events.count >= 2 }
+        precondition(events == ["finished", "exit"])
     }
 
     private static func testScreenWindowObservation() {

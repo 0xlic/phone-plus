@@ -60,7 +60,7 @@ enum AppShortcuts {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(executable)")
     }
 
-    static var defaultIconURL: URL? { Bundle.main.url(forResource: "AppIcon", withExtension: "icns") }
+    static var defaultIconURL: URL? { paneoIconURL }
 
     /// Refresh updates an existing shortcut and its filename. A legacy hash-suffixed name is
     /// migrated even without refresh. Use `iconURL` for a new icon: if it can't be read, reuse

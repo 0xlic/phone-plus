@@ -37,6 +37,24 @@ struct ScreenWindowSize: Codable, Equatable {
     var scrcpyArguments: [String] { ["--window-width=\(width)", "--window-height=\(height)"] }
 }
 
+struct ScreenWindowPlacement: Equatable {
+    let x: Int
+    let y: Int
+
+    init?(windowFrame: CGRect, titleBarHeight: CGFloat) {
+        let x = windowFrame.minX.rounded()
+        let y = (windowFrame.minY + titleBarHeight).rounded()
+        guard titleBarHeight.isFinite, titleBarHeight >= 0,
+              x.isFinite, y.isFinite,
+              x >= 0, y >= 0,
+              x <= CGFloat(Int16.max), y <= CGFloat(Int16.max) else { return nil }
+        self.x = Int(x)
+        self.y = Int(y)
+    }
+
+    var scrcpyArguments: [String] { ["--window-x=\(x)", "--window-y=\(y)"] }
+}
+
 /// A missing window (minimized, switching spaces, or closed) must not discard a pending resize.
 struct ScreenWindowSizeObservation {
     let settleDelay: TimeInterval
@@ -66,14 +84,15 @@ struct ScreenWindowSizeObservation {
     }
 }
 
-/// Lives on the main queue with the full-phone scrcpy session. Only WindowServer
+/// Lives on the main queue with a scrcpy session. Only WindowServer
 /// metadata (PID, layer and bounds) is used; no Screen Recording or Accessibility permission.
 final class ScreenWindowSizeTracker {
     private let pid: pid_t
-    private let onChange: (ScreenWindowSize) -> Void
+    private let onChange: (ScreenWindowSize, ScreenWindowPlacement?) -> Void
     private let timer = DispatchSource.makeTimerSource(queue: .main)
     private var windowID: CGWindowID?
-    private var observation = ScreenWindowSizeObservation(settleDelay: 0.25)
+    private var latestPlacement: ScreenWindowPlacement?
+    private var observation: ScreenWindowSizeObservation
     private var stopped = false
 
     private static let titleBarHeight: CGFloat = {
@@ -82,8 +101,14 @@ final class ScreenWindowSizeTracker {
         return NSWindow.frameRect(forContentRect: .zero, styleMask: style).height
     }()
 
-    init(pid: pid_t, onChange: @escaping (ScreenWindowSize) -> Void) {
+    convenience init(pid: pid_t, settleDelay: TimeInterval = 0.25, onChange: @escaping (ScreenWindowSize) -> Void) {
+        self.init(pid: pid, settleDelay: settleDelay) { size, _ in onChange(size) }
+    }
+
+    init(pid: pid_t, settleDelay: TimeInterval = 0.25,
+         onChange: @escaping (ScreenWindowSize, ScreenWindowPlacement?) -> Void) {
         self.pid = pid
+        self.observation = ScreenWindowSizeObservation(settleDelay: settleDelay)
         self.onChange = onChange
         timer.setEventHandler { [weak self] in self?.sample() }
         timer.schedule(deadline: .now(), repeating: .milliseconds(80), leeway: .milliseconds(15))
@@ -92,7 +117,11 @@ final class ScreenWindowSizeTracker {
 
     private func sample() {
         guard !stopped else { return }
-        if let size = observation.observe(windowSize(), at: ProcessInfo.processInfo.systemUptime) { onChange(size) }
+        let current = windowGeometry()
+        if let placement = current?.placement { latestPlacement = placement }
+        if let size = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime) {
+            onChange(size, latestPlacement)
+        }
     }
 
     func finish() {
@@ -101,11 +130,13 @@ final class ScreenWindowSizeTracker {
         timer.cancel()
         // On an explicit stop the window may still be present. When the user has
         // already closed it, the last sampled geometry still includes the pending drag.
-        let settled = observation.observe(windowSize(), at: ProcessInfo.processInfo.systemUptime)
-        if let size = settled ?? observation.finish() { onChange(size) }
+        let current = windowGeometry()
+        if let placement = current?.placement { latestPlacement = placement }
+        let settled = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime)
+        if let size = settled ?? observation.finish() { onChange(size, latestPlacement) }
     }
 
-    private func windowSize() -> ScreenWindowSize? {
+    private func windowGeometry() -> (size: ScreenWindowSize, placement: ScreenWindowPlacement?)? {
         let options: CGWindowListOption = windowID == nil ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionIncludingWindow
         guard let windows = CGWindowListCopyWindowInfo(options, windowID ?? kCGNullWindowID) as? [[String: Any]] else { return nil }
         let candidates = windows.compactMap { window -> (CGWindowID, CGRect)? in
@@ -128,7 +159,7 @@ final class ScreenWindowSizeTracker {
             guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
             return frame == CGDisplayBounds(displayID)
         }
-        guard !fillsDisplay else { return nil }
-        return ScreenWindowSize(windowFrame: frame, titleBarHeight: Self.titleBarHeight)
+        guard !fillsDisplay, let size = ScreenWindowSize(windowFrame: frame, titleBarHeight: Self.titleBarHeight) else { return nil }
+        return (size, ScreenWindowPlacement(windowFrame: frame, titleBarHeight: Self.titleBarHeight))
     }
 }
