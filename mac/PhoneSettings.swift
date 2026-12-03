@@ -196,7 +196,7 @@ private enum PhoneSettingsPage: String, Hashable {
         case .mirror: return "rectangle.on.rectangle"
         case .apps: return "square.stack.3d.up.fill"
         case .general: return "slider.horizontal.3"
-        case .shortcuts: return "keyboard"
+        case .shortcuts: return "command"
         case .video: return "film"
         case .logs: return "text.alignleft"
         case .about: return "info.circle"

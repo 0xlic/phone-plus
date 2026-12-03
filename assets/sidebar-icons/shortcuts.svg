@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="3.5 5 57 57">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#f5d697"/>
+      <stop offset="1" stop-color="#b87942"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fff9ee"/>
+      <stop offset="1" stop-color="#e8c89d"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="7" width="54" height="54" rx="13" fill="#352419" opacity=".18"/>
+  <rect x="5" y="5.75" width="54" height="54" rx="13" fill="url(#tile)" stroke="#9e683c" stroke-opacity=".6"/>
+  <rect x="6" y="6.75" width="52" height="52" rx="12" fill="none" stroke="#fff" stroke-opacity=".26"/>
+  <rect x="14" y="16.75" width="36" height="36" rx="8" fill="#754727" opacity=".36"/>
+  <rect x="14" y="14.75" width="36" height="36" rx="8" fill="url(#key)" stroke="#fff9ef" stroke-opacity=".8"/>
+  <path d="M23 50h18" fill="none" stroke="#b58153" stroke-opacity=".45" stroke-linecap="round"/>
+  <path d="M28 39.25v-13a3.5 3.5 0 1 0-3.5 3.5h15a3.5 3.5 0 1 0-3.5-3.5v13a3.5 3.5 0 1 0 3.5-3.5h-15a3.5 3.5 0 1 0 3.5 3.5Z"
+        fill="none" stroke="#784a2d" stroke-width="2.65" stroke-linejoin="round"/>
+</svg>

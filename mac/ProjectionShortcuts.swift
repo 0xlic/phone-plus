@@ -154,7 +154,7 @@ struct ProjectionShortcutsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(L("Common Shortcuts")).font(.title2.bold())
+                Text(L("Common Shortcuts")).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(L("Restore All Defaults")) { store.reset(); recording = nil; error = nil }
                     .disabled(store.overrides.isEmpty)
@@ -225,8 +225,9 @@ struct ProjectionShortcutsPage: View {
                         } label: {
                             Text(currentLabel)
                                 .font(.system(.callout, design: .monospaced))
-                                .frame(minWidth: 120)
+                                .fixedSize()
                         }
+                        .controlSize(.small)
                         .disabled(!supportsMapping)
                         .accessibilityLabel(L(action.title) + ", " + currentLabel)
                         .accessibilityIdentifier("shortcut-" + action.id)
@@ -234,6 +235,7 @@ struct ProjectionShortcutsPage: View {
                             Button { store.reset(action.id); recording = nil; error = nil } label: {
                                 Image(systemName: "arrow.counterclockwise")
                             }
+                            .controlSize(.small)
                             .help(L("Restore Default"))
                             .accessibilityLabel(L("Restore Default") + ": " + L(action.title))
                         }
