@@ -188,6 +188,7 @@ final class ScreenMirror {
     struct AppDisplayReset: Equatable {
         let profileID: UUID
         let package: String
+        let resetsAspectRatio: Bool
         fileprivate let sessionID: UUID
     }
 
@@ -778,16 +779,18 @@ final class ScreenMirror {
         session.activeFlexWindow = activeFlexWindow
         session.profileID = profileID
         session.savedResolution = flexDisplay ? appResolution : nil
-        if flexDisplay, let profileID {
+        if case .app = target, let profileID {
             session.restartAtDefault = { [weak self] done in
                 guard let self else { return (false, "") }
                 return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
                                   preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
-                                  appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
+                                  appDisplayMode: appDisplayMode, phoneMetrics: phoneMetrics,
                                   defaultFlexWindow: defaultFlexWindow, backingScale: backingScale,
                                   appIcon: appIcon, fallbackIconURL: fallbackIconURL,
                                   onStartupFinished: done)
             }
+        }
+        if flexDisplay, let profileID {
             session.restartAtSize = { [weak self] newSize, placement in
                 guard let self else { return (false, "") }
                 return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
@@ -972,9 +975,10 @@ final class ScreenMirror {
     }
 
     private func attachResetButtonIfNeeded(to session: Session, target: Target, windowID: CGWindowID) {
-        guard session.resetButton == nil, session.flexDisplay, case .app(let package) = target,
+        guard session.resetButton == nil, session.restartAtDefault != nil, case .app(let package) = target,
               let profileID = session.profileID else { return }
-        let context = AppDisplayReset(profileID: profileID, package: package, sessionID: session.id)
+        let context = AppDisplayReset(profileID: profileID, package: package,
+                                      resetsAspectRatio: session.flexDisplay, sessionID: session.id)
         let button = ProjectionResetButton(accessibilityLabel: L("기본 크기로 재설정", "Reset to Default Size")) { [weak self] in
             self?.onAppDisplayResetRequested(context)
         }
@@ -1346,7 +1350,8 @@ final class ScreenMirror {
         sessions.compactMap { target, session in
             guard case .app(let package) = target, session.profileID == profileID,
                   session.restartAtDefault != nil, isRunning(target) else { return nil }
-            return AppDisplayReset(profileID: profileID, package: package, sessionID: session.id)
+            return AppDisplayReset(profileID: profileID, package: package,
+                                   resetsAspectRatio: session.flexDisplay, sessionID: session.id)
         }.sorted { $0.package < $1.package }
     }
 
@@ -1371,7 +1376,9 @@ final class ScreenMirror {
             }
         })
         stopSession(session)
-        onAppResolutionChange(context.profileID, context.package, nil)
+        if session.flexDisplay {
+            onAppResolutionChange(context.profileID, context.package, nil)
+        }
         return true
     }
 

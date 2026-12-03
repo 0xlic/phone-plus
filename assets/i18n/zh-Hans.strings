@@ -801,6 +801,7 @@
 "Reset to Default Size" = "恢复默认尺寸";
 "Reset {0} to Default Size?" = "将“{0}”恢复为默认大小？";
 "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost." = "应用窗口将以默认大小和宽高比重新打开。应用中未保存的更改可能会丢失。";
+"The app window will reopen at its default size. Unsaved changes in the app may be lost." = "应用窗口将以默认大小重新打开。应用中未保存的更改可能会丢失。";
 "Reset Size" = "重置大小";
 "Couldn't open the mirroring log." = "无法打开镜像日志。";
 

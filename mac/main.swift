@@ -2084,7 +2084,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let name = phone.apps.first { $0.package == package }?.name ?? package
         let alert = NSAlert()
         alert.messageText = L("{0} 크기를 기본값으로 되돌릴까요?", "Reset {0} to Default Size?", name)
-        alert.informativeText = L("앱 창이 기본 크기와 화면 비율로 다시 열립니다. 앱에서 저장하지 않은 변경 사항이 사라질 수 있어요.", "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost.")
+        alert.informativeText = context.resetsAspectRatio
+            ? L("앱 창이 기본 크기와 화면 비율로 다시 열립니다. 앱에서 저장하지 않은 변경 사항이 사라질 수 있어요.",
+                "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost.")
+            : L("앱 창이 기본 크기로 다시 열립니다. 앱에서 저장하지 않은 변경 사항이 사라질 수 있어요.",
+                "The app window will reopen at its default size. Unsaved changes in the app may be lost.")
         alert.addButton(withTitle: L("크기 재설정", "Reset Size"))
         alert.addButton(withTitle: L("취소", "Cancel"))
         NSApp.activate(ignoringOtherApps: true)

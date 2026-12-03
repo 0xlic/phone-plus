@@ -801,6 +801,7 @@
 "Reset to Default Size" = "既定のサイズに戻す";
 "Reset {0} to Default Size?" = "{0} を既定のサイズに戻しますか？";
 "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost." = "アプリのウインドウが既定のサイズと縦横比で開き直されます。アプリ内の未保存の変更は失われることがあります。";
+"The app window will reopen at its default size. Unsaved changes in the app may be lost." = "アプリのウインドウが既定のサイズで開き直されます。アプリ内の未保存の変更は失われることがあります。";
 "Reset Size" = "サイズをリセット";
 "Couldn't open the mirroring log." = "ミラーリングログを開けませんでした。";
 

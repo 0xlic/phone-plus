@@ -781,8 +781,24 @@ struct PhoneProfilesTests {
         precondition(tabletArgs.contains("--new-display=1920x1200/320") && tabletArgs.contains("--window-width=960") &&
                      tabletArgs.contains("--window-height=600") && !tabletArgs.contains("--flex-display"),
                      "HD Tablet fallback must use 1920x1200/320 at 1:1 Android dp to Mac points")
-        precondition(!tabletArgs.contains("--render-fit=letterbox") &&
-                     !mirror.appDisplayResets(for: phone.id).contains { $0.package == tabletPackage })
+        precondition(!tabletArgs.contains("--render-fit=letterbox"))
+        let tabletContext = mirror.appDisplayResets(for: phone.id).first { $0.package == tabletPackage }
+        precondition(tabletContext != nil && tabletContext?.resetsAspectRatio == false,
+                     "HD Tablet sessions should expose a size-only reset control")
+        var tabletResetFinished = false
+        precondition(mirror.resetAppDisplay(tabletContext!, onStartupFinished: { tabletResetFinished = true }),
+                     "Reset should restart an HD Tablet session at its default size")
+        wait("Timed out waiting for tablet app reset") {
+            let newArgs = receipt("tablet")
+            return tabletResetFinished && !newArgs.isEmpty && newArgs.first != tabletArgs.first && mirror.isRunning(.app(tabletPackage))
+        }
+        precondition(!mirror.resetAppDisplay(tabletContext!), "A stale tablet reset confirmation must be ignored")
+        let tabletResetArgs = receipt("tablet")
+        precondition(tabletResetArgs.contains("--new-display=1920x1200/320") && tabletResetArgs.contains("--window-width=960") &&
+                     tabletResetArgs.contains("--window-height=600") && tabletResetArgs.contains("--start-app=\(tabletPackage)") &&
+                     !tabletResetArgs.contains("--flex-display"),
+                     "Resetting HD Tablet must reopen at the default tablet display and window size")
+        precondition(changes.isEmpty, "Resetting an HD Tablet session must not clear saved flexible resolutions")
         let modernTablet = launch(.app("com.example.tabletmodern"), "tablet-modern",
                                   .init(help: flexFlags + "  --render-fit=mode\n", exitCode: 0), nil, mode: .tablet)
         precondition(modernTablet.contains("--new-display=1920x1200/320") &&
@@ -816,6 +832,23 @@ struct PhoneProfilesTests {
                      !defaultArgs.contains("--flex-display") &&
                      !defaultArgs.contains { $0.hasPrefix("--new-display=") || $0.hasPrefix("--window-width") || $0.hasPrefix("--window-height") },
                      "The default must use the phone's display even with stale landscape size and flex support")
+        let phoneContext = mirror.appDisplayResets(for: phone.id).first { $0.package == phonePackage }
+        precondition(phoneContext != nil && phoneContext?.resetsAspectRatio == false,
+                     "Follow Phone sessions should expose a size-only reset control")
+        var phoneResetFinished = false
+        precondition(mirror.resetAppDisplay(phoneContext!, onStartupFinished: { phoneResetFinished = true }),
+                     "Reset should restart a Follow Phone session at its default size")
+        wait("Timed out waiting for phone-aspect app reset") {
+            let newArgs = receipt("phone-aspect")
+            return phoneResetFinished && !newArgs.isEmpty && newArgs.first != defaultArgs.first && mirror.isRunning(defaultTarget)
+        }
+        precondition(!mirror.resetAppDisplay(phoneContext!), "A stale Follow Phone reset confirmation must be ignored")
+        let phoneResetArgs = receipt("phone-aspect")
+        precondition(phoneResetArgs.contains("--new-display") && phoneResetArgs.contains("--start-app=\(phonePackage)") &&
+                     !phoneResetArgs.contains("--flex-display") &&
+                     !phoneResetArgs.contains { $0.hasPrefix("--new-display=") || $0.hasPrefix("--window-width") || $0.hasPrefix("--window-height") },
+                     "Resetting Follow Phone must reopen at the default phone display size")
+        precondition(changes.isEmpty, "Resetting a Follow Phone session must not clear saved flexible resolutions")
 
         let screenArgs = launch(.screen, "screen", flexSupport, oldSize, mode: .tablet)
         precondition(screenArgs.contains("--window-width=393") && screenArgs.contains("--window-height=824"))
@@ -857,6 +890,7 @@ struct PhoneProfilesTests {
 
         precondition(mirror.appDisplayResets(for: other.id).isEmpty, "A running app cannot be reset through another phone's context")
         let context = mirror.appDisplayResets(for: phone.id).first { $0.package == package }!
+        precondition(context.resetsAspectRatio, "Flexible sessions must report that reset also restores aspect ratio")
         var resetStartupFinished = false
         precondition(mirror.resetAppDisplay(context, onStartupFinished: { resetStartupFinished = true }),
                      "Reset should restart the selected app")
@@ -1153,15 +1187,24 @@ struct PhoneProfilesTests {
         wait("Timed out waiting for HiDPI tablet launch") { tabletStarted && entries().count == 2 }
         precondition(entries()[1].args.contains("--window-width=1920") && entries()[1].args.contains("--window-height=1200"),
                      "HiDPI tablet mode must pass physical pixel window dimensions: \(entries()[1].args)")
+        let hiDPITabletReset = mirror.appDisplayResets(for: profileID).first { $0.package == "tv.danmaku.bili" }
+        precondition(hiDPITabletReset != nil && hiDPITabletReset?.resetsAspectRatio == false)
+        var hiDPITabletResetDone = false
+        precondition(mirror.resetAppDisplay(hiDPITabletReset!, onStartupFinished: { hiDPITabletResetDone = true }))
+        wait("Timed out waiting for HiDPI tablet reset") { hiDPITabletResetDone && entries().count == 3 }
+        precondition(entries()[2].args.contains("--new-display=2560x1600/420") &&
+                     entries()[2].args.contains("--window-width=1920") && entries()[2].args.contains("--window-height=1200") &&
+                     !entries()[2].args.contains("--flex-display"),
+                     "HiDPI tablet reset must preserve physical pixel tablet window dimensions: \(entries()[2].args)")
 
         var screenStarted = false
         _ = mirror.start(.screen, scrcpy: bundledScrcpy.path, adb: fakeAdb.path, serial: "phone",
                          title: "Phone", preferences: MirrorPreferences(audio: false),
                          appLaunchSupport: support, backingScale: 2,
                          screenWindowSize: ScreenWindowSize(width: 393, height: 824)!) { screenStarted = true }
-        wait("Timed out waiting for HiDPI screen launch") { screenStarted && entries().count == 3 }
-        precondition(entries()[2].args.contains("--window-width=786") && entries()[2].args.contains("--window-height=1648"),
-                     "HiDPI screen mode must pass physical pixel window dimensions: \(entries()[2].args)")
+        wait("Timed out waiting for HiDPI screen launch") { screenStarted && entries().count == 4 }
+        precondition(entries()[3].args.contains("--window-width=786") && entries()[3].args.contains("--window-height=1648"),
+                     "HiDPI screen mode must pass physical pixel window dimensions: \(entries()[3].args)")
     }
 
     private static func testProjectionStartupTimeout() {
