@@ -4,6 +4,8 @@
 // (터미널/itda 데몬 등 권한 없는 프로그램이 띄운 서버는 휴대폰에 `No route to host`로 막힘)
 import AppKit
 import Combine
+import IOKit
+import IOKit.usb
 import Network
 
 // MARK: - 경로, 로그
@@ -225,7 +227,7 @@ func findPhone(service: String? = nil, timeout: TimeInterval = 8) -> PhoneResult
 
 // MARK: - ADB transports
 
-struct Device {
+struct Device: Equatable {
     let serial: String
     let state: String
     var model: String? = nil
@@ -263,13 +265,119 @@ struct Device {
     }
 }
 
+final class USBDeviceMonitor {
+    private let queue = DispatchQueue(label: "paneo.usb-monitor")
+    private var port: IONotificationPortRef?
+    private var attachedIterator: io_iterator_t = 0
+    private var detachedIterator: io_iterator_t = 0
+    private var serialsByRegistryID: [UInt64: String] = [:]
+    private let onEvent: (_ attached: Set<String>, _ added: [String], _ removed: [String]) -> Void
+
+    init(onEvent: @escaping (_ attached: Set<String>, _ added: [String], _ removed: [String]) -> Void) {
+        self.onEvent = onEvent
+    }
+
+    var currentSerials: Set<String> { queue.sync { Set(serialsByRegistryID.values) } }
+
+    func start() {
+        queue.sync {
+            guard port == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+            self.port = port
+            IONotificationPortSetDispatchQueue(port, queue)
+            let refcon = Unmanaged.passUnretained(self).toOpaque()
+            if let match = IOServiceMatching("IOUSBHostDevice") {
+                let status = IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, match, { refcon, iterator in
+                    guard let refcon else { return }
+                    Unmanaged<USBDeviceMonitor>.fromOpaque(refcon).takeUnretainedValue().drainAttached(iterator, notify: true)
+                }, refcon, &attachedIterator)
+                if status == KERN_SUCCESS {
+                    drainAttached(attachedIterator, notify: false)
+                }
+            }
+            if let match = IOServiceMatching("IOUSBHostDevice") {
+                let status = IOServiceAddMatchingNotification(port, kIOTerminatedNotification, match, { refcon, iterator in
+                    guard let refcon else { return }
+                    Unmanaged<USBDeviceMonitor>.fromOpaque(refcon).takeUnretainedValue().drainDetached(iterator, notify: true)
+                }, refcon, &detachedIterator)
+                if status == KERN_SUCCESS {
+                    drainDetached(detachedIterator, notify: false)
+                }
+            }
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            if attachedIterator != 0 { IOObjectRelease(attachedIterator); attachedIterator = 0 }
+            if detachedIterator != 0 { IOObjectRelease(detachedIterator); detachedIterator = 0 }
+            if let port { IONotificationPortDestroy(port); self.port = nil }
+            serialsByRegistryID.removeAll()
+        }
+    }
+
+    deinit { stop() }
+
+    private static func entryID(of service: io_object_t) -> UInt64? {
+        var id: UInt64 = 0
+        return IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS ? id : nil
+    }
+
+    private static func serialNumber(of service: io_object_t) -> String? {
+        for key in ["USB Serial Number", "kUSBSerialNumberString"] {
+            if let value = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
+    }
+
+    private func drainAttached(_ iterator: io_iterator_t, notify: Bool) {
+        var added: [String] = []
+        while true {
+            let service = IOIteratorNext(iterator)
+            guard service != 0 else { break }
+            defer { IOObjectRelease(service) }
+            guard let id = Self.entryID(of: service), let serial = Self.serialNumber(of: service) else { continue }
+            serialsByRegistryID[id] = serial
+            if notify { added.append(serial) }
+        }
+        if notify, !added.isEmpty {
+            let snapshot = Set(serialsByRegistryID.values)
+            DispatchQueue.main.async { [onEvent] in onEvent(snapshot, added, []) }
+        }
+    }
+
+    private func drainDetached(_ iterator: io_iterator_t, notify: Bool) {
+        var removed: [String] = []
+        while true {
+            let service = IOIteratorNext(iterator)
+            guard service != 0 else { break }
+            defer { IOObjectRelease(service) }
+            guard let id = Self.entryID(of: service) else { continue }
+            if let serial = serialsByRegistryID.removeValue(forKey: id), notify {
+                removed.append(serial)
+            }
+        }
+        if notify, !removed.isEmpty {
+            let snapshot = Set(serialsByRegistryID.values)
+            DispatchQueue.main.async { [onEvent] in onEvent(snapshot, [], removed) }
+        }
+    }
+}
+
 final class Reviver {
-    // Keep app transports separate from Android Studio/terminal ADB.
+    enum USBMatch: Equatable {
+        case ready(Device)
+        case unauthorized(Device)
+        case none
+    }
+
+    // Keep app transports separate from any other ADB instance.
     static let socket = "tcp:5038"
     static let clientEnvironment = ["ADB_SERVER_SOCKET": socket, "ADB_MDNS_AUTO_CONNECT": "0"]
     private(set) var adb: String?
     private var server: Process?
-    private var serverTransport: PhoneTransport?
     private(set) var needsPermission = false
     private(set) var authenticationFailed = false
     private let serverLock = NSRecursiveLock()
@@ -343,8 +451,13 @@ final class Reviver {
     }
 
     func hardwareSerial(_ device: Device) -> String? {
-        guard let serial = shell(device, ["getprop", "ro.serialno"]), serial.lowercased() != "unknown" else { return nil }
-        return serial
+        for property in ["ro.serialno", "ro.boot.serialno"] {
+            if let serial = shell(device, ["getprop", property]),
+               !serial.isEmpty, serial.lowercased() != "unknown" {
+                return serial
+            }
+        }
+        return nil
     }
 
     private func shell(_ device: Device, _ args: [String]) -> String? {
@@ -363,9 +476,7 @@ final class Reviver {
     func ensureServer(for transport: PhoneTransport = .wireless) -> Bool {
         serverLock.lock(); defer { serverLock.unlock() }
         if let server, server.isRunning {
-            if serverTransport == transport, portOpen() { return true }
-            // Only restart our own server. Callers stop or protect mirrors
-            // before switching modes, so a wired session never runs mDNS.
+            if portOpen() { return true }
             connectedDevice = nil
             server.terminate()
             guard waitUntil(3, { !server.isRunning }) else { return false }
@@ -378,18 +489,15 @@ final class Reviver {
         p.executableURL = URL(fileURLWithPath: adb)
         p.arguments = ["-L", Self.socket, "nodaemon", "server"]
         var environment = ProcessInfo.processInfo.environment.merging(Self.clientEnvironment) { $1 }
-        // Don't claim an attached USB device while using wireless ADB.
-        environment["ADB_USB"] = transport == .usb ? "1" : "0"
-        if transport == .usb {
-            environment.merge(["ADB_MDNS": "0", "ADB_EMU": "0"]) { $1 }
-        }
+        // Run a single managed ADB server supporting both USB and wireless so switching
+        // transports never tears down the server or requires re-pairing.
+        environment.merge(["ADB_USB": "1", "ADB_EMU": "0"]) { $1 }
         p.environment = environment
         if let output = openLogForAppending(serverLogURL) {
             p.standardOutput = output; p.standardError = output
         }
         do { try p.run() } catch { log("Failed to start managed ADB: \(error)"); return false }
         server = p
-        serverTransport = transport
         let ready = waitUntil(4) { p.isRunning && portOpen() } && p.isRunning
         if !ready && p.isRunning { p.terminate() }
         return ready
@@ -398,9 +506,6 @@ final class Reviver {
     @discardableResult
     func disconnect(except serial: String? = nil) -> Bool {
         if serial == nil { connectedDevice = nil }
-        // USB remains enumerated as long as the data cable is plugged in.
-        // A deliberate disconnect only clears our selection; PhoneStore pauses it.
-        if serverTransport == .usb { return serial == nil }
         guard server?.isRunning == true else { return serial == nil }
         if let serial {
             guard let devices = readDevices() else { return false }
@@ -408,7 +513,10 @@ final class Reviver {
                 _ = adbCommand(["disconnect", device.serial], timeout: 5)
             }
         } else {
-            _ = adbCommand(["disconnect"], timeout: 5)
+            guard let devices = readDevices() else { return false }
+            if devices.contains(where: \.isWireless) {
+                _ = adbCommand(["disconnect"], timeout: 5)
+            }
         }
         guard let devices = readDevices() else { return false }
         return !devices.contains { $0.isWireless && $0.serial != serial }
@@ -470,47 +578,89 @@ final class Reviver {
         return device
     }
 
-    /// Recheck the wizard's explicit selection before it is saved and used.
-    func adoptUSB(_ selected: Device) -> Device? {
-        guard serverTransport == .usb, selected.isUSB, selected.state == "device",
-              let device = Self.usbDevice(serial: selected.serial, in: devices()), device.state == "device",
-              device.isSameConnection(as: selected) else { return nil }
-        connectedDevice = device
-        return device
+    static func directUSBMatch(for profile: PhoneProfile, in devices: [Device]) -> USBMatch {
+        let candidates = [profile.usbSerial, profile.hardwareSerial].compactMap { $0 }.filter { !$0.isEmpty }
+        for serial in candidates {
+            if let device = usbDevice(serial: serial, in: devices) {
+                if device.state == "device" { return .ready(device) }
+                if device.state == "unauthorized" { return .unauthorized(device) }
+            }
+        }
+        return .none
     }
 
-    private func connectUSB(_ profile: PhoneProfile) -> (device: Device?, message: String) {
-        connectedDevice = nil
-        guard let devices = readDevices() else {
-            return (nil, L("관리되는 ADB 서버에서 USB 기기를 읽지 못했어요.", "Couldn't read USB devices from the managed ADB server."))
-        }
-        let device = Self.usbDevice(serial: profile.usbSerial, in: devices)
-        if let device, device.state == "device" {
-            // The USB serial is the stable transport identity. If Android also
-            // supplies a hardware serial, do not accept a conflicting device.
+    func matchingUSBDevice(for profile: PhoneProfile, in devices: [Device]? = nil) -> USBMatch {
+        let list = devices ?? self.devices()
+        switch Self.directUSBMatch(for: profile, in: list) {
+        case .ready(let device):
             if let saved = profile.hardwareSerial, let observed = hardwareSerial(device), saved != observed {
-                return (nil, L("다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was connected. Try again with the original phone."))
+                return .none
             }
-            connectedDevice = device
-            return (device, "")
+            return .ready(device)
+        case .unauthorized(let device):
+            return .unauthorized(device)
+        case .none:
+            break
         }
-        if device?.state == "unauthorized" {
-            return (nil, L("휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요.", "Unlock the phone and allow USB debugging on it."))
+        // Fallback for devices whose USB descriptor serial differs from ro.serialno.
+        if let saved = profile.hardwareSerial, !saved.isEmpty {
+            for device in Self.usbDevices(in: list) where device.state == "device" {
+                if hardwareSerial(device) == saved { return .ready(device) }
+            }
         }
-        return (nil, L("데이터 케이블로 이 휴대폰을 연결하고 USB 디버깅을 켜 주세요.", "Connect this phone by USB with a data cable and turn on USB debugging."))
+        return .none
+    }
+
+    /// Recheck the wizard's explicit selection before it is saved and used.
+    func adoptUSB(_ selected: Device) -> Device? {
+        guard server?.isRunning == true, selected.isUSB, selected.state == "device",
+              let device = Self.usbDevice(serial: selected.serial, in: devices()), device.state == "device",
+              device.isSameConnection(as: selected) else { return nil }
+        _ = disconnect()
+        connectedDevice = device
+        return device
     }
 
     func connect(_ profile: PhoneProfile, preservingMirrorSessions: Bool = false) -> (device: Device?, message: String) {
         needsPermission = false
         authenticationFailed = false
-        if let device = connected(), device.transport == profile.transport,
-           !device.isUSB || device.serial == profile.usbSerial { return (device, "") }
-        if preservingMirrorSessions && (server?.isRunning != true || serverTransport != profile.transport || !portOpen()) {
+        if preservingMirrorSessions && (server?.isRunning != true || !portOpen()) {
             return (nil, L("다른 미러링 창을 유지하기 위해 adb 서버를 다시 시작하지 않았어요. 창을 닫고 다시 시도해 주세요.",
                            "ADB was not restarted to protect other mirroring windows. Close them and try again."))
         }
-        guard ensureServer(for: profile.transport) else { return (nil, L("adb 서버를 시작하지 못했어요.", "Couldn’t start the managed ADB server.")) }
-        if profile.transport == .usb { return connectUSB(profile) }
+        guard ensureServer() else { return (nil, L("adb 서버를 시작하지 못했어요.", "Couldn’t start the managed ADB server.")) }
+
+        let current = connected()
+        var unauthorizedUSB = false
+        if let devices = readDevices() {
+            switch matchingUSBDevice(for: profile, in: devices) {
+            case .ready(let usb):
+                if let current, current.isSameConnection(as: usb) { return (current, "") }
+                if preservingMirrorSessions, let current, !current.isSameConnection(as: usb) {
+                    return (current, "")
+                }
+                guard disconnect() else { return (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone.")) }
+                connectedDevice = usb
+                return (usb, "")
+            case .unauthorized:
+                unauthorizedUSB = true
+                if !profile.hasWireless {
+                    return (nil, L("휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요.", "Unlock the phone and allow USB debugging on it."))
+                }
+            case .none:
+                if !profile.hasWireless {
+                    if let usb = Self.usbDevice(serial: profile.usbSerial, in: devices), usb.state == "device",
+                       let saved = profile.hardwareSerial, let observed = hardwareSerial(usb), saved != observed {
+                        return (nil, L("다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was connected. Try again with the original phone."))
+                    }
+                    return (nil, L("데이터 케이블로 이 휴대폰을 연결하고 USB 디버깅을 켜 주세요.", "Connect this phone by USB with a data cable and turn on USB debugging."))
+                }
+            }
+        } else if !profile.hasWireless {
+            return (nil, L("관리되는 ADB 서버에서 USB 기기를 읽지 못했어요.", "Couldn't read USB devices from the managed ADB server."))
+        }
+
+        if let current, current.isWireless { return (current, "") }
         guard disconnect() else { return (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone.")) }
 
         let advertisements = mdnsServices().filter { $0.type.hasPrefix("_adb-tls-connect") }
@@ -543,6 +693,9 @@ final class Reviver {
                let device = connectAddress(entry.addr, service: entry.name, verify: { device in
                 !profile.name.isEmpty && (profile.name == self.phoneInfo(device).name || profile.name == device.model)
             }) { return (device, "") }
+        }
+        if unauthorizedUSB {
+            return (nil, L("휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요.", "Unlock the phone and allow USB debugging on it."))
         }
         if needsPermission { return (nil, L("로컬 네트워크 권한이 필요해요.", "Allow Paneo in Local Network settings.")) }
         if authenticationFailed {
@@ -661,6 +814,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private var panel: MenuPanel!
     private let menuLatencyProbe = MenuLatencyProbe()
+    private var usbMonitor: USBDeviceMonitor?
+    private var attachedUSBSerials: Set<String> = []
+    private var dismissedUSBUpgradeSerials: Set<String> = []
+    private var usbUpgradeProbeToken = 0
+    private var pendingUSBCheck = false
+    private var pendingNewlyAttachedUSBSerials: Set<String> = []
+    private var deferredUSBUpgradeForRecording = false
     private var setupWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var pendingLaunches: [ProjectionLaunch] = []
@@ -740,6 +900,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.panelModel.adbVersion = version }
         }
         Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.refresh() }
+        let monitor = USBDeviceMonitor { [weak self] attached, added, removed in
+            self?.handleUSBEvent(attached: attached, added: added, removed: removed)
+        }
+        monitor.start()
+        attachedUSBSerials = monitor.currentSerials
+        usbMonitor = monitor
         if CommandLine.arguments.contains("--after-move"), UserDefaults.standard.bool(forKey: "wantLogin") {
             AppInstall.setLoginItem(true)
         }
@@ -770,6 +936,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        usbMonitor?.stop()
         endAppStartupFeedback()
         mirror.stopAll()
         reviver.shutdown()
@@ -933,6 +1100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsModel.connectedID != id || panelModel.phone?.addr != info?.addr { clearMenuLatency() }
         settingsModel.connectedID = id
         settingsModel.liveAddress = id == nil ? nil : info?.addr
+        settingsModel.liveTransport = id == nil ? nil : info?.transport
         panelModel.phone = info
     }
 
@@ -1000,14 +1168,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func resumePendingWork() {
         openNextProjection()
-        guard !launchQueueWaitingForModal else { return }
+        guard !busy, !launchQueueWaitingForModal else { return }
+        if pendingUSBCheck {
+            let newlyAttached = Array(pendingNewlyAttachedUSBSerials)
+            pendingUSBCheck = false
+            pendingNewlyAttachedUSBSerials.removeAll()
+            evaluateUSBUpgrade(newlyAttachedSerials: newlyAttached)
+            if busy { return }
+        }
         refreshCatalogIfNeeded()
         readShortcutIconsIfNeeded()
     }
 
     private func phoneDetails(_ device: Device) -> (info: PhoneInfo, hardware: String?, service: String?) {
         let p = reviver.phoneInfo(device)
-        return (PhoneInfo(serial: device.serial, name: p.name, android: p.android, addr: p.addr, since: Date()),
+        return (PhoneInfo(serial: device.serial, name: p.name, android: p.android, addr: p.addr, since: Date(),
+                          transport: device.transport),
                 reviver.hardwareSerial(device), reviver.serviceName(for: device))
     }
 
@@ -1073,7 +1249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.adopt(profile, device: device, details: details)
                 } else {
                     self.autoRetry = automatic && previous == nil && !auth && !denied
-                    self.retryAfter = profile.transport == .usb ? .distantPast : Date().addingTimeInterval(30)
+                    self.retryAfter = profile.hasWireless ? Date().addingTimeInterval(30) : .distantPast
                     self.connectionFailure(id, previous: previous, message: message, notify: !automatic, denied: denied, auth: auth)
                 }
                 self.finishWork()
@@ -1081,25 +1257,243 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func normalizedUSBSerial(_ serial: String) -> String {
+        serial.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func isUSBUpgradeDismissed(for profile: PhoneProfile, serial: String?) -> Bool {
+        let keys = [serial, profile.usbSerial, profile.hardwareSerial].compactMap { $0 }.map(normalizedUSBSerial).filter { !$0.isEmpty }
+        return keys.contains { dismissedUSBUpgradeSerials.contains($0) }
+    }
+
+    private func markUSBUpgradeDismissed(for profile: PhoneProfile, serial: String?) {
+        let keys = [serial, profile.usbSerial, profile.hardwareSerial].compactMap { $0 }.map(normalizedUSBSerial).filter { !$0.isEmpty }
+        dismissedUSBUpgradeSerials.formUnion(keys)
+    }
+
+    private func clearDismissedUSBUpgrade(for profile: PhoneProfile, serial: String?) {
+        let keys = [serial, profile.usbSerial, profile.hardwareSerial].compactMap { $0 }.map(normalizedUSBSerial).filter { !$0.isEmpty }
+        dismissedUSBUpgradeSerials.subtract(keys)
+    }
+
+    private func handleUSBEvent(attached: Set<String>, added: [String], removed: [String]) {
+        attachedUSBSerials = attached
+        for serial in removed {
+            let normalized = normalizedUSBSerial(serial)
+            // Delay clearing dismissal so an Android USB mode re-enumeration doesn't re-pop the wizard.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self else { return }
+                let stillAttached = self.attachedUSBSerials.contains { self.normalizedUSBSerial($0) == normalized }
+                guard !stillAttached else { return }
+                self.dismissedUSBUpgradeSerials.remove(normalized)
+                if let active = self.store.phone(self.store.activeID), active.matchesUSBSerial(serial) {
+                    self.clearDismissedUSBUpgrade(for: active, serial: serial)
+                    self.deferredUSBUpgradeForRecording = false
+                }
+            }
+            if panelModel.phone?.transport == .usb,
+               let liveSerial = panelModel.phone?.serial,
+               liveSerial.caseInsensitiveCompare(serial) == .orderedSame {
+                refresh()
+            }
+        }
+        if !added.isEmpty {
+            evaluateUSBUpgrade(newlyAttachedSerials: added)
+        }
+    }
+
+    private func evaluateUSBUpgrade(newlyAttachedSerials: [String] = [], allowDelayedRecheck: Bool = true) {
+        guard ready, !store.paused, AppInstall.isInApplications, reviver.adb != nil,
+              setupWindow == nil, let id = store.activeID, let profile = store.phone(id) else { return }
+        if settingsModel.connectedID == id && panelModel.phone?.transport == .usb { return }
+        if busy {
+            pendingUSBCheck = true
+            pendingNewlyAttachedUSBSerials.formUnion(newlyAttachedSerials)
+            return
+        }
+        if settingsModel.connectedID == nil {
+            retryAfter = .distantPast
+        }
+        usbUpgradeProbeToken += 1
+        let token = usbUpgradeProbeToken
+        queue.async {
+            guard self.reviver.ensureServer() else { return }
+            let devices = self.reviver.devices()
+            let match = self.reviver.matchingUSBDevice(for: profile, in: devices)
+            DispatchQueue.main.async {
+                guard token == self.usbUpgradeProbeToken, self.setupWindow == nil,
+                      !self.store.paused, self.store.activeID == id,
+                      let latestProfile = self.store.phone(id) else { return }
+                if self.settingsModel.connectedID == id && self.panelModel.phone?.transport == .usb { return }
+                if self.busy {
+                    self.pendingUSBCheck = true
+                    self.pendingNewlyAttachedUSBSerials.formUnion(newlyAttachedSerials)
+                    return
+                }
+                switch match {
+                case .ready(let usbDevice):
+                    self.upgradeActivePhoneToUSB(profileID: id, device: usbDevice)
+                case .unauthorized(let usbDevice):
+                    if !self.isUSBUpgradeDismissed(for: latestProfile, serial: usbDevice.serial) {
+                        self.openUSBUpgradeWizard(for: latestProfile, candidateSerial: usbDevice.serial)
+                    }
+                case .none:
+                    guard let matchedSerial = newlyAttachedSerials.first(where: { latestProfile.matchesUSBSerial($0) }) else {
+                        return
+                    }
+                    if allowDelayedRecheck {
+                        // Give Android adbd a short window to enumerate over USB before assuming USB debugging is off.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                            guard let self, token == self.usbUpgradeProbeToken else { return }
+                            self.evaluateUSBUpgrade(newlyAttachedSerials: [matchedSerial], allowDelayedRecheck: false)
+                        }
+                        return
+                    }
+                    let stillAttached = self.attachedUSBSerials.contains { $0.caseInsensitiveCompare(matchedSerial) == .orderedSame }
+                    guard stillAttached, latestProfile.usbSerial == nil,
+                          !self.isUSBUpgradeDismissed(for: latestProfile, serial: matchedSerial) else { return }
+                    self.openUSBUpgradeWizard(for: latestProfile, candidateSerial: matchedSerial)
+                }
+            }
+        }
+    }
+
+    private func upgradeActivePhoneToUSB(profileID: UUID, device: Device, forceInterruptRecording: Bool = false) {
+        guard !busy, store.activeID == profileID, let profile = store.phone(profileID) else { return }
+        if settingsModel.connectedID == profileID && panelModel.phone?.transport == .usb && panelModel.phone?.serial == device.serial {
+            return
+        }
+        if mirror.isRecording && !forceInterruptRecording {
+            guard !deferredUSBUpgradeForRecording else { restingStatus(); return }
+            deferredUSBUpgradeForRecording = true
+            restingStatus()
+            AppAlert.show(
+                title: L("USB 연결로 전환할까요?", "Switch to USB connection?"),
+                body: L("현재 녹화가 진행 중입니다. USB로 전환하면 현재 미러링 창이 다시 열리고 녹화가 저장됩니다.",
+                        "A screen recording is in progress. Switching to USB will save the recording and reopen your mirroring windows."),
+                actions: [
+                    (L("USB로 전환", "Switch to USB"), { [weak self] in
+                        self?.upgradeActivePhoneToUSB(profileID: profileID, device: device, forceInterruptRecording: true)
+                    })
+                ]
+            )
+            return
+        }
+        let openTargets = mirror.activeTargets
+        if !openTargets.isEmpty { mirror.stopAll() }
+        lastPoll += 1
+        busy = true
+        settingsModel.connectingID = profileID
+        clearFailure()
+        show(.working, L("USB로 전환하는 중…", "Switching to USB…"))
+        queue.async {
+            let adopted = self.reviver.adoptUSB(device)
+            let details = adopted.map(self.phoneDetails)
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) {
+                if let usb = adopted, let details {
+                    self.adopt(profile, device: usb, details: details)
+                    self.clearDismissedUSBUpgrade(for: profile, serial: usb.serial)
+                    self.deferredUSBUpgradeForRecording = false
+                    for target in openTargets {
+                        switch target {
+                        case .screen: self.enqueueLaunch(.screen(profileID))
+                        case .app(let package): self.enqueueLaunch(.app(AndroidAppLaunch(package: package, profileID: profileID)))
+                        }
+                    }
+                    self.finishWork()
+                } else {
+                    self.setConnected(nil)
+                    self.finishWork()
+                    self.connect(profileID, automatic: true)
+                }
+            }
+        }
+    }
+
+    private func openUSBUpgradeWizard(for profile: PhoneProfile, candidateSerial: String?) {
+        guard setupWindow == nil, !busy, store.activeID == profile.id else { return }
+        usbUpgradeProbeToken += 1
+        busy = true
+        var accepting = false
+        setupWindow = makeSetupWindow(reviver: reviver, startAt: nil, requirePair: true,
+                                      transport: .usb, lockTransport: true, usbUpgradePhone: profile,
+                                      onAdbReady: {}, onPaired: { [weak self] selected, _ in
+            guard let self else { return }
+            accepting = true
+            self.queue.async {
+                let devices = self.reviver.devices()
+                let valid = selected.isUSB && selected.state == "device" &&
+                    Reviver.usbDevice(serial: selected.serial, in: devices)?.isSameConnection(as: selected) == true
+                let observedHardware = valid ? self.reviver.hardwareSerial(selected) : nil
+                DispatchQueue.main.async {
+                    guard valid else {
+                        let message = L("USB 연결이 끊겼어요. 케이블을 다시 연결하고 시도하세요.", "The USB connection was lost. Reconnect the cable and try again.")
+                        AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
+                        self.finishPairingWindow()
+                        return
+                    }
+                    if let savedHardware = profile.hardwareSerial, let observedHardware, savedHardware != observedHardware {
+                        let message = L("다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was connected. Try again with the original phone.")
+                        AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
+                        self.finishPairingWindow()
+                        return
+                    }
+                    let window = self.setupWindow
+                    self.setupWindow = nil
+                    window?.close()
+                    self.busy = false
+                    self.upgradeActivePhoneToUSB(profileID: profile.id, device: selected)
+                }
+            }
+        }, onClose: { [weak self] in
+            guard let self else { return }
+            self.setupWindow = nil
+            guard !accepting else { return }
+            self.markUSBUpgradeDismissed(for: profile, serial: candidateSerial)
+            self.finishWork()
+        })
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
+    }
+
     private func refresh() {
         guard !busy, !store.paused, let id = store.activeID, AppInstall.isInApplications else { return }
         guard settingsModel.connectedID == id else {
             // A data cable may be reattached or authorized at any time. Keep
-            // polling the selected USB phone unless deliberately paused.
-            if (store.phone(id)?.transport == .usb || autoRetry) && Date() >= retryAfter {
+            // polling USB-capable phones unless deliberately paused.
+            if (store.phone(id)?.hasUSB == true || autoRetry) && Date() >= retryAfter {
                 connect(id, automatic: true)
             }
             return
         }
+        guard let profile = store.phone(id) else { return }
         lastPoll += 1
         let token = lastPoll
         queue.async {
             let device = self.reviver.connected()
+            let usbMatch: Reviver.USBMatch
+            if let device, device.isWireless {
+                usbMatch = self.reviver.matchingUSBDevice(for: profile)
+            } else {
+                usbMatch = .none
+            }
             DispatchQueue.main.async {
                 guard !self.busy, token == self.lastPoll, self.store.activeID == id else { return }
                 if device == nil {
                     self.setConnected(nil)
                     self.connect(id, automatic: true)
+                    return
+                }
+                switch usbMatch {
+                case .ready(let usbDevice):
+                    self.upgradeActivePhoneToUSB(profileID: id, device: usbDevice)
+                case .unauthorized(let usbDevice):
+                    if self.setupWindow == nil, let latest = self.store.phone(id),
+                       !self.isUSBUpgradeDismissed(for: latest, serial: usbDevice.serial) {
+                        self.openUSBUpgradeWizard(for: latest, candidateSerial: usbDevice.serial)
+                    }
+                case .none:
+                    break
                 }
             }
         }
@@ -1203,8 +1597,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A successful pair owns the connection until its metadata has been
         // saved; closing the wizard must not release that ownership early.
         var accepting = false
+        let repairTransport: PhoneTransport = store.phone(repair).map { $0.hasWireless ? .wireless : .usb } ?? .wireless
         setupWindow = makeSetupWindow(reviver: reviver, startAt: step, requirePair: pair,
-                                      transport: store.phone(repair)?.transport ?? .wireless, lockTransport: repair != nil,
+                                      transport: repairTransport, lockTransport: repair != nil,
                                       onAdbReady: {}, onPaired: { [weak self] selected, guid in
             guard let self, pair else { return }
             accepting = true
@@ -1218,23 +1613,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     let service = device.isUSB ? nil : guid ?? details.service
                     let matching = self.store.phones.first { profile in
-                        guard profile.transport == device.transport else { return false }
-                        if device.isUSB { return profile.usbSerial == device.serial }
-                        return (profile.service != nil && profile.service == service) ||
-                            (profile.hardwareSerial != nil && profile.hardwareSerial == details.hardware)
+                        if device.isUSB, let savedUSB = profile.usbSerial, savedUSB == device.serial { return true }
+                        if !device.isUSB, let savedService = profile.service, let service, savedService == service { return true }
+                        if let savedHardware = profile.hardwareSerial, let observedHardware = details.hardware,
+                           savedHardware == observedHardware { return true }
+                        if device.isUSB, let savedHardware = profile.hardwareSerial, savedHardware == device.serial { return true }
+                        return false
                     }
                     let repaired = self.store.phone(repair)
                     let wrongPhone: Bool
-                    if let profile = repaired ?? (device.isUSB ? matching : nil) {
-                        if profile.transport != device.transport || (device.isUSB && profile.usbSerial != device.serial) {
-                            wrongPhone = true
-                        } else if let hardware = profile.hardwareSerial, let observed = details.hardware {
+                    if let profile = repaired {
+                        if let hardware = profile.hardwareSerial, let observed = details.hardware {
                             wrongPhone = hardware != observed
-                        } else if let saved = profile.service, let service {
+                        } else if device.isUSB, let savedUSB = profile.usbSerial, savedUSB != device.serial {
+                            wrongPhone = true
+                        } else if !device.isUSB, let saved = profile.service, let service {
                             wrongPhone = saved != service
                         } else {
                             wrongPhone = matching != nil && matching?.id != profile.id
                         }
+                    } else if let profile = matching, device.isUSB,
+                              let hardware = profile.hardwareSerial, let observed = details.hardware {
+                        wrongPhone = hardware != observed
                     } else { wrongPhone = false }
                     if wrongPhone {
                         let message = device.isUSB
@@ -1620,6 +2020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func mirrorDidExit(_ target: ScreenMirror.Target, code: Int32, byUser: Bool) {
         panelModel.mirroring = mirror.isRunning
+        if !mirror.isRecording { deferredUSBUpgradeForRecording = false }
         if !byUser && code != 0 {
             switch target {
             case .screen:

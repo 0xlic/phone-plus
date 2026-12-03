@@ -368,6 +368,18 @@ final class ScreenMirror {
         return session.process.isRunning && !session.stopRequested
     }
     var hasActiveSessions: Bool { allSessions.contains { $0.process.isRunning } }
+    var activeTargets: [Target] {
+        sessions.compactMap { target, session in
+            session.process.isRunning && !session.stopRequested ? target : nil
+        }.sorted { lhs, rhs in
+            switch (lhs, rhs) {
+            case (.screen, .app): return true
+            case (.app, .screen): return false
+            case (.app(let a), .app(let b)): return a < b
+            case (.screen, .screen): return false
+            }
+        }
+    }
 
     @discardableResult
     func focus(_ target: Target) -> Bool {

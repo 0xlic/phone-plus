@@ -163,6 +163,7 @@ struct PhoneProfilesTests {
             .allSatisfy(keeper.contains) && !keeper.contains("--new-display"),
             "App-only projection must keep the physical screen active and allow it to be turned off")
         launch(.screen)
+        precondition(mirror.activeTargets == [.screen, app])
         precondition(args("keep-awake") == keeper, "Both windows must share one keep-awake connection")
         precondition(args("windows").filter { $0 == "--turn-screen-off" }.count == 1,
                      "Only the keeper controls screen power when auto-lock prevention is enabled")
@@ -335,6 +336,26 @@ struct PhoneProfilesTests {
         precondition(!attached.isSameConnection(as: reattached), "Replug retains profile identity, not the old ADB session")
         precondition(Device.parseADBListing("List of devices attached")?.isEmpty == true)
         precondition(Device.parseADBListing("could not connect to server") == nil)
+
+        // Dual-transport profile matching (wireless profile upgraded to USB).
+        let wirelessOnly = PhoneProfile(name: "Wireless", model: "Pixel 8 Pro", service: "adb-X", hardwareSerial: "ABC123", address: "192.0.2.7:35845")
+        precondition(wirelessOnly.hasWireless && !wirelessOnly.hasUSB)
+        precondition(wirelessOnly.matchesUSBSerial("ABC123") && wirelessOnly.matchesUSBSerial("abc123") && !wirelessOnly.matchesUSBSerial("OTHER"))
+        precondition(Reviver.directUSBMatch(for: wirelessOnly, in: devices) == .ready(attached),
+                     "Wireless profile must match an already-authorized USB device via hardwareSerial")
+
+        let wirelessUnauthorized = PhoneProfile(name: "NeedAuth", model: "Pixel", service: "adb-Y", hardwareSerial: "DEF987")
+        let unauthorizedDevice = Reviver.usbDevice(serial: "DEF987", in: devices)!
+        precondition(Reviver.directUSBMatch(for: wirelessUnauthorized, in: devices) == .unauthorized(unauthorizedDevice),
+                     "Wireless profile must recognize an unauthorized USB match to trigger the USB wizard")
+
+        let usbOnly = PhoneProfile(name: "Wired", model: "Pixel", hardwareSerial: "QRS555", transport: .usb, usbSerial: "QRS555")
+        precondition(!usbOnly.hasWireless && usbOnly.hasUSB)
+        precondition(Reviver.directUSBMatch(for: usbOnly, in: devices) == .none, "Offline USB device is not ready")
+
+        let dual = PhoneProfile(name: "Dual", model: "Pixel", service: "adb-Z", hardwareSerial: "H1", address: "192.0.2.9:40000", transport: .wireless, usbSerial: "ABC123")
+        precondition(dual.hasWireless && dual.hasUSB)
+        precondition(Reviver.directUSBMatch(for: dual, in: devices) == .ready(attached))
     }
 
     private static func testSetupRoutes() {
@@ -351,6 +372,11 @@ struct PhoneProfilesTests {
         precondition(wizard.step == .network)
         let repair = SetupModel(reviver: reviver, requirePair: true, transport: .usb, lockTransport: true)
         precondition(!repair.visibleSteps.contains(.method) && !repair.visibleSteps.contains(.network))
+
+        let upgradeProfile = PhoneProfile(name: "Pixel", model: "Pixel", service: "adb-1", hardwareSerial: "ABC123")
+        let upgrade = SetupModel(reviver: reviver, requirePair: true, transport: .usb, lockTransport: true, usbUpgradePhone: upgradeProfile)
+        precondition(upgrade.usbUpgradePhone?.id == upgradeProfile.id && upgrade.pair.autoConnectUSBProfile?.id == upgradeProfile.id)
+        precondition(!upgrade.visibleSteps.contains(.method) && !upgrade.visibleSteps.contains(.network))
 
         // The single-pane UI may navigate back, but must not bypass required
         // pairing or remember the USB branch after the user chooses Wi-Fi.

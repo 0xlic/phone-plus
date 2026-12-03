@@ -803,3 +803,12 @@
 "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost." = "應用程式視窗會以預設大小和長寬比重新開啟。應用程式中未儲存的變更可能會遺失。";
 "Reset Size" = "重設大小";
 "Couldn't open the mirroring log." = "無法開啟鏡像日誌。";
+
+/* Automatic USB upgrade */
+"Switch {0} to USB" = "將「{0}」切換到 USB";
+"Once USB debugging is allowed, Paneo switches to USB automatically." = "允許 USB 偵錯後，Paneo 會自動切換到更穩定的 USB 連線。";
+"Switch to USB — " = "切換到 USB — ";
+"Switch to USB connection?" = "切換到 USB 連線？";
+"A screen recording is in progress. Switching to USB will save the recording and reopen your mirroring windows." = "目前正在錄製螢幕。切換到 USB 會先儲存目前的錄影，並重新開啟鏡像視窗。";
+"Switch to USB" = "切換到 USB";
+"Switching to USB…" = "正在切換到 USB…";

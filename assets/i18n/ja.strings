@@ -803,3 +803,12 @@
 "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost." = "アプリのウインドウが既定のサイズと縦横比で開き直されます。アプリ内の未保存の変更は失われることがあります。";
 "Reset Size" = "サイズをリセット";
 "Couldn't open the mirroring log." = "ミラーリングログを開けませんでした。";
+
+/* Automatic USB upgrade */
+"Switch {0} to USB" = "{0} を USB に切り替え";
+"Once USB debugging is allowed, Paneo switches to USB automatically." = "USB デバッグを許可すると、Paneo が自動で USB 接続に切り替えます。";
+"Switch to USB — " = "USB に切り替え — ";
+"Switch to USB connection?" = "USB 接続に切り替えますか？";
+"A screen recording is in progress. Switching to USB will save the recording and reopen your mirroring windows." = "画面録画中です。USB に切り替えると録画が保存され、ミラーリングウインドウが開き直されます。";
+"Switch to USB" = "USB に切り替え";
+"Switching to USB…" = "USB に切り替え中…";

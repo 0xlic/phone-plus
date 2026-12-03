@@ -36,6 +36,7 @@ final class SettingsModel: ObservableObject {
     }
     private(set) var connectionGeneration = UUID()
     @Published var liveAddress: String?
+    @Published var liveTransport: PhoneTransport?
     @Published var working = false
     @Published var connectingID: UUID?
     @Published var readingCatalog = false
@@ -257,11 +258,12 @@ private struct PhoneSettingsStatus: View {
     let phone: PhoneProfile
     let connected: Bool
     let failed: Bool
+    var liveTransport: PhoneTransport? = nil
     var compact = false
 
     private var text: String {
         if connected {
-            return phone.transport == .usb ? L("USB 연결됨", "USB connected") : L("Wi-Fi 연결됨", "Wi-Fi connected")
+            return (liveTransport ?? phone.transport) == .usb ? L("USB 연결됨", "USB connected") : L("Wi-Fi 연결됨", "Wi-Fi connected")
         }
         return failed ? L("연결 실패", "Connection failed") : L("오프라인", "Offline")
     }
@@ -300,7 +302,9 @@ private struct PhoneSettingsSidebar: View {
                             .font(.headline).lineLimit(1)
                         if let phone = selection {
                             PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
-                                                failed: model.failedID == phone.id, compact: true)
+                                                failed: model.failedID == phone.id,
+                                                liveTransport: model.connectedID == phone.id ? model.liveTransport : nil,
+                                                compact: true)
                         } else {
                             Text(L("저장된 기기 없음", "No saved devices"))
                                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
@@ -423,7 +427,8 @@ private struct PhoneSettingsView: View {
     }
 
     private var latencyTarget: LatencyTarget? {
-        guard page == .devices, let phone = selection, model.connectedID == phone.id, phone.transport == .wireless,
+        guard page == .devices, let phone = selection, model.connectedID == phone.id,
+              (model.liveTransport ?? phone.transport) == .wireless,
               let address = model.liveAddress, MenuLatencyProbe.endpoint(address) != nil else { return nil }
         return LatencyTarget(id: phone.id, generation: model.connectionGeneration, address: address)
     }
@@ -525,7 +530,8 @@ private struct PhoneSettingsView: View {
                             .font(.title2.weight(.semibold)).lineLimit(2)
                         if let phone {
                             PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
-                                                failed: model.failedID == phone.id)
+                                                failed: model.failedID == phone.id,
+                                                liveTransport: model.connectedID == phone.id ? model.liveTransport : nil)
                         }
                     }
                 }
@@ -582,7 +588,8 @@ private struct PhoneSettingsView: View {
                 DeviceAvatar(height: 35)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(phone.name).font(.body.weight(.medium)).lineLimit(1)
-                    PhoneSettingsStatus(phone: phone, connected: connected, failed: model.failedID == phone.id)
+                    PhoneSettingsStatus(phone: phone, connected: connected, failed: model.failedID == phone.id,
+                                        liveTransport: connected ? model.liveTransport : nil)
                 }
                 Spacer()
                 if connected {
@@ -611,7 +618,7 @@ private struct PhoneSettingsView: View {
             if model.connectedID == phone.id {
                 Button(L("다시 연결", "Reconnect")) { model.connect(phone.id) }.disabled(model.working)
             }
-            Button(phone.transport == .usb ? L("USB 다시 설정…", "Set Up USB Again…") : L("다시 페어링…", "Pair Again…")) {
+            Button(!phone.hasWireless ? L("USB 다시 설정…", "Set Up USB Again…") : L("다시 페어링…", "Pair Again…")) {
                 model.repair(phone.id)
             }.disabled(model.working)
             Divider()

@@ -128,19 +128,34 @@ final class PairModel: ObservableObject {
     private var serverReady = false
     @Published private(set) var usbPhones: [Device] = []
     @Published var selectedUSBSerial: String?
+    var autoConnectUSBProfile: PhoneProfile?
     private var usbTimer: Timer?
     private var checkingUSB = false
 
     private func pollUSB(_ token: UUID) {
         guard activeSession == token, !checkingUSB, !isPairing, kind != .success else { return }
         checkingUSB = true
+        let upgradeProfile = autoConnectUSBProfile
         Self.worker.async {
             guard self.activeSession == token else { return }
             let devices = self.reviver.usbDevices()
+            let autoMatch: Device?
+            if let upgradeProfile, case .ready(let matched) = self.reviver.matchingUSBDevice(for: upgradeProfile, in: devices) {
+                autoMatch = matched
+            } else {
+                autoMatch = nil
+            }
             DispatchQueue.main.async {
                 guard self.activeSession == token else { return }
                 self.checkingUSB = false
                 guard !self.isPairing else { return }
+                if let autoMatch {
+                    self.usbTimer?.invalidate()
+                    self.usbTimer = nil
+                    self.set(L("연결됐어요", "Connected"), .success)
+                    self.onPaired(autoMatch, nil)
+                    return
+                }
                 self.updateUSBPhones(devices)
             }
         }
@@ -381,6 +396,7 @@ final class SetupModel: ObservableObject {
     let reviver: Reviver
     let pair: PairModel
     let requirePair: Bool
+    let usbUpgradePhone: PhoneProfile?
     var onAdbReady: () -> Void = {}
     var onPaired: ((Device, String?) -> Void)?
     var close: () -> Void = {}
@@ -390,12 +406,15 @@ final class SetupModel: ObservableObject {
     let isPreview: Bool
 
     init(reviver: Reviver, connected: Device? = nil, preview: Step? = nil, startAt: Step? = nil,
-         requirePair: Bool = false, transport: PhoneTransport = .wireless, lockTransport: Bool = false) {
+         requirePair: Bool = false, transport: PhoneTransport = .wireless, lockTransport: Bool = false,
+         usbUpgradePhone: PhoneProfile? = nil) {
         self.reviver = reviver
         self.requirePair = requirePair
         self.transport = transport
+        self.usbUpgradePhone = usbUpgradePhone
         isPreview = preview != nil
         pair = PairModel(reviver: reviver)
+        pair.autoConnectUSBProfile = usbUpgradePhone
         device = requirePair ? nil : connected ?? (preview == nil ? reviver.connected() : nil)
         shownIP = preview != nil ? "192.168.0.10" : (device?.isIPPort == true ? device?.serial.split(separator: ":").first.map(String.init) : nil)
         wantLogin = AppInstall.loginItemEnabled || !UserDefaults.standard.bool(forKey: "setupShown") || UserDefaults.standard.bool(forKey: "wantLogin")
@@ -875,8 +894,12 @@ private struct USBStep: View {
     @ObservedObject var pair: PairModel
 
     var body: some View {
-        WizardPage(header: StepHeader(title: L("USB로 휴대폰을 연결하세요", "Connect your phone via USB"),
-                                      symbol: "cable.connector")) {
+        let headerTitle = m.usbUpgradePhone.map { L("{0}을(를) USB로 연결하세요", "Switch {0} to USB", $0.name) }
+            ?? L("USB로 휴대폰을 연결하세요", "Connect your phone via USB")
+        let headerDesc = m.usbUpgradePhone != nil
+            ? L("USB 디버깅을 허용하면 자동으로 더 안정적인 USB 연결로 전환해요.", "Once USB debugging is allowed, Paneo switches to USB automatically.")
+            : nil
+        WizardPage(header: StepHeader(title: headerTitle, desc: headerDesc, symbol: "cable.connector")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
                     VStack(alignment: .leading, spacing: 10) {
@@ -1234,11 +1257,20 @@ private struct WizardWindowProgress: View {
 
 func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, requirePair: Bool = false,
                      transport: PhoneTransport = .wireless, lockTransport: Bool = false,
+                     usbUpgradePhone: PhoneProfile? = nil,
                      onAdbReady: @escaping () -> Void, onPaired: ((Device, String?) -> Void)? = nil, onClose: @escaping () -> Void) -> NSWindow {
-    let m = SetupModel(reviver: reviver, startAt: startAt, requirePair: requirePair, transport: transport, lockTransport: lockTransport)
+    let m = SetupModel(reviver: reviver, startAt: startAt, requirePair: requirePair, transport: transport,
+                       lockTransport: lockTransport, usbUpgradePhone: usbUpgradePhone)
     m.onAdbReady = onAdbReady
     m.onPaired = onPaired
-    let title = lockTransport ? L("연결 마법사 — ", "Connection Wizard — ") + appName : L("기기 추가", "Add Device")
+    let title: String
+    if usbUpgradePhone != nil {
+        title = L("USB로 전환 — ", "Switch to USB — ") + appName
+    } else if lockTransport {
+        title = L("연결 마법사 — ", "Connection Wizard — ") + appName
+    } else {
+        title = L("기기 추가", "Add Device")
+    }
     let w = hostWindow(SetupView(m: m), title: title) { m.cancel(whenIdle: onClose) }
     let progress = NSTitlebarAccessoryViewController()
     let progressView = NSHostingView(rootView: WizardWindowProgress(m: m))

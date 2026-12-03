@@ -10,6 +10,7 @@ struct PhoneInfo: Equatable {
     var android: String?
     var addr: String?
     var since: Date
+    var transport: PhoneTransport = .wireless
 }
 
 enum PhoneLog: CaseIterable {
@@ -260,7 +261,8 @@ struct PanelView: View {
     }
 
     private func connectionDetail(_ phone: PhoneProfile, linked: Bool) -> String {
-        if phone.transport == .usb { return L("USB", "USB") }
+        let activeTransport = linked ? (m.phone?.transport ?? phone.transport) : phone.transport
+        if activeTransport == .usb { return L("USB", "USB") }
         let info = linked ? m.phone : nil
         let serial = info?.serial ?? ""
         let device = Device(serial: serial, state: "")

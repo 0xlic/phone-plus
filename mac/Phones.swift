@@ -68,6 +68,16 @@ struct PhoneProfile: Identifiable, Codable {
     var appResolutions: [String: AppResolution] = [:]
     var screenWindowSize: ScreenWindowSize? = nil
     var appDisplayModes: [String: AppDisplayMode] = [:]
+
+    var hasWireless: Bool { transport == .wireless || service != nil || address != nil }
+    var hasUSB: Bool { transport == .usb || usbSerial != nil }
+
+    func matchesUSBSerial(_ serial: String) -> Bool {
+        guard !serial.isEmpty else { return false }
+        if let usbSerial, !usbSerial.isEmpty, usbSerial.caseInsensitiveCompare(serial) == .orderedSame { return true }
+        if let hardwareSerial, !hardwareSerial.isEmpty, hardwareSerial.caseInsensitiveCompare(serial) == .orderedSame { return true }
+        return false
+    }
 }
 
 extension PhoneProfile {
