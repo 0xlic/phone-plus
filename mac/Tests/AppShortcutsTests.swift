@@ -6,15 +6,16 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // Compile with the same sources as PhoneProfiles.swift, replacing that test with this one.
-// Run with the built paneo-native-launcher and an .icns file as the two arguments.
+// Run with the built launcher helper and both bundled icons.
 @main
 struct AppShortcutsTests {
     static func main() throws {
-        guard CommandLine.arguments.count == 3 else {
-            fatalError("Usage: app-shortcut-tests NATIVE_LAUNCHER APP_ICON.icns")
+        guard CommandLine.arguments.count == 4 else {
+            fatalError("Usage: app-shortcut-tests NATIVE_LAUNCHER APP_ICON.icns DEVICE_ICON.icns")
         }
         let helper = URL(fileURLWithPath: CommandLine.arguments[1])
         let icon = URL(fileURLWithPath: CommandLine.arguments[2])
+        let deviceIcon = URL(fileURLWithPath: CommandLine.arguments[3])
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("paneo-shortcuts-test-\(UUID())", isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
@@ -206,6 +207,7 @@ struct AppShortcutsTests {
         defer { free(canonicalPath) }
         let layoutRoot = URL(fileURLWithPath: String(cString: canonicalPath), isDirectory: true)
             .appendingPathComponent("profile-layouts", isDirectory: true)
+        try testDeviceLaunchers(root: layoutRoot, helper: helper, icon: deviceIcon, previousIcon: icon)
         try testProfileDirectories(root: layoutRoot, helper: helper, icon: icon, iconBytes: sourceIcon)
         try testOldLaunchersAreUnmanaged(root: layoutRoot, helper: helper, icon: icon)
         try testReconciliationAfterProfileReplacement(root: layoutRoot, helper: helper, icon: icon)
@@ -336,6 +338,52 @@ struct AppShortcutsTests {
         try AppShortcuts.removeProfile(profileID: second, storage: paths.storage)
         try paths.activate(nil, saved: [])
         try expect(!entryExists(refreshed) && !entryExists(paths.visible), "Removing the active profile must not leave a visible link")
+    }
+
+    private static func testDeviceLaunchers(root: URL, helper: URL, icon: URL, previousIcon: URL) throws {
+        let fm = FileManager.default
+        let directory = root.appendingPathComponent("Paneo Devices", isDirectory: true)
+        let first = UUID(), second = UUID()
+        func sync(_ names: [UUID: String]) throws {
+            try AppShortcuts.syncDevices(names, directory: directory, launcherURL: helper, iconURL: icon)
+        }
+        try sync([:])
+        precondition(!entryExists(directory))
+        let name = "测试手机"
+        let apps = ["\(name).app", "\(name) (2).app"].map { directory.appendingPathComponent($0) }
+        try AppShortcuts.syncDevices([first: name], directory: directory, launcherURL: helper, iconURL: previousIcon)
+        let previous = try plist(apps[0])
+        try sync([first: name])
+        let original = try plist(apps[0])
+        let originalInode = try inode(apps[0])
+        let deviceArtwork = try Data(contentsOf: icon)
+        try expect(deviceArtwork != Data(contentsOf: previousIcon), "Device and Paneo artwork should differ")
+        try expectIcon(apps[0], deviceArtwork)
+        precondition(original["CFBundleIdentifier"] as? String == previous["CFBundleIdentifier"] as? String)
+        precondition(original["CFBundleDisplayName"] as? String == name)
+        precondition(original["PhonePlusProfileID"] as? String == first.uuidString.lowercased())
+        precondition(original["PhonePlusDeviceLauncher"] as? Bool == true)
+        precondition(original["PhonePlusAndroidPackage"] == nil)
+        try sync([first: name, second: name])
+        let other = try plist(apps[1])
+        try expect(inode(apps[0]) == originalInode, "Adding a same-name phone replaced the first launcher")
+        precondition(other["PhonePlusProfileID"] as? String == second.uuidString.lowercased())
+        precondition(original["CFBundleIdentifier"] as? String != other["CFBundleIdentifier"] as? String)
+        try verifySignature(apps[0])
+        try expectIcon(apps[1], deviceArtwork)
+        try verifySignature(apps[1])
+
+        let foreign = directory.appendingPathComponent("Unrelated.app")
+        try fm.createDirectory(at: foreign, withIntermediateDirectories: false)
+        try sync([first: "工作手机", second: name])
+        let renamed = directory.appendingPathComponent("工作手机.app")
+        let renamedInfo = try plist(renamed)
+        precondition(renamedInfo["CFBundleIdentifier"] as? String == original["CFBundleIdentifier"] as? String)
+        precondition(!entryExists(apps[0]) && entryExists(apps[1]))
+        try sync([first: "工作手机"])
+        precondition(entryExists(renamed) && !entryExists(apps[0]) && !entryExists(apps[1]))
+        try sync([:])
+        precondition(!entryExists(renamed) && entryExists(foreign))
     }
 
     private static func testOldLaunchersAreUnmanaged(root: URL, helper: URL, icon: URL) throws {

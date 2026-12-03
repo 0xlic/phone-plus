@@ -146,14 +146,44 @@ func generate(from sourceURL: URL, in output: URL) throws {
     }
 }
 
+// Fit the Settings phone artwork onto the macOS icon grid without stretching it.
+func generateDeviceIconset(from source: URL, in output: URL) throws {
+    guard let input = CGImageSourceCreateWithURL(source as CFURL, nil),
+          let phone = CGImageSourceCreateImageAtIndex(input, 0, nil) else {
+        throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: source])
+    }
+    let iconset = output.appendingPathComponent("DeviceIcon.iconset", isDirectory: true)
+    try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: false)
+    for points in [16, 32, 128, 256, 512] {
+        for density in [1, 2] {
+            let suffix = density == 2 ? "@2x" : ""
+            let file = iconset.appendingPathComponent("icon_\(points)x\(points)\(suffix).png")
+            let pixels = points * density
+            try writePNG(to: file, size: pixels) { context in
+                let side = CGFloat(pixels)
+                let height = side * 0.84
+                let width = height * CGFloat(phone.width) / CGFloat(phone.height)
+                let artwork = CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height)
+                context.interpolationQuality = .high
+                context.addPath(rounded(artwork, radius: width * 0.14))
+                context.clip()
+                context.draw(phone, in: artwork)
+            }
+        }
+    }
+}
+
 let arguments = CommandLine.arguments
-if arguments.count != 3 {
-    fputs("Usage: swift compose_icon.swift <source-icon.png> <output-directory>\n", stderr)
+let deviceIcon = arguments.count == 4 && arguments[1] == "--device"
+if arguments.count != 3 && !deviceIcon {
+    fputs("Usage: swift compose_icon.swift [--device] <source-icon.png> <output-directory>\n", stderr)
     exit(64)
 }
 do {
-    try generate(from: URL(fileURLWithPath: arguments[1]),
-                 in: URL(fileURLWithPath: arguments[2], isDirectory: true))
+    let source = URL(fileURLWithPath: arguments[arguments.count - 2])
+    let output = URL(fileURLWithPath: arguments[arguments.count - 1], isDirectory: true)
+    if deviceIcon { try generateDeviceIconset(from: source, in: output) }
+    else { try generate(from: source, in: output) }
 } catch {
     fputs("Icon generation failed: \(error.localizedDescription)\n", stderr)
     exit(1)

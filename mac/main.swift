@@ -664,8 +664,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let menuLatencyProbe = MenuLatencyProbe()
     private var setupWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var pendingLaunches: [AndroidAppLaunch] = []
-    private var openingLaunch: AndroidAppLaunch?
+    private var pendingLaunches: [ProjectionLaunch] = []
+    private var openingLaunch: ProjectionLaunch?
     private var launchQueueWaitingForModal = false
     private var appStartupFeedbackID: String?
     private var appStartupDecisionPending = false
@@ -677,6 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let package: String
     }
     private var shortcutNames: [ShortcutKey: String] = [:]
+    private var deviceShortcutNames: [UUID: String]?
     private var shortcutProfiles: Set<UUID>? // nil until the first sync, including an empty store
     private var shortcutActiveID: UUID?
     private let shortcutQueue = DispatchQueue(label: "phone-app-shortcuts", qos: .utility)
@@ -765,7 +766,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            guard let request = AndroidAppLaunch.parse(url) else { continue }
+            guard let request = ProjectionLaunch.parse(url) else { continue }
             enqueueLaunch(request)
         }
         openNextProjection()
@@ -807,17 +808,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             for key in removed where key.profileID == connectedID { pendingIconPackages.remove(key.package) }
         }
         shortcutNames = desired
+        let deviceNames = Dictionary(uniqueKeysWithValues: store.phones.map { ($0.id, $0.name) })
+        let updateDevices = deviceShortcutNames != deviceNames
+        deviceShortcutNames = deviceNames
         let packages = Dictionary(uniqueKeysWithValues: store.phones.map { ($0.id, Set($0.apps.map(\.package))) })
         let profiles = Set(packages.keys), activeID = store.activeID
         let updateLink = shortcutProfiles != profiles || shortcutActiveID != activeID
         shortcutProfiles = profiles
         shortcutActiveID = activeID
-        guard updateLink || !changed.isEmpty || !removed.isEmpty else { return }
+        guard updateDevices || updateLink || !changed.isEmpty || !removed.isEmpty else { return }
         shortcutQueue.async {
             var firstError: Error?
             func record(_ error: Error) {
                 log("Mac app shortcut: \(error)")
                 if firstError == nil { firstError = error }
+            }
+            if updateDevices {
+                do { try AppShortcuts.syncDevices(deviceNames) }
+                catch { record(error) }
             }
             if updateLink {
                 do { try AppShortcuts.activate(profileID: activeID, savedProfiles: profiles, savedPackages: packages) }
@@ -1332,11 +1340,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func openApp(_ id: UUID, package: String) {
         guard AndroidAppLaunch.isValidPackage(package) else { return }
-        enqueueLaunch(AndroidAppLaunch(package: package, profileID: id))
+        enqueueLaunch(.app(AndroidAppLaunch(package: package, profileID: id)))
         openNextProjection()
     }
 
-    private func enqueueLaunch(_ request: AndroidAppLaunch) {
+    private func enqueueLaunch(_ request: ProjectionLaunch) {
         guard openingLaunch != request, !pendingLaunches.contains(request) else { return }
         pendingLaunches.append(request)
     }
@@ -1356,15 +1364,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         while !pendingLaunches.isEmpty {
             let request = pendingLaunches.removeFirst()
             let id = request.profileID ?? store.activeID
-            guard let profile = store.phone(id), request.profileID == nil || profile.apps.contains(where: { $0.package == request.package }) else {
-                let message = request.profileID == nil
-                    ? L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect.")
-                    : L("이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요.", "This shortcut’s phone or app was removed from Paneo.")
-                appLaunchFailed(request.package, message)
-                continue
+            let profile = store.phone(id)
+            let target: ScreenMirror.Target
+            switch request {
+            case .screen:
+                guard profile != nil else {
+                    AppAlert.show(title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"),
+                                  body: L("이 바로가기의 휴대폰이 Paneo에서 삭제됐어요.", "This shortcut’s phone was removed from Paneo."))
+                    continue
+                }
+                target = .screen
+            case .app(let app):
+                guard let profile, app.profileID == nil || profile.apps.contains(where: { $0.package == app.package }) else {
+                    let message = app.profileID == nil
+                        ? L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect.")
+                        : L("이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요.", "This shortcut’s phone or app was removed from Paneo.")
+                    appLaunchFailed(app.package, message)
+                    continue
+                }
+                target = .app(app.package)
             }
-            let target = ScreenMirror.Target.app(request.package)
-            if settingsModel.connectedID == id, mirror.focus(target) { continue }
+            guard let profile else { continue }
+            if store.activeID == id, settingsModel.connectedID == id, mirror.focus(target) { continue }
             openingLaunch = request
             startMirror(target, profile: profile)
             return
@@ -1392,7 +1413,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // After a failed switch, an old ADB transport may still exist. Don't
         // reuse it for a launcher bound to a different phone.
         let switchTransport = different || (settingsModel.connectedID == nil && previous != nil)
-        if switchTransport && !confirmEndingMirroring() { finishWork(); return }
+        if switchTransport {
+            if case .screen = openingLaunch { mirror.stopAll() }
+            else if !confirmEndingMirroring() { finishWork(); return }
+        }
         lastPoll += 1
         store.select(profile.id)
         clearFailure()
@@ -1514,8 +1538,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !result.ok {
             if case .app(let package) = target { appLaunchFailed(package, result.message) }
             else {
+                let request = openingLaunch
                 showReconnectAlert(title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: result.message) { [weak self] in
-                    self?.reviveNow()
+                    if let request {
+                        self?.enqueueLaunch(request)
+                        self?.openNextProjection()
+                    } else { self?.reviveNow() }
                 }
             }
             finishWork()
@@ -1589,7 +1617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                request?.profileID == nil || phone.apps.contains(where: { $0.package == package }) {
                 // Retry the exact phone and app even if the original URL did not specify a phone.
                 self.busy = false
-                self.openingLaunch = request ?? AndroidAppLaunch(package: package, profileID: phone.id)
+                self.openingLaunch = request ?? .app(AndroidAppLaunch(package: package, profileID: phone.id))
                 self.startMirror(.app(package), profile: phone)
             } else {
                 self.finishWork()
@@ -1677,7 +1705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
               settingsModel.connectionGeneration == connection else { return }
         if mirror.resetAppDisplay(context, onStartupFinished: { [weak self] in self?.finishWork() }) {
             busy = true
-            openingLaunch = AndroidAppLaunch(package: package, profileID: profileID)
+            openingLaunch = .app(AndroidAppLaunch(package: package, profileID: profileID))
             beginAppStartupFeedback(name: name)
         }
     }

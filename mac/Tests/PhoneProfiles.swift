@@ -78,6 +78,15 @@ struct PhoneProfilesTests {
                         "other://launch?package=com.example.app"] {
             precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
         }
+        let screenLaunch = "paneo://mirror?profile="
+        let screenID = backup.id.uuidString.lowercased()
+        precondition(ProjectionLaunch.parse(URL(string: screenLaunch + screenID)!) == .screen(backup.id))
+        precondition(ProjectionLaunch.parse(URL(string: bound)!) == .app(.init(package: app.package, profileID: backup.id)))
+        precondition(ProjectionLaunch.parse(URL(string: launch)!) == .app(.init(package: app.package, profileID: nil)))
+        for invalid in [screenLaunch, screenLaunch + "no", screenLaunch + screenID + "&package=" + app.package,
+                        screenLaunch + screenID + "#fragment", screenLaunch + screenID + profileField] {
+            precondition(ProjectionLaunch.parse(URL(string: invalid)!) == nil, invalid)
+        }
         testUSBTransport()
         testSetupRoutes()
         testAndroidAppIcons()

@@ -28,6 +28,8 @@ lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE
 lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/paneo-native-installer"
 lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/paneo-native-launcher"
 cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
+swift "$ROOT/assets/compose_icon.swift" --device "$ROOT/assets/interface-phone.png" "$TMP"
+iconutil -c icns "$TMP/DeviceIcon.iconset" -o "$APP/Contents/Resources/DeviceIcon.icns"
 cp "$ROOT"/assets/sidebar-icons/sidebar-*.png "$APP/Contents/Resources/"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
 cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-dot.png" "$APP/Contents/Resources/"
@@ -47,6 +49,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
+    <key>PhonePlusSupportsDeviceLaunch</key><true/>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

@@ -684,6 +684,8 @@
 "Open in Phone Mirror" = "在手機鏡像中開啟";
 /* ko: 앱을 시작하지 못했어요. */
 "The app could not be started on the phone." = "無法在手機上啟動此 App。";
+/* ko: 이 바로가기의 휴대폰이 Paneo에서 삭제됐어요. */
+"This shortcut’s phone was removed from Paneo." = "此捷徑對應的手機已從 Paneo 移除。";
 /* ko: 이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요. */
 "This shortcut’s phone or app was removed from Paneo." = "此捷徑對應的手機或 App 已從 Paneo 移除。";
 /* ko: Android 앱을 열지 못했어요 */

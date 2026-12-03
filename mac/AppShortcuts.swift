@@ -15,6 +15,31 @@ enum AppShortcuts {
     /// The stable Finder link, not the directory into which bundles are written.
     static var defaultDirectory: URL { defaultApplications.appendingPathComponent(linkName, isDirectory: true) }
 
+    static var devicesDirectory: URL {
+        defaultApplications.appendingPathComponent("Paneo Devices", isDirectory: true)
+    }
+
+    static func syncDevices(_ names: [UUID: String], directory: URL = devicesDirectory,
+                            launcherURL: URL = defaultLauncherURL, iconURL: URL? = deviceIconURL) throws {
+        try withManagedRoot(directory, create: !names.isEmpty) { parent in
+            var firstError: Error?
+            for filename in try appFilenames(at: parent) {
+                do {
+                    guard let installed = try ownedBundle(nil, at: parent, filename),
+                          installed.mapping.package == nil, names[installed.mapping.profileID] == nil else { continue }
+                    try retireBundle(installed, in: directory, parent: parent)
+                } catch { if firstError == nil { firstError = error } }
+            }
+            for (id, name) in names.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+                do {
+                    try install(Mapping(id, package: nil), displayName: name, refresh: true,
+                                in: directory, parent: parent, launcherURL: launcherURL, iconURL: nil, fallbackIconURL: iconURL)
+                } catch { if firstError == nil { firstError = error } }
+            }
+            if let firstError { throw firstError }
+        }
+    }
+
     static func directory(for profileID: UUID, storage: URL = defaultStorage) -> URL {
         storage.appendingPathComponent(profileFolderName(profileID), isDirectory: true)
     }
@@ -25,9 +50,8 @@ enum AppShortcuts {
                          applications: URL = defaultApplications, storage: URL = defaultStorage) throws {
         let active = profileID.flatMap { savedProfiles.contains($0) ? $0 : nil }
         func wanted(_ mapping: Mapping) -> Bool {
-            savedProfiles.contains(mapping.profileID) && (savedPackages.map {
-                $0[mapping.profileID]?.contains(mapping.package) == true
-            } ?? true)
+            guard let package = mapping.package, savedProfiles.contains(mapping.profileID) else { return false }
+            return savedPackages.map { $0[mapping.profileID]?.contains(package) == true } ?? true
         }
         var firstError: Error?
         func attempt(_ work: () throws -> Void) {
@@ -60,6 +84,8 @@ enum AppShortcuts {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(executable)")
     }
 
+    private static var deviceIconURL: URL? { Bundle.main.url(forResource: "DeviceIcon", withExtension: "icns") }
+
     static var defaultIconURL: URL? { paneoIconURL }
 
     /// Refresh updates an existing shortcut and its filename. A legacy hash-suffixed name is
@@ -71,75 +97,94 @@ enum AppShortcuts {
                         iconURL: URL? = nil, fallbackIconURL: URL? = defaultIconURL) throws -> URL {
         let mapping = try Mapping(profileID, package: package)
         let result: URL? = try withShortcutDirectory(profileID, explicit: directory, create: true) { directory, parent in
-            let installed = try existingBundle(mapping, at: parent)
-            let requestedName = displayLabel(displayName, fallback: package)
-            if let installed, !refresh, !installed.filename.lowercased().hasSuffix(mapping.legacySuffix) {
-                return directory.appendingPathComponent(installed.filename, isDirectory: true)
-            }
-            let previousName = installed?.name.map { displayLabel($0, fallback: package) }
-            let name = refresh ? requestedName : (previousName ?? requestedName)
-            let filename = try availableFilename(for: name, at: parent, installed: installed)
-            let target = directory.appendingPathComponent(filename, isDirectory: true)
-            if let installed, !refresh {
-                try relocate(mapping, installed, to: filename, in: directory, parent: parent)
-                return target
-            }
-
-            // Copy bytes rather than copying signatures/resource xattrs from the host app.
-            let launcher = try Data(contentsOf: launcherURL)
-            // codesign can also sign non-native files; reject an accidental script or empty helper.
-            switch Array(launcher.prefix(4)) {
-            case [0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf]: break
-            default: throw Failure("The Paneo app shortcut helper is not a Mach-O executable.")
-            }
-            let existingIcon = try installed.flatMap { try installedIcon(at: parent, $0) }
-            // Normalize raw cached artwork, or migrate the installed copy if the cache is gone.
-            let icon = (iconURL.flatMap(readIcon) ?? existingIcon).map(AndroidAppIcons.roundedForMac)
-                ?? fallbackIconURL.flatMap(readIcon)
-            let launcherHash = digest(launcher), iconHash = icon.map(digest) ?? ""
-            if let installed, installed.name == name, installed.launcherHash == launcherHash,
-               installed.iconHash == iconHash, existingIcon == icon {
-                try relocate(mapping, installed, to: filename, in: directory, parent: parent)
-                return target
-            }
-
-            try withStage(in: directory, parent: parent) { stage, stageFD, preserve in
-                let pending = "Shortcut.app"
-                try build(mapping, name: name, launcher: launcher, launcherHash: launcherHash,
-                          icon: icon, iconHash: iconHash, at: stage.appendingPathComponent(pending, isDirectory: true))
-                guard let staged = try ownedBundle(mapping, at: stageFD, pending) else {
-                    throw Failure("The staged app shortcut is missing.")
-                }
-                if let installed, installed.filename == filename {
-                    // True replacement: the destination never disappears while refreshing in place.
-                    guard try ownedBundle(mapping, at: parent, filename)?.identity == installed.identity else {
-                        throw conflict(filename)
-                    }
-                    try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_SWAP))
-                    preserve = true
-                    guard (try? ownedBundle(mapping, at: stageFD, pending)?.identity) == installed.identity else {
-                        // A non-cooperating writer raced the swap. Never delete the displaced item.
-                        if (try? identity(at: parent, filename)) == staged.identity,
-                           (try? rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_SWAP))) != nil {
-                            preserve = false
-                            throw conflict(filename)
-                        }
-                        throw recoveryError(stage, pending)
-                    }
-                    preserve = false
-                } else if let installed {
-                    try withRetired(mapping, installed, parent: parent, stage: stage, stageFD: stageFD,
-                                    preserve: &preserve) { _ in
-                        try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_EXCL))
-                    }
-                } else {
-                    try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_EXCL))
-                }
-            }
-            return target
+            try install(mapping, displayName: displayName, refresh: refresh, in: directory, parent: parent,
+                        launcherURL: launcherURL, iconURL: iconURL, fallbackIconURL: fallbackIconURL)
         }
         guard let result else { throw Failure("Could not create the app shortcuts folder.") }
         return result
+    }
+
+    @discardableResult
+    private static func install(_ mapping: Mapping, displayName: String, refresh: Bool, in directory: URL, parent: Int32,
+                                launcherURL: URL, iconURL: URL?, fallbackIconURL: URL?) throws -> URL {
+        let installed = try existingBundle(mapping, at: parent)
+        let fallback = mapping.package ?? "Phone"
+        let requestedName = displayLabel(displayName, fallback: fallback)
+        if let installed, !refresh, !installed.filename.lowercased().hasSuffix(mapping.legacySuffix) {
+            return directory.appendingPathComponent(installed.filename, isDirectory: true)
+        }
+        let previousName = installed?.name.map { displayLabel($0, fallback: fallback) }
+        let name = refresh ? requestedName : (previousName ?? requestedName)
+        let filename: String
+        if mapping.package == nil, let installed, installed.name == name {
+            // Removing a same-name phone should not move a surviving launcher's path.
+            filename = installed.filename
+        } else {
+            filename = try availableFilename(for: name, at: parent, installed: installed)
+        }
+        let target = directory.appendingPathComponent(filename, isDirectory: true)
+        if let installed, !refresh {
+            try relocate(mapping, installed, to: filename, in: directory, parent: parent)
+            return target
+        }
+
+        // Copy bytes rather than copying signatures/resource xattrs from the host app.
+        let launcher = try Data(contentsOf: launcherURL)
+        // codesign can also sign non-native files; reject an accidental script or empty helper.
+        switch Array(launcher.prefix(4)) {
+        case [0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf]: break
+        default: throw Failure("The Paneo app shortcut helper is not a Mach-O executable.")
+        }
+        let existingIcon = try installed.flatMap { try installedIcon(at: parent, $0) }
+        let icon: Data?
+        if mapping.package == nil {
+            icon = fallbackIconURL.flatMap(readIcon) ?? existingIcon
+        } else {
+            // Normalize raw cached artwork, or migrate the installed copy if the cache is gone.
+            icon = (iconURL.flatMap(readIcon) ?? existingIcon).map(AndroidAppIcons.roundedForMac)
+                ?? fallbackIconURL.flatMap(readIcon)
+        }
+        let launcherHash = digest(launcher), iconHash = icon.map(digest) ?? ""
+        if let installed, installed.name == name, installed.launcherHash == launcherHash,
+           installed.iconHash == iconHash, existingIcon == icon {
+            try relocate(mapping, installed, to: filename, in: directory, parent: parent)
+            return target
+        }
+
+        try withStage(in: directory, parent: parent) { stage, stageFD, preserve in
+            let pending = "Shortcut.app"
+            try build(mapping, name: name, launcher: launcher, launcherHash: launcherHash,
+                      icon: icon, iconHash: iconHash, at: stage.appendingPathComponent(pending, isDirectory: true))
+            guard let staged = try ownedBundle(mapping, at: stageFD, pending) else {
+                throw Failure("The staged app shortcut is missing.")
+            }
+            if let installed, installed.filename == filename {
+                // True replacement: the destination never disappears while refreshing in place.
+                guard try ownedBundle(mapping, at: parent, filename)?.identity == installed.identity else {
+                    throw conflict(filename)
+                }
+                try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_SWAP))
+                preserve = true
+                guard (try? ownedBundle(mapping, at: stageFD, pending)?.identity) == installed.identity else {
+                    // A non-cooperating writer raced the swap. Never delete the displaced item.
+                    if (try? identity(at: parent, filename)) == staged.identity,
+                       (try? rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_SWAP))) != nil {
+                        preserve = false
+                        throw conflict(filename)
+                    }
+                    throw recoveryError(stage, pending)
+                }
+                preserve = false
+            } else if let installed {
+                try withRetired(mapping, installed, parent: parent, stage: stage, stageFD: stageFD,
+                                preserve: &preserve) { _ in
+                    try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_EXCL))
+                }
+            } else {
+                try rename(stageFD, pending, parent, filename, flags: UInt32(RENAME_EXCL))
+            }
+        }
+        return target
     }
 
     /// Read the same icon resource Finder uses, even if the shortcut was renamed or the phone is offline.
@@ -173,15 +218,15 @@ enum AppShortcuts {
     private struct Mapping {
         let profileID: UUID
         let profile: String
-        let package: String
+        let package: String?
         let hash: String
 
-        init(_ profileID: UUID, package: String) throws {
-            guard AndroidAppLaunch.isValidPackage(package) else { throw Failure("Invalid Android package name.") }
+        init(_ profileID: UUID, package: String?) throws {
+            if let package, !AndroidAppLaunch.isValidPackage(package) { throw Failure("Invalid Android package name.") }
             self.profileID = profileID
             self.profile = AppShortcuts.profileFolderName(profileID)
             self.package = package
-            self.hash = AppShortcuts.digest(Data((profile + "\n" + package).utf8))
+            self.hash = AppShortcuts.digest(Data((profile + "\n" + (package ?? "")).utf8))
         }
 
         var legacySuffix: String { " [\(hash.prefix(16))].app" }
@@ -209,6 +254,7 @@ enum AppShortcuts {
     private static let markerValue = "io.github.0xlic.phone-plus.profile-mapping.v1"
     private static let profileKey = "PhonePlusProfileID"
     private static let packageKey = "PhonePlusAndroidPackage"
+    private static let deviceKey = "PhonePlusDeviceLauncher"
     private static let launcherHashKey = "PhonePlusMappingLauncherSHA256"
     private static let iconHashKey = "PhonePlusMappingIconSHA256"
     private static let linkName = "Paneo"
@@ -246,7 +292,7 @@ enum AppShortcuts {
             let folder = directory(for: id, storage: storage)
             for filename in try appFilenames(at: fd) {
                 guard let installed = try ownedBundle(nil, at: fd, filename), installed.mapping.profileID == id,
-                      !wanted(installed.mapping) else { continue }
+                      installed.mapping.package != nil, !wanted(installed.mapping) else { continue }
                 try retireBundle(installed, in: folder, parent: fd)
             }
             if removeDirectory {
@@ -270,11 +316,13 @@ enum AppShortcuts {
         let previous = applications.appendingPathComponent(linkName, isDirectory: true)
         try withManagedChild(linkName, at: parent, create: false) { fd, identity in
             let bundles = try appFilenames(at: fd).sorted().compactMap { try ownedBundle(nil, at: fd, $0) }
+                .filter { $0.mapping.package != nil }
             guard !bundles.isEmpty else { return }  // Without owned bundles, leave the directory alone.
             var firstError: Error?
             for bundle in bundles {
                 do {
                     let mapping = bundle.mapping
+                    guard let package = mapping.package else { continue }
                     if !wanted(mapping) {
                         try retireBundle(bundle, in: previous, parent: fd)
                         continue
@@ -286,7 +334,7 @@ enum AppShortcuts {
                             return
                         }
                         let filename = try info(at: destination, bundle.filename) == nil ? bundle.filename :
-                            availableFilename(for: displayLabel(bundle.name ?? mapping.package, fallback: mapping.package),
+                            availableFilename(for: displayLabel(bundle.name ?? package, fallback: package),
                                               at: destination, installed: nil)
                         try withStage(in: previous, parent: fd) { stage, stageFD, preserve in
                             try withRetired(mapping, bundle, parent: fd, stage: stage, stageFD: stageFD,
@@ -463,7 +511,11 @@ enum AppShortcuts {
               let p = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               p[markerKey] as? String == markerValue, p["CFBundlePackageType"] as? String == "APPL",
               p["CFBundleExecutable"] as? String == executable,
-              let profile = p[profileKey] as? String, let package = p[packageKey] as? String else { return nil }
+              let profile = p[profileKey] as? String else { return nil }
+        let package = p[packageKey] as? String
+        if package == nil {
+            guard p[packageKey] == nil, p[deviceKey] as? Bool == true else { return nil }
+        } else if p[deviceKey] != nil { return nil }
         let mapping: Mapping
         if let requested {
             mapping = requested
@@ -732,9 +784,11 @@ enum AppShortcuts {
             "CFBundleIdentifier": mapping.bundleID, "CFBundleExecutable": executable,
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleDevelopmentRegion": "en", "LSMinimumSystemVersion": "13.0", "LSUIElement": true,
-            markerKey: markerValue, profileKey: mapping.profile, packageKey: mapping.package,
+            markerKey: markerValue, profileKey: mapping.profile,
             launcherHashKey: launcherHash, iconHashKey: iconHash
         ]
+        if let package = mapping.package { plist[packageKey] = package }
+        else { plist[deviceKey] = true }
         if let icon {
             let resources = contents.appendingPathComponent("Resources", isDirectory: true)
             try fm.createDirectory(at: resources, withIntermediateDirectories: false)

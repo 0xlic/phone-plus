@@ -1,25 +1,30 @@
 import AppKit
 import Darwin
 
-// This helper is copied into each generated .app. The package comes from that
-// bundle's Info.plist, not from command-line arguments or a shell command.
+// Each generated .app carries its launch target in its Info.plist.
 private let hostBundleID = "io.github.0xlic.phone-plus"
 private let launchScheme = "paneo"
 
 private enum LaunchError: LocalizedError {
-    case invalidPackage, hostUnavailable
+    case invalidPackage, invalidDevice, hostUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidPackage:
             return "This launcher has an invalid Android package. Reinstall its icon with the Paneo installer."
+        case .invalidDevice:
+            return "This launcher has an invalid Paneo phone profile."
         case .hostUnavailable:
-            return "macOS could not find a Paneo installation that can open Android icons. Install or update Paneo, open it once, and try this icon again."
+            return "macOS could not find a compatible Paneo installation. Install or update Paneo, open it once, and try this icon again."
         }
     }
 }
 
 private final class Launcher: NSObject, NSApplicationDelegate {
+    private var isDeviceLauncher: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "PhonePlusDeviceLauncher") as? Bool == true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let url = try launchURL()
@@ -57,6 +62,9 @@ private final class Launcher: NSObject, NSApplicationDelegate {
                   let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] else {
                 return false
             }
+            if isDeviceLauncher, bundle.object(forInfoDictionaryKey: "PhonePlusSupportsDeviceLaunch") as? Bool != true {
+                return false
+            }
             return types.contains {
                 ($0["CFBundleURLSchemes"] as? [String])?.contains {
                     $0.lowercased() == launchScheme
@@ -78,23 +86,34 @@ private final class Launcher: NSObject, NSApplicationDelegate {
     }
 
     private func launchURL() throws -> URL {
-        guard let package = Bundle.main.object(forInfoDictionaryKey: "PhonePlusAndroidPackage") as? String,
-              package.utf8.count <= 255,
-              package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
-                            options: .regularExpression) != nil else {
-            throw LaunchError.invalidPackage
+        let packageValue = Bundle.main.object(forInfoDictionaryKey: "PhonePlusAndroidPackage")
+        let profileValue = Bundle.main.object(forInfoDictionaryKey: "PhonePlusProfileID")
+        let invalid = isDeviceLauncher ? LaunchError.invalidDevice : .invalidPackage
+        var profile: UUID?
+        if let profileValue {
+            guard let raw = profileValue as? String, let id = UUID(uuidString: raw),
+                  raw.lowercased() == id.uuidString.lowercased() else { throw invalid }
+            profile = id
         }
+
         var components = URLComponents()
         components.scheme = launchScheme
-        components.host = "launch"
-        var items = [URLQueryItem(name: "package", value: package)]
-        if let value = Bundle.main.object(forInfoDictionaryKey: "PhonePlusProfileID") {
-            guard let raw = value as? String, let id = UUID(uuidString: raw),
-                  raw.lowercased() == id.uuidString.lowercased() else { throw LaunchError.invalidPackage }
-            items.append(URLQueryItem(name: "profile", value: id.uuidString.lowercased()))
+        var items: [URLQueryItem] = []
+        if isDeviceLauncher {
+            guard profile != nil, packageValue == nil else { throw invalid }
+            components.host = "mirror"
+        } else {
+            guard let package = packageValue as? String, package.utf8.count <= 255,
+                  package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
+                                options: .regularExpression) != nil else { throw invalid }
+            components.host = "launch"
+            items.append(URLQueryItem(name: "package", value: package))
+        }
+        if let profile {
+            items.append(URLQueryItem(name: "profile", value: profile.uuidString.lowercased()))
         }
         components.queryItems = items
-        guard let url = components.url else { throw LaunchError.invalidPackage }
+        guard let url = components.url else { throw invalid }
         return url
     }
 
@@ -103,7 +122,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         fputs("Paneo launcher: \(detail)\n", stderr)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Could not open the Android app"
+        alert.messageText = isDeviceLauncher ? "Could not open phone mirroring" : "Could not open the Android app"
         alert.informativeText = detail
         alert.addButton(withTitle: "OK")
         NSApp.activate(ignoringOtherApps: true)

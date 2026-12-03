@@ -48,6 +48,28 @@ struct AndroidAppLaunch: Equatable {
     }
 }
 
+enum ProjectionLaunch: Equatable {
+    case screen(UUID)
+    case app(AndroidAppLaunch)
+
+    var profileID: UUID? {
+        switch self {
+        case .screen(let id): return id
+        case .app(let app): return app.profileID
+        }
+    }
+
+    static func parse(_ url: URL) -> Self? {
+        if let app = AndroidAppLaunch.parse(url) { return .app(app) }
+        let prefix = "paneo://mirror?profile="
+        let raw = url.absoluteString
+        guard raw.hasPrefix(prefix) else { return nil }
+        let value = raw.dropFirst(prefix.count)
+        guard let id = UUID(uuidString: String(value)), id.uuidString.lowercased() == value.lowercased() else { return nil }
+        return .screen(id)
+    }
+}
+
 struct VirtualDisplaySpec: Equatable {
     let size: AppResolution
     let dpi: Int

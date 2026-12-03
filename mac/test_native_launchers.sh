@@ -22,6 +22,7 @@ expect_failure() {
 }
 
 [[ "$("$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$APP/Contents/Info.plist")" == paneo ]]
+[[ "$("$PB" -c 'Print :PhonePlusSupportsDeviceLaunch' "$APP/Contents/Info.plist")" == true ]]
 host_icon="$("$PB" -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist")"
 cmp "$APP/Contents/Resources/$host_icon" "$ROOT/assets/AppIcon.icns"
 expect_failure "$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:1' "$APP/Contents/Info.plist"
@@ -75,5 +76,6 @@ awk '/^\/\/ MARK: - Executable entry point$/ { exit } { print }' "$ROOT/mac/main
 swiftc -swift-version 5 -parse-as-library "$TMP/AppController.swift" \
     "$ROOT/mac/"{AndroidAppIcons,AppShortcuts,Mirror,Panel,Permission,PhoneSettings,Phones,ProjectionResetButton,ScreenWindowSize,Setup,Update}.swift \
     "$ROOT/mac/Tests/AppShortcutsTests.swift" -o "$TMP/test-mappings"
-"$TMP/test-mappings" "$HELPERS/paneo-native-launcher" "$APP/Contents/Resources/AppIcon.icns"
+"$TMP/test-mappings" "$HELPERS/paneo-native-launcher" \
+    "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/DeviceIcon.icns"
 echo 'Native launcher packaging and installation checks passed.'
