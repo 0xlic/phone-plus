@@ -10,6 +10,7 @@ Paneo 是仅面向 macOS 的菜单栏应用，构建目标为 macOS 13 及以上
 
 ## 目前可用
 
+- **界面语言**：支持英文、简体中文和繁体中文。Paneo 跟随 macOS 的语言偏好，找不到匹配语言时使用英文。
 - **Wi‑Fi 配对与重连**：需要手机具备 Android 11 起提供的无线调试功能；这不是已验证的 Android 版本范围。可以用二维码或配对码配对。菜单栏提供连接状态、手动重连、IP 与端口复制和诊断。
 - **USB 连接**：使用支持数据传输的 USB 线，开启手机的 USB 调试并在手机上授权这台 Mac。无需 Wi‑Fi、无线配对或 macOS 本地网络权限。
 - **屏幕镜像**：通过 [scrcpy](https://github.com/Genymobile/scrcpy) 经 Wi‑Fi 或 USB 投屏和操作手机。启动镜像时如已断连，应用会先尝试重连。保留既有的码率档位、声音、窗口置顶、关闭手机屏幕和录制选项。
@@ -70,6 +71,8 @@ helper="/Applications/Paneo.app/Contents/Helpers/paneo-native-installer"
 <img src="docs/images/mac-zh-Hans-panel.png" width="360" alt="Paneo 简体中文菜单栏面板">
 
 ## 从源码构建
+
+目录职责、性能体检结果和 Windows 移植步骤见[仓库架构说明](docs/ARCHITECTURE.md)。
 
 安装 Xcode 命令行工具后，在仓库根目录运行：
 

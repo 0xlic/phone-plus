@@ -95,9 +95,9 @@ enum PaneoAppearance: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return L("시스템 설정 따르기", "Follow System")
-        case .light: return L("라이트", "Light")
-        case .dark: return L("다크", "Dark")
+        case .system: return L("Follow System")
+        case .light: return L("Light")
+        case .dark: return L("Dark")
         }
     }
 
@@ -177,13 +177,13 @@ private enum PhoneSettingsPage: String, Hashable {
 
     var title: String {
         switch self {
-        case .devices: return L("기기", "Devices")
-        case .mirror: return L("화면 미러링", "Screen mirroring")
-        case .apps: return L("프로젝션 앱", "Projection Apps")
-        case .general: return L("일반", "General")
-        case .video: return L("비디오", "Video")
+        case .devices: return L("Devices")
+        case .mirror: return L("Screen mirroring")
+        case .apps: return L("Projection Apps")
+        case .general: return L("General")
+        case .video: return L("Video")
         case .logs: return PhoneLog.menuTitle
-        case .about: return L("정보", "About")
+        case .about: return L("About")
         }
     }
 
@@ -263,9 +263,9 @@ private struct PhoneSettingsStatus: View {
 
     private var text: String {
         if connected {
-            return (liveTransport ?? phone.transport) == .usb ? L("USB 연결됨", "USB connected") : L("Wi-Fi 연결됨", "Wi-Fi connected")
+            return (liveTransport ?? phone.transport) == .usb ? L("USB connected") : L("Wi-Fi connected")
         }
-        return failed ? L("연결 실패", "Connection failed") : L("오프라인", "Offline")
+        return failed ? L("Connection failed") : L("Offline")
     }
 
     var body: some View {
@@ -306,7 +306,7 @@ private struct PhoneSettingsSidebar: View {
                                                 liveTransport: model.connectedID == phone.id ? model.liveTransport : nil,
                                                 compact: true)
                         } else {
-                            Text(L("저장된 기기 없음", "No saved devices"))
+                            Text(L("No saved devices"))
                                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -328,11 +328,11 @@ private struct PhoneSettingsSidebar: View {
             .padding(.top, 8)
 
             List(selection: listSelection) {
-                Section(L("이 기기", "This Device")) {
+                Section(L("This Device")) {
                     row(.mirror)
                     row(.apps)
                 }
-                Section(L("앱", "Application")) {
+                Section(L("Application")) {
                     row(.general)
                     row(.video)
                     row(.logs)
@@ -460,16 +460,16 @@ private struct PhoneSettingsView: View {
         .onChange(of: model.devicesRequest) { _ in navigation.show(.devices, phoneID: selection?.id) }
         .onChange(of: appearance) { _ in PaneoAppearance.applySaved() }
         .sheet(item: $sheet, content: sheetContent)
-        .alert(L("휴대폰을 삭제할까요?", "Remove this phone?"), isPresented: Binding(
+        .alert(L("Remove this phone?"), isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         ), presenting: removal) { phone in
-            Button(L("취소", "Cancel"), role: .cancel) {}
-            Button(L("휴대폰 삭제", "Remove Phone"), role: .destructive) {
+            Button(L("Cancel"), role: .cancel) {}
+            Button(L("Remove Phone"), role: .destructive) {
                 guard !model.working else { return }
                 model.remove(phone.id)
             }
         } message: { phone in
-            Text(L("이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 바로가기를 삭제합니다. 휴대폰의 앱은 삭제되지 않습니다.", "This removes the settings and projection app shortcuts for “{0}” from this Mac. Apps on the phone are not uninstalled.", phone.name))
+            Text(L("This removes the settings and projection app shortcuts for “{0}” from this Mac. Apps on the phone are not uninstalled.", phone.name))
         }
     }
 
@@ -500,7 +500,7 @@ private struct PhoneSettingsView: View {
                 }
             }
             HStack {
-                sectionTitle(L("저장된 기기", "Saved Devices"))
+                sectionTitle(L("Saved Devices"))
                 Spacer()
                 SettingsDeviceSearch(text: $query).frame(width: 200, height: 24)
             }
@@ -511,7 +511,7 @@ private struct PhoneSettingsView: View {
 
     private var addDeviceButton: some View {
         Button(action: model.add) {
-            Label(L("기기 추가", "Add Device"), systemImage: "plus")
+            Label(L("Add Device"), systemImage: "plus")
                 .padding(.horizontal, 6)
         }
         .modifier(AddDeviceButtonStyle())
@@ -526,7 +526,7 @@ private struct PhoneSettingsView: View {
                 HStack(spacing: 13) {
                     DeviceAvatar(height: 53)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(phone?.name ?? L("저장된 기기 없음", "No saved devices"))
+                        Text(phone?.name ?? L("No saved devices"))
                             .font(.title2.weight(.semibold)).lineLimit(2)
                         if let phone {
                             PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
@@ -538,13 +538,13 @@ private struct PhoneSettingsView: View {
                 .frame(maxWidth: .infinity)
                 Divider()
                 HStack(spacing: 12) {
-                    metric(L("IP 주소", "IP Address"), value: endpoint?.host)
+                    metric(L("IP Address"), value: endpoint?.host)
                     Divider().frame(height: 25)
-                    metric(L("연결 포트", "Connection Port"), value: endpoint.map { String($0.port) })
+                    metric(L("Connection Port"), value: endpoint.map { String($0.port) })
                     Divider().frame(height: 25)
-                    metric(L("네트워크 지연 시간", "Network Latency"),
-                           value: latency.map { L("{0} ms", "{0} ms", $0) })
-                    .help(L("현재 Wi-Fi 디버깅 포트의 TCP 연결 시간입니다.", "TCP connection time to the current Wi-Fi debugging port."))
+                    metric(L("Network Latency"),
+                           value: latency.map { L("{0} ms", $0) })
+                    .help(L("TCP connection time to the current Wi-Fi debugging port."))
                 }
             }
             .padding(14)
@@ -565,8 +565,8 @@ private struct PhoneSettingsView: View {
         settingsCard {
             if filteredPhones.isEmpty {
                 Text(store.phones.isEmpty
-                     ? L("기기를 추가하면 화면 미러링과 프로젝션 앱을 설정할 수 있어요.", "Add a device to set up screen mirroring and projection apps.")
-                     : L("일치하는 기기가 없어요.", "No matching devices."))
+                     ? L("Add a device to set up screen mirroring and projection apps.")
+                     : L("No matching devices."))
                     .foregroundStyle(.secondary).padding(14)
             } else {
                 VStack(spacing: 0) {
@@ -593,7 +593,7 @@ private struct PhoneSettingsView: View {
                 }
                 Spacer()
                 if connected {
-                    Text(L("현재 연결", "Current"))
+                    Text(L("Current"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 7).padding(.vertical, 3)
@@ -614,28 +614,28 @@ private struct PhoneSettingsView: View {
 
     private func phoneActions(_ phone: PhoneProfile) -> some View {
         Menu {
-            Button(L("휴대폰 이름 변경…", "Rename Phone…")) { sheet = .renamePhone(phone) }
+            Button(L("Rename Phone…")) { sheet = .renamePhone(phone) }
             if model.connectedID == phone.id {
-                Button(L("다시 연결", "Reconnect")) { model.connect(phone.id) }.disabled(model.working)
+                Button(L("Reconnect")) { model.connect(phone.id) }.disabled(model.working)
             }
-            Button(!phone.hasWireless ? L("USB 다시 설정…", "Set Up USB Again…") : L("다시 페어링…", "Pair Again…")) {
+            Button(!phone.hasWireless ? L("Set Up USB Again…") : L("Pair Again…")) {
                 model.repair(phone.id)
             }.disabled(model.working)
             Divider()
-            Button(L("휴대폰 삭제…", "Remove Phone…"), role: .destructive) { removal = phone }.disabled(model.working)
+            Button(L("Remove Phone…"), role: .destructive) { removal = phone }.disabled(model.working)
         } label: {
             Image(systemName: "ellipsis.circle")
         }
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel(L("휴대폰 메뉴", "Phone Actions"))
-        .help(L("휴대폰 메뉴", "Phone Actions"))
+        .accessibilityLabel(L("Phone Actions"))
+        .help(L("Phone Actions"))
     }
 
     private var noDeviceSettings: some View {
         settingsCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L("이 설정을 사용하려면 기기를 추가하세요.", "Add a device to use these settings."))
+                Text(L("Add a device to use these settings."))
                     .foregroundStyle(.secondary)
                 addDeviceButton
             }
@@ -645,14 +645,14 @@ private struct PhoneSettingsView: View {
 
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("모양", "Appearance"))
+            sectionTitle(L("Appearance"))
             settingsCard { AppearanceChoices(selection: $appearance).padding(14) }
-            sectionTitle(L("시동", "Startup")).padding(.top, 12)
+            sectionTitle(L("Startup")).padding(.top, 12)
             settingsCard {
                 HStack {
-                    Text(L("로그인할 때 자동 실행", "Launch at login"))
+                    Text(L("Launch at login"))
                     Spacer()
-                    Toggle(L("로그인할 때 자동 실행", "Launch at login"), isOn: Binding(
+                    Toggle(L("Launch at login"), isOn: Binding(
                         get: { launchAtLogin },
                         set: { enabled in
                             AppInstall.setLoginItem(enabled)
@@ -671,12 +671,11 @@ private struct PhoneSettingsView: View {
     private var videoPage: some View {
         settingsCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L("비디오 품질은 기기별 화면 미러링 설정에서 변경할 수 있어요.",
-                       "Video quality is configured in each device’s Screen mirroring settings."))
+                Text(L("Video quality is configured in each device’s Screen mirroring settings."))
                     .foregroundStyle(.secondary)
                 HStack {
                     Button(PhoneSettingsPage.mirror.title) { navigation.show(.mirror, phoneID: selection?.id) }
-                    Button(L("녹화 폴더 열기", "Open Recordings Folder")) {
+                    Button(L("Open Recordings Folder")) {
                         NSWorkspace.shared.open(home.appendingPathComponent("Movies", isDirectory: true))
                     }
                 }
@@ -694,13 +693,13 @@ private struct PhoneSettingsView: View {
                         Text(entry.title)
                         Spacer()
                         if FileManager.default.isReadableFile(atPath: entry.url.path) {
-                            Button(L("열기", "Open")) {
+                            Button(L("Open")) {
                                 if entry == .app { model.diagnostics() }
                                 else { NSWorkspace.shared.open(entry.url) }
                             }
                         } else {
                             Text("—").foregroundStyle(.secondary)
-                                .accessibilityLabel(L("사용할 수 없음", "Unavailable"))
+                                .accessibilityLabel(L("Unavailable"))
                         }
                     }
                     .padding(.vertical, 9)
@@ -717,7 +716,7 @@ private struct PhoneSettingsView: View {
                     .frame(width: 70, height: 70).accessibilityHidden(true)
                 Text(appName).font(.title2.weight(.semibold))
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text(L("버전 {0}", "Version {0}", version)).foregroundStyle(.secondary)
+                    Text(L("Version {0}", version)).foregroundStyle(.secondary)
                 }
                 Link("GitHub", destination: URL(string: "https://github.com/0xlic/phone-plus")!)
             }
@@ -741,13 +740,13 @@ private struct PhoneSettingsView: View {
             Button {} label: {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini).accessibilityHidden(true)
-                    Text(L("연결하는 중…", "Connecting…"))
+                    Text(L("Connecting…"))
                 }
             }
             .buttonStyle(.borderedProminent)
             .disabled(true)
         } else if model.connectedID == phone.id {
-            Button(L("연결 끊기", "Disconnect"), action: model.disconnect)
+            Button(L("Disconnect"), action: model.disconnect)
                 .disabled(model.working)
         } else {
             Button(connectTitle(phone.id)) { model.connect(phone.id) }
@@ -762,7 +761,7 @@ private struct PhoneSettingsView: View {
                 Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(L("연결하지 못했어요", "Couldn’t Connect")).font(.headline)
+                    Text(L("Couldn’t Connect")).font(.headline)
                     if let failure = model.failure, !failure.isEmpty {
                         Text(failure)
                             .foregroundStyle(.secondary)
@@ -770,15 +769,15 @@ private struct PhoneSettingsView: View {
                             .textSelection(.enabled)
                     }
                     HStack(spacing: 8) {
-                        Button(L("다시 시도", "Try again")) { model.connect(phone.id) }.disabled(model.working)
+                        Button(L("Try again")) { model.connect(phone.id) }.disabled(model.working)
                         if let previous = store.phone(model.previousID) {
-                            Button(L("{0}(으)로 돌아가기", "Reconnect to {0}", previous.name), action: backFromFailure)
+                            Button(L("Reconnect to {0}", previous.name), action: backFromFailure)
                                 .disabled(model.working)
                         }
                         if model.needsRepair {
-                            Button(L("다시 페어링…", "Pair Again…")) { model.repair(phone.id) }.disabled(model.working)
+                            Button(L("Pair Again…")) { model.repair(phone.id) }.disabled(model.working)
                         }
-                        Button(L("진단 보기", "Diagnostics"), action: model.diagnostics)
+                        Button(L("Diagnostics"), action: model.diagnostics)
                     }
                 }
             }
@@ -788,13 +787,13 @@ private struct PhoneSettingsView: View {
 
     private func mirrorSection(_ phone: PhoneProfile) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("화면 및 오디오", "Picture and Audio"))
+            sectionTitle(L("Picture and Audio"))
             settingsCard {
                 VStack(spacing: 0) {
                     HStack {
-                        Text(L("화질", "Quality"))
+                        Text(L("Quality"))
                         Spacer()
-                        Picker(L("화질", "Quality"), selection: mirrorBinding(phone, \.quality)) {
+                        Picker(L("Quality"), selection: mirrorBinding(phone, \.quality)) {
                             ForEach(MirrorQuality.allCases, id: \.self) { quality in
                                 Text(quality.title).tag(quality)
                             }
@@ -804,29 +803,28 @@ private struct PhoneSettingsView: View {
                     }
                     .padding(.vertical, 7)
                     Divider()
-                    mirrorToggle(L("소리도 전송", "Forward audio"), phone, \.audio)
+                    mirrorToggle(L("Forward audio"), phone, \.audio)
                 }
                 .padding(.horizontal, 12)
             }
-            sectionTitle(L("미러링 동작", "Mirroring Behavior")).padding(.top, 12)
+            sectionTitle(L("Mirroring Behavior")).padding(.top, 12)
             settingsCard {
                 VStack(spacing: 0) {
-                    mirrorToggle(L("창을 항상 위에", "Window always on top"), phone, \.alwaysOnTop)
+                    mirrorToggle(L("Window always on top"), phone, \.alwaysOnTop)
                     Divider()
-                    mirrorToggle(L("미러링 중 폰 화면 끄기", "Turn phone screen off"), phone, \.turnScreenOff)
+                    mirrorToggle(L("Turn phone screen off"), phone, \.turnScreenOff)
                     Divider()
-                    mirrorToggle(L("미러링 중 자동 잠금 방지", "Prevent phone auto-lock while mirroring"), phone, \.preventAutoLock)
+                    mirrorToggle(L("Prevent phone auto-lock while mirroring"), phone, \.preventAutoLock)
                     Divider()
-                    mirrorToggle(L("동영상으로 녹화 (Movies 폴더)", "Record to Movies folder"), phone, \.record)
+                    mirrorToggle(L("Record to Movies folder"), phone, \.record)
                 }
                 .padding(.horizontal, 12)
             }
-            Text(L("옵션은 다음 미러링부터 적용돼요", "Options apply to the next mirroring session"))
+            Text(L("Options apply to the next mirroring session"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             if phone.mirror.preventAutoLock {
-                Text(L("자동 잠금 방지는 scrcpy 4.0 이상에서 화면 및 앱 미러링에 적용돼요.",
-                       "Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later."))
+                Text(L("Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -852,11 +850,11 @@ private struct PhoneSettingsView: View {
         let connected = model.connectedID == phone.id
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                sectionTitle(L("추가한 앱", "Added Apps"))
+                sectionTitle(L("Added Apps"))
                     .fixedSize()
                 Spacer()
                 if let connectedID = model.connectedID, connectedID != phone.id {
-                    Text(L("프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요.", "Switch to this phone to add projection apps."))
+                    Text(L("Switch to this phone to add projection apps."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
@@ -865,22 +863,22 @@ private struct PhoneSettingsView: View {
                 Button {
                     sheet = .appPicker(phone.id)
                 } label: {
-                    Label(L("앱 추가…", "Add Apps…"), systemImage: "plus")
+                    Label(L("Add Apps…"), systemImage: "plus")
                 }
                 .fixedSize()
                 .disabled(!connected || (model.working && !model.readingCatalog))
             }
             if !phone.apps.isEmpty {
                 HStack {
-                    Text(L("바로가기는 휴대폰별로 따로 저장돼요.", "Shortcuts are stored separately for each phone."))
+                    Text(L("Shortcuts are stored separately for each phone."))
                         .font(.callout).foregroundStyle(.secondary)
                     Spacer()
-                    Button(L("Finder에서 보기", "Show in Finder")) { model.revealShortcuts(phone.id) }
+                    Button(L("Show in Finder")) { model.revealShortcuts(phone.id) }
                 }
             }
             settingsCard {
                 if phone.apps.isEmpty {
-                    Text(L("추가한 앱이 없어요.", "No apps added yet."))
+                    Text(L("No apps added yet."))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -920,7 +918,7 @@ private struct PhoneSettingsView: View {
     @ViewBuilder private func sheetContent(_ sheet: PhoneSettingsSheet) -> some View {
         switch sheet {
         case .renamePhone(let phone):
-            SettingsRenameSheet(title: L("휴대폰 이름 변경", "Rename Phone"), name: phone.name) { name in
+            SettingsRenameSheet(title: L("Rename Phone"), name: phone.name) { name in
                 store.update(phone.id) { $0.name = name }
             }
         case .appPicker(let id):
@@ -950,9 +948,9 @@ private struct PhoneSettingsView: View {
     }
 
     private func connectTitle(_ id: UUID) -> String {
-        if model.connectedID != nil { return L("전환", "Switch") }
-        if store.activeID == id { return L("다시 연결", "Reconnect") }
-        return L("연결", "Connect")
+        if model.connectedID != nil { return L("Switch") }
+        if store.activeID == id { return L("Reconnect") }
+        return L("Connect")
     }
 
 }
@@ -962,7 +960,7 @@ private struct SettingsDeviceSearch: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
-        field.placeholderString = L("기기 검색", "Search Devices")
+        field.placeholderString = L("Search Devices")
         field.setAccessibilityLabel(field.placeholderString)
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
@@ -1028,11 +1026,10 @@ private struct ProjectionAppDrop: DropDelegate {
 }
 
 private struct ProjectionAppRow: View {
-    private static var followPhoneTitle: String { L("휴대폰 화면에 맞춤 (기본)", "Follow Phone (Default)") }
+    private static var followPhoneTitle: String { L("Follow Phone (Default)") }
 
     static var displayModeHint: String {
-        L("HD 태블릿은 넓은 가상 화면을 요청하지만, 앱은 세로로 표시될 수 있어요. 돌아가려면 ‘{0}’을 선택하세요. 변경 사항은 다음 앱 실행부터 적용돼요.",
-          "HD Tablet requests a wide virtual display, but apps may stay in portrait. To switch back, choose “{0}”. Changes apply on the next app launch.",
+        L("HD Tablet requests a wide virtual display, but apps may stay in portrait. To switch back, choose “{0}”. Changes apply on the next app launch.",
           followPhoneTitle)
     }
 
@@ -1071,15 +1068,15 @@ private struct ProjectionAppRow: View {
             }
             Spacer(minLength: 4)
             displayModePicker
-            Button(L("열기", "Open"), action: open).disabled(!canOpen)
+            Button(L("Open"), action: open).disabled(!canOpen)
             Button(role: .destructive) {
                 editing = false
                 store.update(phoneID) { $0.apps.removeAll { $0.package == app.package } }
             } label: {
                 Image(systemName: "trash")
             }
-            .help(L("목록에서 삭제", "Remove from List"))
-            .accessibilityLabel(L("목록에서 ‘{0}’ 삭제", "Remove “{0}” from List", app.name))
+            .help(L("Remove from List"))
+            .accessibilityLabel(L("Remove “{0}” from List", app.name))
         }
         .controlSize(.small)
         .padding(.vertical, 7)
@@ -1094,10 +1091,10 @@ private struct ProjectionAppRow: View {
     }
 
     private var displayModePicker: some View {
-        Picker(L("‘{0}’의 프로젝션 모드", "Projection Mode for “{0}”", app.name), selection: $displayMode) {
+        Picker(L("Projection Mode for “{0}”", app.name), selection: $displayMode) {
             Text(Self.followPhoneTitle).tag(AppDisplayMode.phone)
-            Text(L("크기 자유 조절", "Free Resize")).tag(AppDisplayMode.flexible)
-            Text(L("HD 태블릿 (와이드)", "HD Tablet (Wide)")).tag(AppDisplayMode.tablet)
+            Text(L("Free Resize")).tag(AppDisplayMode.flexible)
+            Text(L("HD Tablet (Wide)")).tag(AppDisplayMode.tablet)
         }
         .pickerStyle(.menu)
         .labelsHidden()
@@ -1106,7 +1103,7 @@ private struct ProjectionAppRow: View {
     }
 
     private var dragHandle: some View {
-        let label = L("드래그하여 순서 변경", "Drag to Reorder")
+        let label = L("Drag to Reorder")
         return Image(systemName: "line.3.horizontal")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(.secondary)
@@ -1116,14 +1113,14 @@ private struct ProjectionAppRow: View {
             .help(label)
             .accessibilityLabel(label)
             .accessibilityActions {
-                if canMoveUp { Button(L("위로 이동", "Move Up")) { moveBy(-1) } }
-                if canMoveDown { Button(L("아래로 이동", "Move Down")) { moveBy(1) } }
+                if canMoveUp { Button(L("Move Up")) { moveBy(-1) } }
+                if canMoveDown { Button(L("Move Down")) { moveBy(1) } }
             }
     }
 
     @ViewBuilder private var appName: some View {
         if editing {
-            TextField(L("이름", "Name"), text: $draft)
+            TextField(L("Name"), text: $draft)
                 .font(.body.weight(.medium))
                 .focused($nameFocused)
                 .onAppear { nameFocused = true }
@@ -1134,8 +1131,8 @@ private struct ProjectionAppRow: View {
             Text(app.name).font(.body.weight(.medium)).lineLimit(1)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2, perform: beginRename)
-                .help(L("두 번 클릭하여 이름 변경", "Double-click to rename"))
-                .accessibilityAction(named: Text(L("앱 이름 변경", "Rename App")), beginRename)
+                .help(L("Double-click to rename"))
+                .accessibilityAction(named: Text(L("Rename App")), beginRename)
         }
     }
 
@@ -1190,11 +1187,11 @@ private struct SettingsRenameSheet: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(alignment: .leading, spacing: 14) {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            TextField(L("이름", "Name"), text: $name).focused($nameFocused)
+            TextField(L("Name"), text: $name).focused($nameFocused)
             HStack {
                 Spacer()
-                Button(L("취소", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L("저장", "Save")) { save(trimmed); dismiss() }
+                Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Save")) { save(trimmed); dismiss() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }
@@ -1286,28 +1283,28 @@ private struct ProjectionAppPicker: View {
         let selectedCount = savedPackages.count + changes.adding.count - changes.removing.count
         let hasChanges = !changes.adding.isEmpty || !changes.removing.isEmpty
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("프로젝션 앱 추가", "Add Projection Apps"))
+            Text(L("Add Projection Apps"))
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             HStack {
-                TextField(L("앱 검색", "Search Apps"), text: $query)
+                TextField(L("Search Apps"), text: $query)
                     .focused($searchFocused)
                     .disabled(availability.generation == nil)
                 Button { load(refresh: true) } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .help(L("앱 새로고침", "Refresh Apps"))
-                .accessibilityLabel(L("앱 새로고침", "Refresh Apps"))
+                .help(L("Refresh Apps"))
+                .accessibilityLabel(L("Refresh Apps"))
                 .disabled(!availability.ready)
             }
             filterBar(visibleApps, saved: savedPackages)
             listContent(visibleApps, saved: savedPackages)
                 .frame(maxWidth: .infinity, minHeight: 235)
             HStack {
-                Text(L("선택: {0}개", "Selected: {0}", selectedCount)).foregroundStyle(.secondary)
+                Text(L("Selected: {0}", selectedCount)).foregroundStyle(.secondary)
                 Spacer()
-                Button(L("취소", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L("변경 사항 저장", "Save Changes"), action: saveChanges)
+                Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Save Changes"), action: saveChanges)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!availability.ready || !hasChanges)
             }
@@ -1328,20 +1325,20 @@ private struct ProjectionAppPicker: View {
 
     private func filterBar(_ visibleApps: [ProjectionApp], saved: Set<String>) -> some View {
         HStack {
-            Picker(L("선택 상태", "Selection"), selection: $selectionFilter) {
-                Text(L("전체", "All")).tag(SelectionFilter.all)
-                Text(L("선택됨", "Selected")).tag(SelectionFilter.selected)
-                Text(L("선택 안 됨", "Not Selected")).tag(SelectionFilter.unselected)
+            Picker(L("Selection"), selection: $selectionFilter) {
+                Text(L("All")).tag(SelectionFilter.all)
+                Text(L("Selected")).tag(SelectionFilter.selected)
+                Text(L("Not Selected")).tag(SelectionFilter.unselected)
             }
             .fixedSize()
-            Picker(L("앱 유형", "App Type"), selection: $appTypeFilter) {
-                Text(L("전체", "All")).tag(AppTypeFilter.all)
-                Text(L("사용자 앱", "User Apps")).tag(AppTypeFilter.user)
-                Text(L("시스템 앱", "System Apps")).tag(AppTypeFilter.system)
+            Picker(L("App Type"), selection: $appTypeFilter) {
+                Text(L("All")).tag(AppTypeFilter.all)
+                Text(L("User Apps")).tag(AppTypeFilter.user)
+                Text(L("System Apps")).tag(AppTypeFilter.system)
             }
             .fixedSize()
             Spacer()
-            Button(L("선택 반전", "Invert Selection")) {
+            Button(L("Invert Selection")) {
                 // Invert the displayed set at the time of the click. A selection
                 // filter may change which rows are visible after the operation.
                 var updated = selectionOverrides
@@ -1354,7 +1351,7 @@ private struct ProjectionAppPicker: View {
                 selectionOverrides = updated
             }
             .fixedSize()
-            .help(L("현재 표시된 앱의 선택만 반전합니다.", "Invert selection only for the apps currently shown."))
+            .help(L("Invert selection only for the apps currently shown."))
             .disabled(visibleApps.isEmpty)
         }
         .pickerStyle(.menu)
@@ -1362,25 +1359,25 @@ private struct ProjectionAppPicker: View {
 
     @ViewBuilder private func listContent(_ visibleApps: [ProjectionApp], saved: Set<String>) -> some View {
         if availability.generation == nil {
-            message(L("설치된 앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps."))
+            message(L("Connect this phone to browse its installed apps."))
         } else {
             switch currentCatalog {
             case .waiting, .loading:
-                ProgressView(L("앱을 불러오는 중…", "Loading apps…"))
+                ProgressView(L("Loading apps…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let error):
                 VStack(spacing: 8) {
-                    Text(L("앱을 불러오지 못했어요", "Couldn’t Load Apps")).font(.headline)
+                    Text(L("Couldn’t Load Apps")).font(.headline)
                     Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
-                    Button(L("다시 시도", "Try again")) { load(refresh: true) }.disabled(!availability.ready)
+                    Button(L("Try again")) { load(refresh: true) }.disabled(!availability.ready)
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .loaded(let apps):
                 if apps.isEmpty {
-                    message(L("실행할 수 있는 앱이 없어요.", "No launchable apps found."))
+                    message(L("No launchable apps found."))
                 } else if visibleApps.isEmpty {
-                    message(L("검색 결과가 없어요.", "No matching apps."))
+                    message(L("No matching apps."))
                 } else {
                     appList(visibleApps, saved: saved)
                 }
@@ -1409,8 +1406,8 @@ private struct ProjectionAppPicker: View {
                         Spacer()
                         if alreadyAdded {
                             Text(isSelected(app.package, saved: saved)
-                                 ? L("추가됨", "Added")
-                                 : L("제거 예정", "Will Be Removed"))
+                                 ? L("Added")
+                                 : L("Will Be Removed"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -1570,8 +1567,8 @@ private final class PhoneSettingsSplitController: NSSplitViewController, NSToolb
         case .sidebarTrackingSeparator:
             return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: splitView, dividerIndex: 0)
         case Self.navigationItem:
-            let back = L("뒤로", "Go Back")
-            let forward = L("앞으로", "Go Forward")
+            let back = L("Go Back")
+            let forward = L("Go Forward")
             let images = [("chevron.backward", back), ("chevron.forward", forward)].map { symbol, label in
                 NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
             }
@@ -1616,7 +1613,7 @@ func makePhoneSettingsWindow(model: SettingsModel, onClose: @escaping () -> Void
     let window = PhoneUtilityWindow(contentRect: NSRect(origin: .zero, size: initialSize),
                                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                      backing: .buffered, defer: false)
-    window.title = appName + L(" 설정", " Settings")
+    window.title = appName + L(" Settings")
     window.titleVisibility = .hidden
     window.toolbarStyle = .unified
     window.isReleasedWhenClosed = false

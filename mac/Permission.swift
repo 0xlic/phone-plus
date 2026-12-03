@@ -58,13 +58,13 @@ struct NetworkHelpView: View {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("로컬 네트워크를 허용해 주세요", "Allow Local Network access")).font(.system(size: 14, weight: .semibold))
-                    Text(L("같은 Wi‑Fi의 휴대폰을 찾는 데 필요해요", "Needed to find your phone on Wi‑Fi")).font(.system(size: 12)).foregroundColor(.secondary)
+                    Text(L("Allow Local Network access")).font(.system(size: 14, weight: .semibold))
+                    Text(L("Needed to find your phone on Wi‑Fi")).font(.system(size: 12)).foregroundColor(.secondary)
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                step(1, L("시스템 설정 › 개인정보 보호 및 보안에서 '로컬 네트워크'를 누르세요", "In System Settings › Privacy & Security, click 'Local Network'"))
-                step(2, L("목록에서 이 앱의 스위치를 켜세요", "Turn on the switch for this app"))
+                step(1, L("In System Settings › Privacy & Security, click 'Local Network'"))
+                step(2, L("Turn on the switch for this app"))
                 // 켤 줄의 모양
                 HStack(spacing: 8) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 20, height: 20)
@@ -83,18 +83,18 @@ struct NetworkHelpView: View {
             HStack(spacing: 8) {
                 if m.allowed {
                     Image(systemName: "checkmark.circle.fill").foregroundColor(Color(hex: 0x30C25B))
-                    Text(L("허용됐어요 — 다시 연결할게요", "Allowed — reconnecting")).font(.system(size: 12, weight: .semibold))
+                    Text(L("Allowed — reconnecting")).font(.system(size: 12, weight: .semibold))
                 } else {
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 16, height: 16)
-                    Text(L("켜면 바로 알아채고 다시 연결해요", "Reconnects as soon as you turn it on")).font(.system(size: 12)).foregroundColor(.secondary)
+                    Text(L("Reconnects as soon as you turn it on")).font(.system(size: 12)).foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
             }
             .frame(height: 18)
             HStack {
-                Button(L("설정 다시 열기", "Open Settings again")) { m.openSettings() }.disabled(m.allowed)
+                Button(L("Open Settings again")) { m.openSettings() }.disabled(m.allowed)
                 Spacer()
-                Button(L("닫기", "Close")) { m.close() }.keyboardShortcut(.cancelAction)
+                Button(L("Close")) { m.close() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(18)
@@ -139,7 +139,7 @@ final class NetworkHelp {
         openSettings()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }
-        log(L("로컬 네트워크 도우미 열기", "Opened Local Network helper"))
+        log(L("Opened Local Network helper"))
     }
 
     private func openSettings() {
@@ -154,7 +154,7 @@ final class NetworkHelp {
     private func poll() {
         LocalNetwork.check(timeout: 1.8) { [weak self] s in
             guard let self, s == .allowed, !self.model.allowed, self.window?.isVisible == true else { return }
-            log(L("로컬 네트워크 허용됨", "Local Network allowed"))
+            log(L("Local Network allowed"))
             self.model.allowed = true
             self.timer?.invalidate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {

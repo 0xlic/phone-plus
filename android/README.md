@@ -1,6 +1,6 @@
 # Android icon reader
 
-Paneo for macOS bundles `assets/android-icon-reader.jar`; normal Mac builds do not need Java or an Android SDK. The JAR contains a single DEX entry and runs under `app_process` as adb's shell user. It does not install an APK, launch any requested app, or write icon files on the phone.
+Paneo for macOS bundles `android/android-icon-reader.jar`; normal Mac builds do not need Java or an Android SDK. The JAR contains a single DEX entry and runs under `app_process` as adb's shell user. It does not install an APK, launch any requested app, or write icon files on the phone.
 
 ## Rebuild
 
@@ -17,7 +17,7 @@ On an authorized device or emulator, using the same adb connection as the rest o
 
 ```sh
 remote="/data/local/tmp/paneo-icons-$(uuidgen).jar"
-adb -s "$SERIAL" push assets/android-icon-reader.jar "$remote"
+adb -s "$SERIAL" push android/android-icon-reader.jar "$remote"
 adb -s "$SERIAL" shell -T "chmod 400 '$remote'"
 adb -s "$SERIAL" shell -T \
   "CLASSPATH='$remote' app_process / com.lichen.paneo.IconReader com.android.settings invalid.missing.package android"

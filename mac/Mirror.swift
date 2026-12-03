@@ -12,61 +12,18 @@ enum MirrorQuality: String, CaseIterable, Codable {
     case low = "4M", normal = "8M", high = "16M"
     var title: String {
         switch self {
-        case .low: return L("낮음 (4M · 느린 Wi‑Fi)", "Low (4M · slow Wi‑Fi)")
-        case .normal: return L("보통 (8M)", "Normal (8M)")
-        case .high: return L("높음 (16M)", "High (16M)")
+        case .low: return L("Low (4M · slow Wi‑Fi)")
+        case .normal: return L("Normal (8M)")
+        case .high: return L("High (16M)")
         }
     }
     /// 패널의 세그먼트 버튼용
     var shortTitle: String {
         switch self {
-        case .low: return L("낮음", "Low")
-        case .normal: return L("보통", "Normal")
-        case .high: return L("높음", "High")
+        case .low: return L("Low")
+        case .normal: return L("Normal")
+        case .high: return L("High")
         }
-    }
-}
-
-struct AndroidAppLaunch: Equatable {
-    let package: String
-    let profileID: UUID?
-
-    static func parse(_ url: URL) -> Self? {
-        let prefix = "paneo://launch?package="
-        let raw = url.absoluteString
-        guard raw.hasPrefix(prefix) else { return nil }
-        let fields = raw.dropFirst(prefix.count).components(separatedBy: "&profile=")
-        guard fields.count <= 2, isValidPackage(fields[0]) else { return nil }
-        if fields.count == 1 { return Self(package: fields[0], profileID: nil) }
-        guard let id = UUID(uuidString: fields[1]), id.uuidString.lowercased() == fields[1].lowercased() else { return nil }
-        return Self(package: fields[0], profileID: id)
-    }
-
-    static func isValidPackage(_ package: String) -> Bool {
-        package.utf8.count <= 255 && package.range(of: #"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z"#,
-                                                  options: .regularExpression) != nil
-    }
-}
-
-enum ProjectionLaunch: Equatable {
-    case screen(UUID)
-    case app(AndroidAppLaunch)
-
-    var profileID: UUID? {
-        switch self {
-        case .screen(let id): return id
-        case .app(let app): return app.profileID
-        }
-    }
-
-    static func parse(_ url: URL) -> Self? {
-        if let app = AndroidAppLaunch.parse(url) { return .app(app) }
-        let prefix = "paneo://mirror?profile="
-        let raw = url.absoluteString
-        guard raw.hasPrefix(prefix) else { return nil }
-        let value = raw.dropFirst(prefix.count)
-        guard let id = UUID(uuidString: String(value)), id.uuidString.lowercased() == value.lowercased() else { return nil }
-        return .screen(id)
     }
 }
 
@@ -465,13 +422,13 @@ final class ScreenMirror {
 
     /// Homebrew로 scrcpy 설치 (수 분 걸릴 수 있음). 끝나면 done(오류 메시지 또는 nil)
     static func installWithBrew(done: @escaping (String?) -> Void) {
-        guard let brew = brewPath() else { done(L("Homebrew가 없어요.", "Homebrew is not installed.")); return }
+        guard let brew = brewPath() else { done(L("Homebrew is not installed.")); return }
         DispatchQueue.global().async {
-            log(L("scrcpy 설치 시작 (brew)", "Installing scrcpy (brew)"))
+            log(L("Installing scrcpy (brew)"))
             let r = run(brew, ["install", "scrcpy"], env: ["HOMEBREW_NO_AUTO_UPDATE": "1"], timeout: 900)
             let ok = isInstalled
-            log((ok ? L("scrcpy 설치 완료", "scrcpy installed") : L("scrcpy 설치 실패: ", "scrcpy install failed: ") + String(r.out.suffix(300))))
-            done(ok ? nil : L("설치하지 못했어요 (코드 ", "Couldn't install (code ") + "\(r.code)). " + String(r.out.suffix(200)))
+            log((ok ? L("scrcpy installed") : L("scrcpy install failed: ") + String(r.out.suffix(300))))
+            done(ok ? nil : L("Couldn't install (code ") + "\(r.code)). " + String(r.out.suffix(200)))
         }
     }
 
@@ -842,7 +799,7 @@ final class ScreenMirror {
             }
         }) else {
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
-            return (false, L("미러링 로그를 열지 못했어요.", "Couldn't open the mirroring log."))
+            return (false, L("Couldn't open the mirroring log."))
         }
         p.standardOutput = processOutput.writer; p.standardError = processOutput.writer
         p.terminationHandler = { [weak self, weak session, iconDirectory] proc in
@@ -864,7 +821,7 @@ final class ScreenMirror {
                 if self.replacingSessions[target] === session {
                     self.replacingSessions.removeValue(forKey: target)
                     session.resetButton?.detach()
-                    log(L("  화면 크기 전환 종료, 코드 ", "  Resize replacement ended, code ") + "\(code) · \(title)")
+                    log(L("  Resize replacement ended, code ") + "\(code) · \(title)")
                     self.finishStartup(session)
                     return
                 }
@@ -877,7 +834,7 @@ final class ScreenMirror {
                     self.retiringSessions[incoming.id] = incoming
                     self.stopSession(incoming)
                 }
-                log(L("  미러링 종료, 코드 ", "  Mirroring ended, code ") + "\(code) · \(title)")
+                log(L("  Mirroring ended, code ") + "\(code) · \(title)")
                 self.onExit(target, code, session.stopRequested)
                 if session.startupTimedOut, case .app(let package) = target {
                     self.onAppStartupTimeout(session.profileID, package)
@@ -890,8 +847,8 @@ final class ScreenMirror {
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
             try? processOutput.writer.close()
             processOutput.finish {}
-            log(L("  scrcpy 실행 실패: ", "  Failed to start scrcpy: ") + "\(error)")
-            return (false, L("scrcpy를 실행하지 못했어요: ", "Couldn't start scrcpy: ") + error.localizedDescription)
+            log(L("  Failed to start scrcpy: ") + "\(error)")
+            return (false, L("Couldn't start scrcpy: ") + error.localizedDescription)
         }
         try? processOutput.writer.close()
         if asReplacement {
@@ -927,7 +884,7 @@ final class ScreenMirror {
                 self.finishStartup(session)
             }
         }
-        log(L("▶ 미러링 시작 pid ", "▶ Mirroring started pid ") + "\(p.processIdentifier) · \(serial) · \(scrcpy) · ADB=\(adb)")
+        log(L("▶ Mirroring started pid ") + "\(p.processIdentifier) · \(serial) · \(scrcpy) · ADB=\(adb)")
         return (true, "")
     }
 
@@ -979,7 +936,7 @@ final class ScreenMirror {
               let profileID = session.profileID else { return }
         let context = AppDisplayReset(profileID: profileID, package: package,
                                       resetsAspectRatio: session.flexDisplay, sessionID: session.id)
-        let button = ProjectionResetButton(accessibilityLabel: L("기본 크기로 재설정", "Reset to Default Size")) { [weak self] in
+        let button = ProjectionResetButton(accessibilityLabel: L("Reset to Default Size")) { [weak self] in
             self?.onAppDisplayResetRequested(context)
         }
         session.resetButton = button
@@ -1072,9 +1029,9 @@ final class ScreenMirror {
         if case .app(let package) = target, !session.stopRequested {
             let failure: String?
             if line.hasSuffix("No app found for package \"\(package)\"") || line.hasSuffix("Cannot create launch intent for app \(package)") {
-                failure = L("휴대폰에 앱이 없거나 실행할 수 없어요.", "The app is missing or cannot be launched on the phone.")
+                failure = L("The app is missing or cannot be launched on the phone.")
             } else if line.hasSuffix("No known display id to start app \"\(package)\"") {
-                failure = L("가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요.", "The virtual display was not ready. See the mirroring log.")
+                failure = L("The virtual display was not ready. See the mirroring log.")
             } else { failure = nil }
             if let failure {
                 if session.isReplacement {
@@ -1104,7 +1061,7 @@ final class ScreenMirror {
             session.pendingResize = nil
             let result = startReplacement(newSize, placement, session.forwardsAudio)
             if !result.ok {
-                log(L("  화면 크기 전환 실패: ", "  Seamless resize failed: ") + result.message)
+                log(L("  Seamless resize failed: ") + result.message)
             }
             return
         }

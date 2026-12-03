@@ -18,9 +18,9 @@ enum PhoneLog: CaseIterable {
 
     var title: String {
         switch self {
-        case .app: return L("앱 로그", "Application log")
-        case .server: return L("ADB 서버 로그", "ADB server log")
-        case .mirror: return L("미러링 로그", "Mirroring log")
+        case .app: return L("Application log")
+        case .server: return L("ADB server log")
+        case .mirror: return L("Mirroring log")
         }
     }
 
@@ -32,7 +32,7 @@ enum PhoneLog: CaseIterable {
         }
     }
 
-    static var menuTitle: String { L("로그", "Logs") }
+    static var menuTitle: String { L("Logs") }
 }
 
 enum PanelAction {
@@ -135,13 +135,13 @@ struct PanelView: View {
             PanelDivider()
             ForEach(visiblePhones) { phone in deviceRow(phone) }
             if m.phones.count > 3 {
-                actionRow(L("기기 더 보기", "More devices"), icon: "ellipsis", trailing: "chevron.right", action: .moreDevices)
+                actionRow(L("More devices"), icon: "ellipsis", trailing: "chevron.right", action: .moreDevices)
                 PanelDivider()
             }
             if m.needsPermission {
-                actionRow(L("로컬 네트워크 권한 열기", "Open Local Network settings"), icon: "network", trailing: "arrow.up.right", action: .permission)
+                actionRow(L("Open Local Network settings"), icon: "network", trailing: "arrow.up.right", action: .permission)
             }
-            actionRow(L("휴대폰 추가", "Add phone"), icon: "plus", trailing: "arrow.up.right", action: .pair)
+            actionRow(L("Add phone"), icon: "plus", trailing: "arrow.up.right", action: .pair)
                 .disabled(working)
         }
         .padding(.horizontal, 6).padding(.top, 8)
@@ -154,7 +154,7 @@ struct PanelView: View {
             Button { m.act(.mirror) } label: {
                 HStack(spacing: 12) {
                     IconDisk(tint: tint, size: 24) { Image(systemName: m.mirroring ? "stop.fill" : "display") }
-                    Text(m.mirroring ? L("미러링 중지", "Stop casting") : L("화면 미러링", "Cast screen"))
+                    Text(m.mirroring ? L("Stop casting") : L("Cast screen"))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1)
                         .foregroundStyle(tint)
                 }
@@ -176,19 +176,19 @@ struct PanelView: View {
         case .hidden:
             EmptyView()
         case .measuring:
-            Text(L("지연 시간 측정 중…", "Measuring latency…"))
+            Text(L("Measuring latency…"))
         case .measured(let ms):
-            Text(L("지연 시간: {0} ms", "Latency: {0} ms", ms))
+            Text(L("Latency: {0} ms", ms))
         case .unavailable:
-            Text(L("지연 시간 —", "Latency —"))
-                .accessibilityLabel(Text(L("지연 시간 측정 불가", "Latency unavailable")))
+            Text(L("Latency —"))
+                .accessibilityLabel(Text(L("Latency unavailable")))
         }
     }
 
     private func deviceRow(_ phone: PhoneProfile) -> some View {
         let selected = phone.id == m.activeID
         let linked = selected && !m.paused && m.link == .connected
-        let settingsLabel = L("{0} 설정", "Settings for {0}", phone.name)
+        let settingsLabel = L("Settings for {0}", phone.name)
         return HStack(spacing: 0) {
             linkControl(phone, selected: selected, linked: linked)
 
@@ -228,19 +228,19 @@ struct PanelView: View {
         if inProgress {
             symbol = "" // The progress view takes the place of the glyph.
             tint = .secondary
-            label = m.link == .working && !m.status.isEmpty ? m.status : L("연결하는 중…", "Connecting…")
+            label = m.link == .working && !m.status.isEmpty ? m.status : L("Connecting…")
         } else if linked {
             symbol = "link"
             tint = .green
-            label = L("{0} 연결 끊기", "Disconnect from {0}", phone.name)
+            label = L("Disconnect from {0}", phone.name)
         } else if failed {
             symbol = "arrow.clockwise"
             tint = .orange
-            label = L("{0} 연결 다시 시도", "Retry connection to {0}", phone.name)
+            label = L("Retry connection to {0}", phone.name)
         } else {
             symbol = "bolt.slash"
             tint = .secondary
-            label = L("{0}에 연결", "Connect to {0}", phone.name)
+            label = L("Connect to {0}", phone.name)
         }
         return Button {
             m.act(.toggleLink(phone.id))
@@ -262,11 +262,11 @@ struct PanelView: View {
 
     private func connectionDetail(_ phone: PhoneProfile, linked: Bool) -> String {
         let activeTransport = linked ? (m.phone?.transport ?? phone.transport) : phone.transport
-        if activeTransport == .usb { return L("USB", "USB") }
+        if activeTransport == .usb { return L("USB") }
         let info = linked ? m.phone : nil
         let serial = info?.serial ?? ""
         let device = Device(serial: serial, state: "")
-        let method = L("무선", "Wireless")
+        let method = L("Wireless")
         let liveEndpoint = device.isWireless ? serial : nil
         let endpoint = [info?.addr, liveEndpoint, phone.address, phone.service]
             .compactMap { $0 }.first { !$0.isEmpty }
@@ -309,7 +309,7 @@ struct PanelPreview: View {
         VStack(alignment: .leading, spacing: 0) {
             PanelView(m: m)
             PanelDivider()
-            Text(L("설정", "Settings")).modifier(PreviewMenuItem())
+            Text(L("Settings")).modifier(PreviewMenuItem())
             HStack {
                 Text(PhoneLog.menuTitle)
                 Spacer()
@@ -318,7 +318,7 @@ struct PanelPreview: View {
                     .foregroundStyle(.secondary)
             }
             .modifier(PreviewMenuItem())
-            Text(L("종료", "Quit")).modifier(PreviewMenuItem())
+            Text(L("Quit")).modifier(PreviewMenuItem())
             PanelDivider()
             PanelFooter(m: m)
         }
@@ -359,7 +359,7 @@ final class MenuPanel: NSObject, NSMenuDelegate {
         addHostedItem(host)
         menu.addItem(.separator())
 
-        addActionItem(L("설정", "Settings"), action: #selector(selectSettings(_:)))
+        addActionItem(L("Settings"), action: #selector(selectSettings(_:)))
         let logs = NSMenuItem(title: PhoneLog.menuTitle, action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: logs.title)
         for log in PhoneLog.allCases {
@@ -370,8 +370,8 @@ final class MenuPanel: NSObject, NSMenuDelegate {
         }
         logs.submenu = submenu
         menu.addItem(logs)
-        addActionItem(L("종료", "Quit"), action: #selector(selectQuit(_:)))
-            .toolTip = L("종료 (adb 서버도 종료)", "Quit (stops adb server)")
+        addActionItem(L("Quit"), action: #selector(selectQuit(_:)))
+            .toolTip = L("Quit (stops adb server)")
         menu.addItem(.separator())
         addHostedItem(footer)
         sub = model.objectWillChange.sink { [weak self] _ in

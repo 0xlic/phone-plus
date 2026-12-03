@@ -72,26 +72,6 @@ struct PhoneProfilesTests {
         precondition(savedFields == ["package": systemApp.package, "name": systemApp.name])
         precondition(try! JSONDecoder().decode(ProjectionApp.self, from: savedSystemApp) ==
                      .init(package: systemApp.package, name: systemApp.name))
-        let launch = "paneo://launch?package=com.example.app"
-        precondition(AndroidAppLaunch.parse(URL(string: launch)!) == .init(package: app.package, profileID: nil))
-        let profileField = "&profile=" + backup.id.uuidString.lowercased()
-        let bound = launch + profileField
-        precondition(AndroidAppLaunch.parse(URL(string: bound)!) == .init(package: app.package, profileID: backup.id))
-        let oldLaunch = "phoneplus://launch?package=com.example.app"
-        for invalid in [launch + "&extra=1", launch + "&profile=no", bound + "&extra=1", bound + "#foo",
-                        bound + "&profile=" + primary.id.uuidString, oldLaunch, oldLaunch + profileField,
-                        "other://launch?package=com.example.app"] {
-            precondition(AndroidAppLaunch.parse(URL(string: invalid)!) == nil, invalid)
-        }
-        let screenLaunch = "paneo://mirror?profile="
-        let screenID = backup.id.uuidString.lowercased()
-        precondition(ProjectionLaunch.parse(URL(string: screenLaunch + screenID)!) == .screen(backup.id))
-        precondition(ProjectionLaunch.parse(URL(string: bound)!) == .app(.init(package: app.package, profileID: backup.id)))
-        precondition(ProjectionLaunch.parse(URL(string: launch)!) == .app(.init(package: app.package, profileID: nil)))
-        for invalid in [screenLaunch, screenLaunch + "no", screenLaunch + screenID + "&package=" + app.package,
-                        screenLaunch + screenID + "#fragment", screenLaunch + screenID + profileField] {
-            precondition(ProjectionLaunch.parse(URL(string: invalid)!) == nil, invalid)
-        }
         testUSBTransport()
         testSetupRoutes()
         testAndroidAppIcons()

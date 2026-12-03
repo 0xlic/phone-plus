@@ -25,8 +25,7 @@ enum AppInstall {
         var errorDescription: String? {
             switch self {
             case .legacyBundlePresent(let name):
-                return L("이전 버전을 종료하고 Finder에서 {0}을 휴지통으로 옮긴 다음 다시 시도하세요. 설정과 페어링은 유지됩니다.",
-                         "Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept.", name)
+                return L("Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept.", name)
             }
         }
     }
@@ -38,9 +37,9 @@ enum AppInstall {
     static func setLoginItem(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            log(L("로그인 항목 ", "Login item ") + (on ? L("등록", "registered") : L("해제", "unregistered")) + ": \(SMAppService.mainApp.status.rawValue)")
+            log(L("Login item ") + (on ? L("registered") : L("unregistered")) + ": \(SMAppService.mainApp.status.rawValue)")
         } catch {
-            log(L("로그인 항목 변경 실패: ", "Login item change failed: ") + "\(error)")
+            log(L("Login item change failed: ") + "\(error)")
         }
         if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
@@ -51,7 +50,7 @@ enum AppInstall {
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         let app = isInApplications ? Bundle.main.bundleURL : applicationsAppURL
         if FileManager.default.fileExists(atPath: app.path) { try? FileManager.default.trashItem(at: app, resultingItemURL: nil) }
-        log(L("제거 완료: 로그인 항목 해제, 설정 초기화, 휴지통으로 → ", "Uninstalled: login item removed, settings reset, moved to Trash → ") + app.path)
+        log(L("Uninstalled: login item removed, settings reset, moved to Trash → ") + app.path)
     }
 
     /// 응용 프로그램 폴더로 복사한 뒤 그쪽을 실행하고 지금 앱은 끝낸다
@@ -62,7 +61,7 @@ enum AppInstall {
         }
         if fm.fileExists(atPath: applicationsAppURL.path) { try fm.removeItem(at: applicationsAppURL) }
         try fm.copyItem(at: Bundle.main.bundleURL, to: applicationsAppURL)
-        log(L("응용 프로그램 폴더로 복사: ", "Copied to Applications: ") + applicationsAppURL.path)
+        log(L("Copied to Applications: ") + applicationsAppURL.path)
         // 지금 앱이 끝나야 새 앱이 adb 서버를 가질 수 있으므로, 잠시 뒤에 연다
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -75,7 +74,7 @@ enum AppInstall {
     static func installPlatformTools(done: @escaping (String?) -> Void) {
         let url = URL(string: "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip")!
         URLSession.shared.downloadTask(with: url) { tmp, _, err in
-            guard let tmp, err == nil else { done(L("다운로드 실패: ", "Download failed: ") + (err?.localizedDescription ?? "")); return }
+            guard let tmp, err == nil else { done(L("Download failed: ") + (err?.localizedDescription ?? "")); return }
             let zip = supportDir.appendingPathComponent("platform-tools.zip")
             try? FileManager.default.removeItem(at: zip)
             do { try FileManager.default.moveItem(at: tmp, to: zip) } catch { done("\(error)"); return }
@@ -83,8 +82,8 @@ enum AppInstall {
             let r = run("/usr/bin/ditto", ["-x", "-k", zip.path, supportDir.path], timeout: 60)
             try? FileManager.default.removeItem(at: zip)
             let ok = FileManager.default.isExecutableFile(atPath: platformToolsDir.appendingPathComponent("adb").path)
-            log((ok ? L("adb 설치 완료: ", "adb installed: ") : L("adb 설치 실패: ", "adb install failed: ")) + "\(platformToolsDir.path) \(r.out)")
-            done(ok ? nil : L("압축 풀기 실패: ", "Unzip failed: ") + r.out)
+            log((ok ? L("adb installed: ") : L("adb install failed: ")) + "\(platformToolsDir.path) \(r.out)")
+            done(ok ? nil : L("Unzip failed: ") + r.out)
         }.resume()
     }
 
@@ -104,7 +103,7 @@ enum AppInstall {
 
 final class PairModel: ObservableObject {
     enum Kind { case waiting, working, success, error }
-    @Published var status = L("adb 서버 준비 중…", "Preparing adb server…")
+    @Published var status = L("Preparing adb server…")
     @Published var kind = Kind.working
     @Published var codeMode = false
     @Published var addr = ""
@@ -152,7 +151,7 @@ final class PairModel: ObservableObject {
                 if let autoMatch {
                     self.usbTimer?.invalidate()
                     self.usbTimer = nil
-                    self.set(L("연결됐어요", "Connected"), .success)
+                    self.set(L("Connected"), .success)
                     self.onPaired(autoMatch, nil)
                     return
                 }
@@ -171,22 +170,22 @@ final class PairModel: ObservableObject {
             if selectedUSBSerial != fallback { selectedUSBSerial = fallback }
         }
         if selectedUSBSerial != nil {
-            set(L("USB 휴대폰을 찾았어요. 연결을 눌러 계속하세요.", "USB phone detected. Click Connect to continue."), .waiting)
+            set(L("USB phone detected. Click Connect to continue."), .waiting)
         } else if !phones.isEmpty {
-            set(L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect."), .waiting)
+            set(L("Choose a phone to connect."), .waiting)
         } else if devices.contains(where: { $0.state == "unauthorized" }) {
-            set(L("계속하려면 휴대폰에서 USB 디버깅을 허용하세요.", "Allow USB debugging on your phone to continue."), .waiting)
+            set(L("Allow USB debugging on your phone to continue."), .waiting)
         } else if !devices.isEmpty {
-            set(L("USB 디버깅을 사용할 수 없어요. 케이블과 휴대폰의 개발자 옵션을 확인하세요.", "USB debugging unavailable. Check the cable and the phone’s Developer options."), .error)
+            set(L("USB debugging unavailable. Check the cable and the phone’s Developer options."), .error)
         } else {
-            set(L("USB 휴대폰을 기다리는 중…", "Waiting for a USB phone…"), .waiting)
+            set(L("Waiting for a USB phone…"), .waiting)
         }
     }
 
     func connectUSB() {
         guard let token = activeSession, let serial = selectedUSBSerial, !isPairing, kind != .success else { return }
         isPairing = true
-        set(L("연결하는 중…", "Connecting…"), .working)
+        set(L("Connecting…"), .working)
         Self.worker.async {
             guard self.activeSession == token else { return }
             let devices = self.reviver.usbDevices()
@@ -199,7 +198,7 @@ final class PairModel: ObservableObject {
                 }
                 self.usbTimer?.invalidate()
                 self.usbTimer = nil
-                self.set(L("연결됐어요", "Connected"), .success)
+                self.set(L("Connected"), .success)
                 self.onPaired(device, nil)
             }
         }
@@ -223,7 +222,7 @@ final class PairModel: ObservableObject {
         usbPhones = []
         selectedUSBSerial = nil
         lastTried = nil
-        set(L("adb 서버 준비 중…", "Preparing adb server…"), .working)
+        set(L("Preparing adb server…"), .working)
         Self.worker.async {
             guard self.activeSession == token else { return }
             let ready = self.reviver.ensureServer(for: usb ? .usb : .wireless)
@@ -232,7 +231,7 @@ final class PairModel: ObservableObject {
                 self.isPairing = false
                 self.serverReady = ready
                 guard ready else {
-                    self.set(L("adb를 찾을 수 없어요. 설정에서 adb를 설치해 주세요.", "adb not found. Install it from Settings."), .error)
+                    self.set(L("adb not found. Install it from Settings."), .error)
                     return
                 }
                 if usb {
@@ -241,7 +240,7 @@ final class PairModel: ObservableObject {
                     self.pollUSB(token)
                     return
                 }
-                self.set(L("휴대폰을 기다리는 중… QR을 찍으면 자동으로 연결돼요", "Waiting for your phone… it connects as soon as you scan the QR"), .waiting)
+                self.set(L("Waiting for your phone… it connects as soon as you scan the QR"), .waiting)
                 self.qrDeadline = Date().addingTimeInterval(300)
                 self.qrTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.pollQR(token) }
                 self.pollQR(token)
@@ -272,7 +271,7 @@ final class PairModel: ObservableObject {
         guard Date() < qrDeadline else {
             qrTimer?.invalidate()
             qrTimer = nil
-            set(L("시간이 지났어요. 창을 닫고 다시 열어 주세요.", "Timed out. Close this window and open it again."), .error)
+            set(L("Timed out. Close this window and open it again."), .error)
             return
         }
         checkingQR = true
@@ -295,7 +294,7 @@ final class PairModel: ObservableObject {
                 self.checkingQR = false
                 guard !self.codeMode, !self.isPairing, self.kind != .success, let addr else { return }
                 guard canReach else {
-                    self.set(L("휴대폰 주소를 다시 찾는 중… (Wi‑Fi가 바뀌었을 수 있어요)", "Looking for the phone again… (its Wi‑Fi may have changed)"), .working)
+                    self.set(L("Looking for the phone again… (its Wi‑Fi may have changed)"), .working)
                     return
                 }
                 self.lastTried = addr
@@ -307,31 +306,31 @@ final class PairModel: ObservableObject {
     func pairWithCode() {
         guard let token = activeSession, serverReady, !isPairing, kind != .success else { return }
         let a = addr.trimmingCharacters(in: .whitespacesAndNewlines), c = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !a.isEmpty, !c.isEmpty else { set(L("IP 주소:포트와 코드를 입력해 주세요.", "Enter the IP address:port and the code."), .error); return }
+        guard !a.isEmpty, !c.isEmpty else { set(L("Enter the IP address:port and the code."), .error); return }
         pair(a, c, token: token)
     }
 
     private func pair(_ addr: String, _ secret: String, token: UUID) {
         isPairing = true
-        set(L("페어링 중… ", "Pairing… ") + addr, .working)
+        set(L("Pairing… ") + addr, .working)
         Self.worker.async {
             guard self.activeSession == token else { return }
             let result: (code: Int32, out: String)? = self.reviver.adbCommand(["pair", addr, secret], timeout: 30)
             let out = result?.out ?? ""
-            log(L("페어링 ", "Pairing ") + "\(addr): \(out)")
+            log(L("Pairing ") + "\(addr): \(out)")
             guard self.activeSession == token else { return }
             guard result?.code == 0, let success = out.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("Successfully paired to ") }) else {
                 DispatchQueue.main.async {
                     guard self.activeSession == token else { return }
                     self.isPairing = false
-                    self.set(L("페어링 실패: ", "Pairing failed: ") + out, .error)
+                    self.set(L("Pairing failed: ") + out, .error)
                 }
                 return
             }
             let service = Self.serviceGUID(from: success)
             DispatchQueue.main.async {
                 guard self.activeSession == token else { return }
-                self.set(L("페어링 완료! 연결하는 중…", "Paired! Connecting…"), .working)
+                self.set(L("Paired! Connecting…"), .working)
             }
             guard self.activeSession == token else { return }
             let device = self.reviver.connectPaired(service: service, pairingAddress: addr)
@@ -339,12 +338,12 @@ final class PairModel: ObservableObject {
                 guard self.activeSession == token else { return }
                 self.isPairing = false
                 guard let device else {
-                    self.set(L("페어링은 됐지만 해당 휴대폰에 연결하지 못했어요. 무선 디버깅을 켜 둔 채 다시 페어링해 주세요.", "Paired, but couldn't connect to that phone. Keep Wireless debugging enabled and try pairing again."), .error)
+                    self.set(L("Paired, but couldn't connect to that phone. Keep Wireless debugging enabled and try pairing again."), .error)
                     return
                 }
                 self.qrTimer?.invalidate()
                 self.qrTimer = nil
-                self.set(L("연결됐어요", "Connected"), .success)
+                self.set(L("Connected"), .success)
                 self.onPaired(device, service)
             }
         }
@@ -446,7 +445,7 @@ final class SetupModel: ObservableObject {
     func stepLabel(_ step: Step) -> String {
         let actionSteps = visibleSteps.filter { $0 != .done }
         let index = actionSteps.firstIndex(of: step) ?? 0
-        return L("{0} / {1}단계", "Step {0} of {1}", index + 1, actionSteps.count)
+        return L("Step {0} of {1}", index + 1, actionSteps.count)
     }
 
     func next() {
@@ -502,17 +501,17 @@ final class SetupModel: ObservableObject {
     func installAdb() {
         if useStudio {
             let viaBrew = AppInstall.installAndroidStudio()
-            message = viaBrew ? L("터미널에서 Android Studio를 설치하고 있어요. 끝나면 Android Studio를 한 번 실행해 설정을 마친 뒤 '다시 확인'을 눌러 주세요.", "Installing Android Studio in Terminal. When done, open Android Studio once to finish setup, then press 'Check again'.")
-                              : L("다운로드 페이지를 열었어요. 설치하고 Android Studio를 한 번 실행한 뒤 '다시 확인'을 눌러 주세요.", "Opened the download page. Install it, open Android Studio once, then press 'Check again'.")
+            message = viaBrew ? L("Installing Android Studio in Terminal. When done, open Android Studio once to finish setup, then press 'Check again'.")
+                              : L("Opened the download page. Install it, open Android Studio once, then press 'Check again'.")
             return
         }
         busy = true
-        message = L("adb를 받는 중이에요…", "Downloading adb…")
+        message = L("Downloading adb…")
         AppInstall.installPlatformTools { err in
             DispatchQueue.main.async {
                 guard !self.closed else { return }
                 self.busy = false
-                if let err { self.message = L("설치하지 못했어요: ", "Couldn't install: ") + err; return }
+                if let err { self.message = L("Couldn't install: ") + err; return }
                 self.message = nil
                 self.recheck()
             }
@@ -521,7 +520,7 @@ final class SetupModel: ObservableObject {
 
     func recheck() {
         reviver.refreshAdb()
-        if reviver.adb != nil { onAdbReady(); next() } else { message = L("아직 adb를 찾지 못했어요.", "adb still not found.") }
+        if reviver.adb != nil { onAdbReady(); next() } else { message = L("adb still not found.") }
     }
 
     // ② 설치 — '미러링도 설치'가 켜져 있고 scrcpy가 없으면 먼저 Homebrew로 받고, 그다음 앱 설치를 이어 간다
@@ -529,12 +528,12 @@ final class SetupModel: ObservableObject {
         UserDefaults.standard.set(wantLogin, forKey: "wantLogin")
         if wantMirror && !ScreenMirror.isInstalled {
             busy = true
-            message = L("scrcpy를 설치하는 중이에요… (Homebrew, 1~5분)", "Installing scrcpy… (Homebrew, 1–5 min)")
+            message = L("Installing scrcpy… (Homebrew, 1–5 min)")
             ScreenMirror.installWithBrew { err in
                 DispatchQueue.main.async {
                     guard !self.closed else { return }
                     self.busy = false
-                    if let err { self.message = L("scrcpy를 설치하지 못했어요 (앱은 계속 설치할 수 있어요): ", "Couldn't install scrcpy (you can still continue): ") + err; return }
+                    if let err { self.message = L("Couldn't install scrcpy (you can still continue): ") + err; return }
                     self.message = nil
                     UserDefaults.standard.set(false, forKey: "mirrorDeclined")
                     self.installApp()
@@ -552,7 +551,7 @@ final class SetupModel: ObservableObject {
             next()
             return
         }
-        do { try AppInstall.moveToApplicationsAndRelaunch() } catch { message = L("옮기지 못했어요: ", "Couldn't move the app: ") + error.localizedDescription }
+        do { try AppInstall.moveToApplicationsAndRelaunch() } catch { message = L("Couldn't move the app: ") + error.localizedDescription }
     }
 }
 
@@ -696,9 +695,9 @@ private struct WizardBack: View {
 
     var body: some View {
         if m.canGoBack {
-            WizardAction(title: L("이전", "Back"), disabled: disabled) { m.back() }
+            WizardAction(title: L("Back"), disabled: disabled) { m.back() }
         } else if cancelIfFirst {
-            WizardAction(title: L("취소", "Cancel"), shortcut: .cancelAction) { m.close() }
+            WizardAction(title: L("Cancel"), shortcut: .cancelAction) { m.close() }
         }
     }
 }
@@ -723,17 +722,17 @@ private struct AdbStep: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        WizardPage(header: StepHeader(title: L("adb를 준비할게요", "Let's get adb"),
-                                      desc: L("이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요.", "adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended."),
+        WizardPage(header: StepHeader(title: L("Let's get adb"),
+                                      desc: L("adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended."),
                                       symbol: "terminal")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
-                    Picker(L("adb 준비", "Get adb"), selection: $m.useStudio) {
-                        option(L("adb만 설치", "Install adb only"),
-                               L("Google 공식 platform-tools · 약 15MB · 1분 이내", "Google's official platform-tools · ~15 MB · under a minute"),
-                               badge: L("추천", "Recommended")).tag(false)
-                        option(L("Android Studio 설치", "Install Android Studio"),
-                               L("앱 개발도 한다면 · 1GB 이상 · 설치 후 한 번 실행해야 adb가 생겨요", "If you also build apps · 1 GB+ · open it once after install to get adb")).tag(true)
+                    Picker(L("Get adb"), selection: $m.useStudio) {
+                        option(L("Install adb only"),
+                               L("Google's official platform-tools · ~15 MB · under a minute"),
+                               badge: L("Recommended")).tag(false)
+                        option(L("Install Android Studio"),
+                               L("If you also build apps · 1 GB+ · open it once after install to get adb")).tag(true)
                     }
                     .labelsHidden()
                     .pickerStyle(.radioGroup)
@@ -744,8 +743,8 @@ private struct AdbStep: View {
         } actions: {
             WizardBack(m: m)
             Spacer()
-            WizardAction(title: L("이미 설치했어요 · 다시 확인", "Already installed · Check again")) { m.recheck() }
-            WizardAction(title: m.useStudio ? L("Android Studio 설치", "Install Android Studio") : L("설치하고 계속", "Install & continue"),
+            WizardAction(title: L("Already installed · Check again")) { m.recheck() }
+            WizardAction(title: m.useStudio ? L("Install Android Studio") : L("Install & continue"),
                          prominent: true, disabled: m.busy, shortcut: .defaultAction) { m.installAdb() }
         }
     }
@@ -770,22 +769,22 @@ private struct InstallStep: View {
     private var installed: Bool { AppInstall.isInApplications }
 
     var body: some View {
-        WizardPage(header: StepHeader(title: installed ? L("설치되어 있어요", "Installed") : L("앱을 설치할게요", "Install the app"),
-                                      desc: installed ? L("자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요.", "Change launch at login, or add screen mirroring (scrcpy).")
-                                                      : L("설치 후 메뉴 막대에서 휴대폰에 다시 연결할 수 있어요.", "The app stays in the menu bar, ready to reconnect your phone."),
+        WizardPage(header: StepHeader(title: installed ? L("Installed") : L("Install the app"),
+                                      desc: installed ? L("Change launch at login, or add screen mirroring (scrcpy).")
+                                                      : L("The app stays in the menu bar, ready to reconnect your phone."),
                                       symbol: "folder")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
                     VStack(alignment: .leading, spacing: 0) {
-                        installLabel(L("설치 위치", "Location"), installed ? L("응용 프로그램 폴더 · 이미 설치됨", "Applications folder · already installed") : L("응용 프로그램 폴더 (지금: ", "Applications folder (now in: ") + Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent + ")")
+                        installLabel(L("Location"), installed ? L("Applications folder · already installed") : L("Applications folder (now in: ") + Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent + ")")
                             .padding(.vertical, 9)
                         Divider()
-                        installToggle(L("로그인할 때 자동 실행", "Launch at login"), detail: L("Mac을 켜면 알아서 휴대폰을 붙여요", "Connects your phone automatically when you log in"), value: $m.wantLogin)
+                        installToggle(L("Launch at login"), detail: L("Connects your phone automatically when you log in"), value: $m.wantLogin)
                         Divider()
-                        installToggle(L("화면 미러링(scrcpy)도 설치", "Also install screen mirroring (scrcpy)"),
-                                      detail: m.hasScrcpy ? L("이미 설치됨 · 메뉴 막대 패널에서 '화면 미러링' 선택", "Already installed · Choose 'Cast screen' in the menu bar panel")
-                                          : m.hasBrew ? L("휴대폰 화면을 Mac에 띄우고 조작 · Homebrew로 설치 · 1~5분", "See and control your phone on the Mac · via Homebrew · 1–5 min")
-                                              : L("Homebrew(brew.sh)가 필요해요 · 설치 후 설정에서 켤 수 있어요", "Needs Homebrew (brew.sh) · turn on later in Settings"),
+                        installToggle(L("Also install screen mirroring (scrcpy)"),
+                                      detail: m.hasScrcpy ? L("Already installed · Choose 'Cast screen' in the menu bar panel")
+                                          : m.hasBrew ? L("See and control your phone on the Mac · via Homebrew · 1–5 min")
+                                              : L("Needs Homebrew (brew.sh) · turn on later in Settings"),
                                       value: $m.wantMirror, disabled: m.hasScrcpy || !m.hasBrew)
                     }
                     .padding(.horizontal, 12)
@@ -795,7 +794,7 @@ private struct InstallStep: View {
         } actions: {
             WizardBack(m: m, disabled: m.busy)
             Spacer()
-            WizardAction(title: installed && !(m.wantMirror && !m.hasScrcpy) ? L("계속", "Continue") : L("설치하고 계속", "Install & continue"),
+            WizardAction(title: installed && !(m.wantMirror && !m.hasScrcpy) ? L("Continue") : L("Install & continue"),
                          prominent: true, disabled: m.busy, shortcut: .defaultAction) { m.install() }
         }
     }
@@ -823,18 +822,18 @@ private struct ConnectionMethodStep: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        WizardPage(header: StepHeader(title: L("휴대폰 연결 방식을 선택하세요", "Choose how to connect your phone"))) {
+        WizardPage(header: StepHeader(title: L("Choose how to connect your phone"))) {
             HStack(alignment: .top, spacing: 16) {
-                methodCard(.wireless, title: L("Wi-Fi", "Wi-Fi"), symbol: "wifi",
-                           detail: L("같은 Wi-Fi에서 QR 코드 또는 페어링 코드로 연결하세요.", "Pair using a QR code or pairing code on the same Wi-Fi."))
-                methodCard(.usb, title: L("USB", "USB"), symbol: "cable.connector",
-                           detail: L("USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요.", "Connect with a USB data cable. No Wi-Fi needed."))
+                methodCard(.wireless, title: L("Wi-Fi"), symbol: "wifi",
+                           detail: L("Pair using a QR code or pairing code on the same Wi-Fi."))
+                methodCard(.usb, title: L("USB"), symbol: "cable.connector",
+                           detail: L("Connect with a USB data cable. No Wi-Fi needed."))
             }
             .padding(.top, 22)
         } actions: {
             WizardBack(m: m)
             Spacer()
-            WizardAction(title: L("계속", "Continue"), prominent: true, shortcut: .defaultAction) { m.next() }
+            WizardAction(title: L("Continue"), prominent: true, shortcut: .defaultAction) { m.next() }
         }
     }
 
@@ -894,26 +893,26 @@ private struct USBStep: View {
     @ObservedObject var pair: PairModel
 
     var body: some View {
-        let headerTitle = m.usbUpgradePhone.map { L("{0}을(를) USB로 연결하세요", "Switch {0} to USB", $0.name) }
-            ?? L("USB로 휴대폰을 연결하세요", "Connect your phone via USB")
+        let headerTitle = m.usbUpgradePhone.map { L("Switch {0} to USB", $0.name) }
+            ?? L("Connect your phone via USB")
         let headerDesc = m.usbUpgradePhone != nil
-            ? L("USB 디버깅을 허용하면 자동으로 더 안정적인 USB 연결로 전환해요.", "Once USB debugging is allowed, Paneo switches to USB automatically.")
+            ? L("Once USB debugging is allowed, Paneo switches to USB automatically.")
             : nil
         WizardPage(header: StepHeader(title: headerTitle, desc: headerDesc, symbol: "cable.connector")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
                     VStack(alignment: .leading, spacing: 10) {
-                        numbered(1, L("USB 데이터 케이블로 휴대폰을 이 Mac에 연결하세요.", "Plug your phone into this Mac with a USB data cable."))
-                        numbered(2, L("휴대폰의 설정 › 개발자 옵션에서 USB 디버깅을 켜세요.", "On the phone, enable USB debugging in Settings › Developer options."))
-                        numbered(3, L("휴대폰을 잠금 해제하고, 메시지가 표시되면 USB 디버깅을 허용하세요.", "Unlock the phone and allow USB debugging when asked."))
+                        numbered(1, L("Plug your phone into this Mac with a USB data cable."))
+                        numbered(2, L("On the phone, enable USB debugging in Settings › Developer options."))
+                        numbered(3, L("Unlock the phone and allow USB debugging when asked."))
                     }
                     .padding(12)
                 }
                 if !pair.usbPhones.isEmpty {
                     settingsCard {
-                        Picker(L("USB 기기", "USB device"), selection: $pair.selectedUSBSerial) {
+                        Picker(L("USB device"), selection: $pair.selectedUSBSerial) {
                             if pair.selectedUSBSerial == nil {
-                                Text(L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect.")).tag(String?.none)
+                                Text(L("Choose a phone to connect.")).tag(String?.none)
                             }
                             ForEach(pair.usbPhones, id: \.serial) { phone in
                                 Text(phone.model.map { "\($0) · \(phone.serial)" } ?? phone.serial).tag(Optional(phone.serial))
@@ -931,15 +930,15 @@ private struct USBStep: View {
                             .foregroundStyle(pair.kind == .error ? Color.orange : Color.accentColor)
                             .accessibilityHidden(true)
                     }
-                    Text(m.isPreview ? L("USB 휴대폰을 기다리는 중…", "Waiting for a USB phone…") : pair.status)
+                    Text(m.isPreview ? L("Waiting for a USB phone…") : pair.status)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         } actions: {
             WizardBack(m: m, disabled: pair.isPairing, cancelIfFirst: false)
             Spacer()
-            WizardAction(title: L("취소", "Cancel"), shortcut: .cancelAction) { m.close() }
-            WizardAction(title: L("연결", "Connect"), prominent: true,
+            WizardAction(title: L("Cancel"), shortcut: .cancelAction) { m.close() }
+            WizardAction(title: L("Connect"), prominent: true,
                          disabled: pair.selectedUSBSerial == nil || pair.isPairing, shortcut: .defaultAction) { pair.connectUSB() }
         }
         .onAppear { if !m.isPreview { pair.start(usb: true) } }
@@ -959,8 +958,8 @@ private struct NetworkStep: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        WizardPage(header: StepHeader(title: L("로컬 네트워크를 허용해 주세요", "Allow Local Network access"),
-                                      desc: L("같은 Wi‑Fi에 있는 휴대폰을 찾고 다시 붙이려면 macOS의 로컬 네트워크 권한이 필요해요.", "macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it."),
+        WizardPage(header: StepHeader(title: L("Allow Local Network access"),
+                                      desc: L("macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it."),
                                       symbol: "wifi")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
@@ -969,38 +968,38 @@ private struct NetworkStep: View {
                         case .allowed:
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
                                 .accessibilityHidden(true)
-                            Text(L("허용되어 있어요", "Allowed")).font(.headline)
+                            Text(L("Allowed")).font(.headline)
                         case .denied:
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(L("아직 허용되지 않았어요", "Not allowed yet")).font(.headline)
-                                Text(L("macOS가 묻는 창이 떴다면 '허용'을 눌러 주세요. 창이 없었다면 전에 '허용 안 함'을 누른 거예요 — 시스템 설정에서 켜 주세요.", "If macOS asks, click 'Allow'. If nothing appeared, it was denied before — turn it on in System Settings."))
+                                Text(L("Not allowed yet")).font(.headline)
+                                Text(L("If macOS asks, click 'Allow'. If nothing appeared, it was denied before — turn it on in System Settings."))
                                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                         case .unknown:
                             ProgressView().controlSize(.small)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(L("확인하는 중…", "Checking…")).font(.headline)
-                                Text(L("macOS가 묻는 창이 뜨면 '허용'을 눌러 주세요.", "If macOS asks, click 'Allow'."))
+                                Text(L("Checking…")).font(.headline)
+                                Text(L("If macOS asks, click 'Allow'."))
                                     .font(.callout).foregroundStyle(.secondary)
                             }
                         }
                     }
                     .padding(12)
                 }
-                Label(L("휴대폰과 주고받는 것은 adb 연결뿐이고, 같은 Wi‑Fi 밖으로는 나가지 않아요.", "Only the adb connection to your phone uses it, and it stays on your Wi‑Fi."), systemImage: "info.circle")
+                Label(L("Only the adb connection to your phone uses it, and it stays on your Wi‑Fi."), systemImage: "info.circle")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
             WizardBack(m: m)
             Spacer()
             if m.network != .allowed {
-                WizardAction(title: L("나중에 하기", "Later")) { m.next() }
-                WizardAction(title: L("시스템 설정에서 켜기", "Turn on in System Settings"),
+                WizardAction(title: L("Later")) { m.next() }
+                WizardAction(title: L("Turn on in System Settings"),
                              prominent: true, shortcut: .defaultAction) { m.openNetworkHelp() }
             } else {
-                WizardAction(title: L("계속", "Continue"), prominent: true, shortcut: .defaultAction) { m.next() }
+                WizardAction(title: L("Continue"), prominent: true, shortcut: .defaultAction) { m.next() }
             }
         }
         .onAppear { if !m.isPreview { m.watchNetwork() } }
@@ -1014,9 +1013,9 @@ private struct PairContent: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Picker(L("휴대폰 페어링", "Pair phone"), selection: $pair.codeMode) {
-                Text(L("QR로 하기", "Use QR code")).tag(false)
-                Text(L("페어링 코드로 하기", "Use pairing code")).tag(true)
+            Picker(L("Pair phone"), selection: $pair.codeMode) {
+                Text(L("Use QR code")).tag(false)
+                Text(L("Use pairing code")).tag(true)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
@@ -1042,7 +1041,7 @@ private struct PairContent: View {
                     }
                     .accessibilityHidden(true)
                     Text(pair.codeMode && pair.kind == .waiting
-                         ? L("IP 주소:포트와 코드를 입력해 주세요.", "Enter the IP address:port and the code.")
+                         ? L("Enter the IP address:port and the code.")
                          : pair.status)
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1059,13 +1058,13 @@ private struct PairContent: View {
         Image(nsImage: pair.qr).interpolation(.none).resizable().frame(width: 148, height: 148)
             .padding(20)
             .background(.white, in: RoundedRectangle(cornerRadius: 12))
-            .accessibilityLabel(L("휴대폰으로 QR을 찍어 주세요", "Scan the QR with your phone"))
+            .accessibilityLabel(L("Scan the QR with your phone"))
     }
 
     private var codeFields: some View {
         VStack(alignment: .leading, spacing: 12) {
-            codeField(L("IP 주소:포트", "IP address:port"), example: "192.168.1.10:37123", value: $pair.addr)
-            codeField(L("6자리 코드", "6-digit code"), example: "123456", value: $pair.code)
+            codeField(L("IP address:port"), example: "192.168.1.10:37123", value: $pair.addr)
+            codeField(L("6-digit code"), example: "123456", value: $pair.code)
         }
         .frame(width: 188, height: 188)
     }
@@ -1081,20 +1080,19 @@ private struct PairContent: View {
 
     private var instructions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            numbered(1) { boldText(L("휴대폰과 이 Mac을 **같은 Wi‑Fi**에 연결", "Connect your phone and this Mac to the **same Wi‑Fi**")) }
+            numbered(1) { boldText(L("Connect your phone and this Mac to the **same Wi‑Fi**")) }
             numbered(2) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L("휴대폰에서 무선 디버깅 열기", "On the phone, open Wireless debugging"))
-                    Text(L("설정 › 개발자 옵션 › 무선 디버깅", "Settings › Developer options › Wireless debugging"))
+                    Text(L("On the phone, open Wireless debugging"))
+                    Text(L("Settings › Developer options › Wireless debugging"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             numbered(3) {
                 if pair.codeMode {
-                    boldText(L("**페어링 코드로 기기 페어링**을 누른 뒤 표시되는 주소와 코드를 입력하세요.",
-                               "Tap **Pair device with pairing code**, then enter the address and code shown."))
+                    boldText(L("Tap **Pair device with pairing code**, then enter the address and code shown."))
                 } else {
-                    boldText(L("**QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기", "Tap **Pair device with QR code** and scan this QR"))
+                    boldText(L("Tap **Pair device with QR code** and scan this QR"))
                 }
             }
         }
@@ -1121,15 +1119,15 @@ private struct PairStep: View {
     @ObservedObject var pair: PairModel
 
     var body: some View {
-        WizardPage(header: StepHeader(title: L("휴대폰 페어링", "Pair phone"))) {
+        WizardPage(header: StepHeader(title: L("Pair phone"))) {
             PairContent(pair: pair, autoStart: !m.isPreview)
         } actions: {
             WizardBack(m: m, disabled: pair.isPairing, cancelIfFirst: false)
             Spacer()
             if m.requirePair {
-                WizardAction(title: L("취소", "Cancel"), shortcut: .cancelAction) { m.close() }
+                WizardAction(title: L("Cancel"), shortcut: .cancelAction) { m.close() }
             } else {
-                WizardAction(title: L("이미 페어링했어요 · 건너뛰기", "Already paired · Skip")) { m.next() }
+                WizardAction(title: L("Already paired · Skip")) { m.next() }
             }
             if pair.codeMode { PairCodeAction(pair: pair) }
         }
@@ -1140,7 +1138,7 @@ private struct PairCodeAction: View {
     @ObservedObject var pair: PairModel
 
     var body: some View {
-        WizardAction(title: L("페어링", "Pair"), prominent: true,
+        WizardAction(title: L("Pair"), prominent: true,
                      disabled: pair.isPairing || pair.kind == .success, shortcut: .defaultAction) { pair.pairWithCode() }
     }
 }
@@ -1152,15 +1150,15 @@ private struct DoneStep: View {
 
     private var description: String {
         if usb {
-            return connected ? L("이 휴대폰은 USB로 연결되어 있어요.", "This phone is connected over USB.")
-                             : L("USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요.", "Connect with a USB data cable. No Wi-Fi needed.")
+            return connected ? L("This phone is connected over USB.")
+                             : L("Connect with a USB data cable. No Wi-Fi needed.")
         }
-        return connected ? L("이제 무선 연결이 끊기면 원인을 찾아 다시 붙여요.", "From now on, when wireless debugging drops it finds the cause and reconnects.")
-                         : L("휴대폰에서 무선 디버깅을 켜면 알아서 연결해요.", "Turn on Wireless debugging on your phone and it connects automatically.")
+        return connected ? L("From now on, when wireless debugging drops it finds the cause and reconnects.")
+                         : L("Turn on Wireless debugging on your phone and it connects automatically.")
     }
 
     var body: some View {
-        WizardPage(header: StepHeader(title: connected ? L("연결됐어요", "Connected") : L("준비됐어요", "All set"),
+        WizardPage(header: StepHeader(title: connected ? L("Connected") : L("All set"),
                                       desc: description,
                                       symbol: connected ? "checkmark" : (usb ? "cable.connector" : "wifi"), iconColor: connected ? .green : .accentColor)) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1169,27 +1167,27 @@ private struct DoneStep: View {
                         Image(systemName: "iphone").font(.system(size: 18)).frame(width: 20)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(m.device?.model ?? L("휴대폰", "Phone")).font(.body.weight(.medium))
-                            Text(connected ? (usb ? L("USB", "USB") : L("무선", "Wireless")) + (m.shownIP.map { " · " + $0 } ?? "") : L("아직 연결 안 됨", "Not connected yet"))
+                            Text(m.device?.model ?? L("Phone")).font(.body.weight(.medium))
+                            Text(connected ? (usb ? L("USB") : L("Wireless")) + (m.shownIP.map { " · " + $0 } ?? "") : L("Not connected yet"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Circle().fill(connected ? Color.green : .secondary).frame(width: 6, height: 6)
                             .accessibilityHidden(true)
-                        Text(connected ? L("연결됨", "Connected") : L("끊김", "Disconnected"))
+                        Text(connected ? L("Connected") : L("Disconnected"))
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     .padding(12)
                 }
-                Label((usb ? L("연결이 끊기면 USB 케이블을 다시 꽂으세요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요.", "If it disconnects, plug the USB cable back in. A gray plus means connected, red means disconnected.")
-                           : L("끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요.", "If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected."))
-                      + (ScreenMirror.isInstalled ? L(" 메뉴 막대 패널에서 '화면 미러링'을 누르면 휴대폰 화면을 띄울 수 있어요.", " Click 'Cast screen' in the menu bar panel to show your phone's screen.") : ""),
+                Label((usb ? L("If it disconnects, plug the USB cable back in. A gray plus means connected, red means disconnected.")
+                           : L("If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected."))
+                      + (ScreenMirror.isInstalled ? L(" Click 'Cast screen' in the menu bar panel to show your phone's screen.") : ""),
                       systemImage: "info.circle")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
             Spacer()
-            WizardAction(title: L("완료", "Done"), prominent: true, shortcut: .defaultAction) { m.close() }
+            WizardAction(title: L("Done"), prominent: true, shortcut: .defaultAction) { m.close() }
         }
     }
 }
@@ -1201,15 +1199,15 @@ private struct PairWindowView: View {
     let close: () -> Void
 
     var body: some View {
-        WizardPage(header: StepHeader(eyebrow: L("휴대폰 페어링 · 이 Mac에서 처음 한 번", "Pair phone · once per Mac"),
-                                      title: L("휴대폰 페어링", "Pair phone"))) {
+        WizardPage(header: StepHeader(eyebrow: L("Pair phone · once per Mac"),
+                                      title: L("Pair phone"))) {
             PairContent(pair: pair, autoStart: autoStart)
         } actions: {
             Spacer()
             if pair.kind == .success {
-                WizardAction(title: L("완료", "Done"), prominent: true, shortcut: .defaultAction, action: close)
+                WizardAction(title: L("Done"), prominent: true, shortcut: .defaultAction, action: close)
             } else {
-                WizardAction(title: L("닫기", "Close"), shortcut: .cancelAction, action: close)
+                WizardAction(title: L("Close"), shortcut: .cancelAction, action: close)
                 if pair.codeMode { PairCodeAction(pair: pair) }
             }
         }
@@ -1247,7 +1245,7 @@ private struct WizardWindowProgress: View {
     @ObservedObject var m: SetupModel
 
     var body: some View {
-        Text(m.step == .done ? L("완료", "Done") : m.stepLabel(m.step))
+        Text(m.step == .done ? L("Done") : m.stepLabel(m.step))
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
             .frame(width: 140, alignment: .trailing)
@@ -1265,11 +1263,11 @@ func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, requireP
     m.onPaired = onPaired
     let title: String
     if usbUpgradePhone != nil {
-        title = L("USB로 전환 — ", "Switch to USB — ") + appName
+        title = L("Switch to USB — ") + appName
     } else if lockTransport {
-        title = L("연결 마법사 — ", "Connection Wizard — ") + appName
+        title = L("Connection Wizard — ") + appName
     } else {
-        title = L("기기 추가", "Add Device")
+        title = L("Add Device")
     }
     let w = hostWindow(SetupView(m: m), title: title) { m.cancel(whenIdle: onClose) }
     let progress = NSTitlebarAccessoryViewController()
@@ -1285,7 +1283,7 @@ func makeSetupWindow(reviver: Reviver, startAt: SetupModel.Step? = nil, requireP
 func makePairWindow(reviver: Reviver, onClose: @escaping () -> Void) -> NSWindow {
     let pair = PairModel(reviver: reviver)
     weak var window: NSWindow?
-    let w = hostWindow(PairWindowView(pair: pair, close: { window?.close() }), title: L("휴대폰 페어링 — ", "Pair phone — ") + appName) { pair.stop(whenIdle: onClose) }
+    let w = hostWindow(PairWindowView(pair: pair, close: { window?.close() }), title: L("Pair phone — ") + appName) { pair.stop(whenIdle: onClose) }
     window = w
     return w
 }
@@ -1327,7 +1325,7 @@ func saveSnapshots(to dir: URL) {
     let darkPair = SetupModel(reviver: r, preview: .pair, requirePair: true)
     darkPair.skipped = [.adb, .install]
     darkPair.pair.kind = .waiting
-    darkPair.pair.status = L("휴대폰을 기다리는 중… QR을 찍으면 자동으로 연결돼요", "Waiting for your phone… it connects as soon as you scan the QR")
+    darkPair.pair.status = L("Waiting for your phone… it connects as soon as you scan the QR")
     saveWizard(darkPair, "setup-4-dark.png", dark: true)
     darkPair.pair.codeMode = true
     saveWizard(darkPair, "setup-4-code-dark.png", dark: true)
@@ -1370,7 +1368,7 @@ func saveSnapshots(to dir: URL) {
         ("connected", { $0.link = .connected; $0.phone = galaxy; $0.latency = .measured(24) }),
         ("options", { $0.link = .connected; $0.phone = galaxy; $0.mirroring = true; $0.latency = .measured(24); $0.phones += extras }),
         ("disconnected", { $0.link = .disconnected; $0.failedID = first.id }),
-        ("working", { $0.link = .working; $0.busy = true; $0.status = L("연결하는 중…", "Connecting…") }),
+        ("working", { $0.link = .working; $0.busy = true; $0.status = L("Connecting…") }),
     ]
     for dark in [false, true] {
         for (name, setup) in states {

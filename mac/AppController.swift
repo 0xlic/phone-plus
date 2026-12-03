@@ -1,63 +1,6 @@
-// Paneo (무선 ADB 자동 재연결) — 메뉴 막대 앱 (Mac)
-// 무선 adb가 끊기면: 원인 진단 → 여러 방법을 순서대로 시도 → 붙은 방법을 기억해 다음엔 먼저 시도.
-// adb 서버를 이 앱의 자식(nodaemon)으로 띄워, 이 앱의 로컬 네트워크 권한으로 휴대폰에 접속한다.
-// (터미널/itda 데몬 등 권한 없는 프로그램이 띄운 서버는 휴대폰에 `No route to host`로 막힘)
 import AppKit
 import Combine
-import IOKit
-import IOKit.usb
 import Network
-
-// MARK: - 경로, 로그
-
-let home = FileManager.default.homeDirectoryForCurrentUser
-let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Paneo"
-let paneoIconURL = (Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String)
-    .flatMap { Bundle.main.url(forResource: $0, withExtension: nil) }
-
-/// 화면 언어: 한국어·일본어·중국어(간체·번체), 그 밖의 언어는 모두 영어 (PANEO_LANG=ko|en|ja|zh-Hans|zh-Hant 로 강제 — 스냅샷용)
-/// 어느 언어를 쓸지는 macOS가 번들의 lproj 중에서 고른다 (권한 안내문 InfoPlist.strings와 같은 규칙)
-let uiLang: String = {
-    let env = ProcessInfo.processInfo.environment
-    return env["PANEO_LANG"] ?? env["PHONE_PLUS_LANG"] ?? Bundle.main.preferredLocalizations.first ?? "en"
-}()
-let isKorean = uiLang == "ko"
-/// 일본어·중국어 문구: <lang>.lproj/App.strings (assets/i18n/<lang>.strings, 영어 문구가 키)
-private let translations: [String: String] = {
-    guard !isKorean, uiLang != "en",
-          let path = Bundle.main.path(forResource: "App", ofType: "strings", inDirectory: nil, forLocalization: uiLang) else { return [:] }
-    return NSDictionary(contentsOfFile: path) as? [String: String] ?? [:]
-}()
-/// 한국어는 ko, 일본어·중국어는 영어 문구로 번역을 찾고(없으면 영어), 그 밖은 en. {0} {1} … 자리에 args를 넣는다
-func L(_ ko: String, _ en: String, _ args: Any...) -> String {
-    var s = isKorean ? ko : translations[en] ?? en
-    for (i, a) in args.enumerated() { s = s.replacingOccurrences(of: "{\(i)}", with: "\(a)") }
-    return s
-}
-// Keep the existing data and diagnostics paths across the app rename.
-let logDirectoryURL = home.appendingPathComponent("Library/Logs/PhonePlus", isDirectory: true)
-let logURL = logDirectoryURL.appendingPathComponent("phone-plus.log")
-let serverLogURL = logDirectoryURL.appendingPathComponent("phone-plus-server.log")
-let supportDir = home.appendingPathComponent("Library/Application Support/phone-plus")
-/// macOS 13~15는 로컬 네트워크 화면, macOS 27은 바로 가는 주소가 없어 '개인정보 보호 및 보안' 첫 화면이 열린다 (NetworkHelp가 안내)
-let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
-
-func openLogForAppending(_ url: URL) -> FileHandle? {
-    do {
-        try FileManager.default.createDirectory(at: logDirectoryURL, withIntermediateDirectories: true)
-    } catch {
-        return nil
-    }
-    let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
-    return fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-}
-
-func log(_ msg: String) {
-    guard let output = openLogForAppending(logURL) else { return }
-    let f = DateFormatter()
-    f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    try? output.write(contentsOf: Data("\(f.string(from: Date())) \(msg)\n".utf8))
-}
 
 // MARK: - Native alerts
 
@@ -80,7 +23,7 @@ private enum AppAlert {
                 alert.messageText = title
                 alert.informativeText = body
                 for action in actions { alert.addButton(withTitle: action.title) }
-                alert.addButton(withTitle: L("닫기", "Close")).keyEquivalent = actions.isEmpty ? "\r" : "\u{1b}"
+                alert.addButton(withTitle: L("Close")).keyEquivalent = actions.isEmpty ? "\r" : "\u{1b}"
                 NSApp.activate(ignoringOtherApps: true)
                 let response = alert.runModal()
                 let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
@@ -103,608 +46,6 @@ private enum AppAlert {
             if !pending.isEmpty { DispatchQueue.main.async { presentNext() } }
         }
     }
-}
-
-// MARK: - 명령 실행 (출력은 임시 파일로 받아 데몬이 파이프를 잡고 있어도 막히지 않게)
-
-@discardableResult
-func run(_ path: String, _ args: [String], env: [String: String] = [:], timeout: TimeInterval = 15) -> (code: Int32, out: String) {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: path)
-    p.arguments = args
-    if !env.isEmpty { p.environment = ProcessInfo.processInfo.environment.merging(env) { $1 } }
-    let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
-    FileManager.default.createFile(atPath: tmp.path, contents: nil)
-    guard let h = try? FileHandle(forWritingTo: tmp) else { return (-1, "") }
-    p.standardOutput = h; p.standardError = h
-    let done = DispatchSemaphore(value: 0)
-    p.terminationHandler = { _ in done.signal() }
-    do { try p.run() } catch { return (-1, "\(error)") }
-    if done.wait(timeout: .now() + timeout) == .timedOut { p.terminate(); _ = done.wait(timeout: .now() + 2) }
-    try? h.close()
-    let out = (try? String(contentsOf: tmp, encoding: .utf8)) ?? ""
-    try? FileManager.default.removeItem(at: tmp)
-    return (p.isRunning ? -2 : p.terminationStatus, out.trimmingCharacters(in: .whitespacesAndNewlines))
-}
-
-func portOpen(_ port: UInt16 = 5038) -> Bool {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
-    guard fd >= 0 else { return false }
-    defer { close(fd) }
-    var addr = sockaddr_in()
-    addr.sin_family = sa_family_t(AF_INET)
-    addr.sin_port = port.bigEndian
-    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-    return withUnsafePointer(to: &addr) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-        }
-    }
-}
-
-func waitUntil(_ seconds: Int, _ cond: () -> Bool) -> Bool {
-    for _ in 0..<seconds {
-        if cond() { return true }
-        Thread.sleep(forTimeInterval: 1)
-    }
-    return cond()
-}
-
-// MARK: - 휴대폰 찾기 (이 앱의 로컬 네트워크 권한도 함께 확인)
-
-enum PhoneResult: Equatable {
-    case found(String)          // "IP:포트", 이 앱에서 TCP 접속까지 성공
-    case unreachable(String)    // mDNS로는 보이지만 접속 실패
-    case permissionDenied       // 이 앱에 로컬 네트워크 권한 없음
-    case notFound               // 무선 디버깅을 알리는 기기가 없음
-}
-
-func findPhone(service: String? = nil, timeout: TimeInterval = 8) -> PhoneResult {
-    let q = DispatchQueue(label: "phone")
-    let sem = DispatchSemaphore(value: 0)
-    var result: PhoneResult?
-    var denied = false
-    var seen: String?               // mDNS로 발견한 휴대폰 이름
-    var conn: NWConnection?
-    func finish(_ r: PhoneResult) { if result == nil { result = r; sem.signal() } }   // q 위에서만 호출
-
-    let tcp = NWParameters.tcp
-    if let ip = tcp.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
-    let browser = NWBrowser(for: .bonjour(type: "_adb-tls-connect._tcp", domain: "local."), using: NWParameters())
-    browser.stateUpdateHandler = { st in
-        switch st {
-        case .waiting(let e), .failed(let e):
-            if case .dns(let code) = e, code == -65570 { denied = true }   // kDNSServiceErr_PolicyDenied
-            log(L("  mDNS 탐색 상태: ", "  mDNS browse state: ") + "\(e)")
-        default: break
-        }
-    }
-    browser.browseResultsChangedHandler = { results, _ in
-        guard conn == nil, let r = results.first(where: { result in
-            guard case .service(let name, _, _, _) = result.endpoint else { return false }
-            return service == nil || service == name
-        }), case .service(let name, _, _, _) = r.endpoint else { return }
-        log(L("  mDNS: 휴대폰 발견 ", "  mDNS: found phone ") + name)
-        seen = name
-        let c = NWConnection(to: r.endpoint, using: tcp)
-        conn = c
-        c.stateUpdateHandler = { s in
-            switch s {
-            case .ready:
-                if case .hostPort(let host, let port)? = c.currentPath?.remoteEndpoint {
-                    var h = "\(host)"
-                    if let i = h.firstIndex(of: "%") { h = String(h[..<i]) }
-                    finish(.found("\(h):\(port.rawValue)"))
-                } else {
-                    finish(.unreachable(name))
-                }
-            case .waiting(let e), .failed(let e):
-                log(L("  휴대폰 접속 테스트 실패: ", "  Phone reachability test failed: ") + "\(e)")
-                if case .dns(let code) = e, code == -65570 { denied = true }
-                if c.currentPath?.unsatisfiedReason == .localNetworkDenied { denied = true; finish(.permissionDenied); return }
-                finish(.unreachable(name))
-            default: break
-            }
-        }
-        c.start(queue: q)
-    }
-    browser.start(queue: q)
-
-    if sem.wait(timeout: .now() + timeout) == .timedOut, q.sync(execute: { denied }) {
-        // 첫 실행이면 권한 요청 창이 떠 있는 중 → 사용자가 누를 시간을 준다
-        log(L("  로컬 네트워크 권한 요청 대기 중…", "  Waiting for Local Network permission…"))
-        _ = sem.wait(timeout: .now() + 25)
-    }
-    let r: PhoneResult = q.sync {
-        if let result { return result }
-        if denied { return .permissionDenied }
-        if let seen { log(L("  휴대폰 접속 테스트 시간 초과", "  Phone reachability test timed out")); return .unreachable(seen) }
-        return .notFound
-    }
-    browser.cancel(); conn?.cancel()
-    return r
-}
-
-// MARK: - ADB transports
-
-struct Device: Equatable {
-    let serial: String
-    let state: String
-    var model: String? = nil
-    var usbPath: String? = nil
-    var transportID: String? = nil
-    var isUSB: Bool { usbPath != nil }
-    var transport: PhoneTransport { isUSB ? .usb : .wireless }
-    var isIPPort: Bool {
-        !isUSB && serial.range(of: #"^(?:[0-9.]+|\[[0-9a-fA-F:%._-]+\]):[0-9]+$"#, options: .regularExpression) != nil
-    }
-    var isWireless: Bool { !isUSB && (isIPPort || serial.contains("._adb-tls-connect.")) }
-
-    func isSameConnection(as other: Device) -> Bool {
-        serial == other.serial && transport == other.transport && (!isUSB || transportID == other.transportID)
-    }
-
-    static func parseADBListing(_ output: String) -> [Device]? {
-        let lines = output.split(whereSeparator: \.isNewline)
-        guard let header = lines.firstIndex(where: { $0 == "List of devices attached" }) else { return nil }
-        return lines.dropFirst(header + 1).compactMap { line in
-            // ADB cannot select a device without a stable serial using scrcpy's -s.
-            guard !line.hasPrefix("(no serial number)") else { return nil }
-            let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count >= 2 else { return nil }
-            let metadata = fields.dropFirst(2)
-            func value(_ key: String) -> String? {
-                metadata.first { $0.hasPrefix(key) && $0.count > key.count }.map { String($0.dropFirst(key.count)) }
-            }
-            // ADB's USB devpath explicitly identifies physical USB, including
-            // unauthorized rows; bare serials can also be emulators or sockets.
-            return Device(serial: String(fields[0]), state: String(fields[1]),
-                          model: value("model:")?.replacingOccurrences(of: "_", with: "-"),
-                          usbPath: value("usb:"), transportID: value("transport_id:"))
-        }
-    }
-}
-
-final class USBDeviceMonitor {
-    private let queue = DispatchQueue(label: "paneo.usb-monitor")
-    private var port: IONotificationPortRef?
-    private var attachedIterator: io_iterator_t = 0
-    private var detachedIterator: io_iterator_t = 0
-    private var serialsByRegistryID: [UInt64: String] = [:]
-    private let onEvent: (_ attached: Set<String>, _ added: [String], _ removed: [String]) -> Void
-
-    init(onEvent: @escaping (_ attached: Set<String>, _ added: [String], _ removed: [String]) -> Void) {
-        self.onEvent = onEvent
-    }
-
-    var currentSerials: Set<String> { queue.sync { Set(serialsByRegistryID.values) } }
-
-    func start() {
-        queue.sync {
-            guard port == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
-            self.port = port
-            IONotificationPortSetDispatchQueue(port, queue)
-            let refcon = Unmanaged.passUnretained(self).toOpaque()
-            if let match = IOServiceMatching("IOUSBHostDevice") {
-                let status = IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, match, { refcon, iterator in
-                    guard let refcon else { return }
-                    Unmanaged<USBDeviceMonitor>.fromOpaque(refcon).takeUnretainedValue().drainAttached(iterator, notify: true)
-                }, refcon, &attachedIterator)
-                if status == KERN_SUCCESS {
-                    drainAttached(attachedIterator, notify: false)
-                }
-            }
-            if let match = IOServiceMatching("IOUSBHostDevice") {
-                let status = IOServiceAddMatchingNotification(port, kIOTerminatedNotification, match, { refcon, iterator in
-                    guard let refcon else { return }
-                    Unmanaged<USBDeviceMonitor>.fromOpaque(refcon).takeUnretainedValue().drainDetached(iterator, notify: true)
-                }, refcon, &detachedIterator)
-                if status == KERN_SUCCESS {
-                    drainDetached(detachedIterator, notify: false)
-                }
-            }
-        }
-    }
-
-    func stop() {
-        queue.sync {
-            if attachedIterator != 0 { IOObjectRelease(attachedIterator); attachedIterator = 0 }
-            if detachedIterator != 0 { IOObjectRelease(detachedIterator); detachedIterator = 0 }
-            if let port { IONotificationPortDestroy(port); self.port = nil }
-            serialsByRegistryID.removeAll()
-        }
-    }
-
-    deinit { stop() }
-
-    private static func entryID(of service: io_object_t) -> UInt64? {
-        var id: UInt64 = 0
-        return IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS ? id : nil
-    }
-
-    private static func serialNumber(of service: io_object_t) -> String? {
-        for key in ["USB Serial Number", "kUSBSerialNumberString"] {
-            if let value = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String {
-                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { return trimmed }
-            }
-        }
-        return nil
-    }
-
-    private func drainAttached(_ iterator: io_iterator_t, notify: Bool) {
-        var added: [String] = []
-        while true {
-            let service = IOIteratorNext(iterator)
-            guard service != 0 else { break }
-            defer { IOObjectRelease(service) }
-            guard let id = Self.entryID(of: service), let serial = Self.serialNumber(of: service) else { continue }
-            serialsByRegistryID[id] = serial
-            if notify { added.append(serial) }
-        }
-        if notify, !added.isEmpty {
-            let snapshot = Set(serialsByRegistryID.values)
-            DispatchQueue.main.async { [onEvent] in onEvent(snapshot, added, []) }
-        }
-    }
-
-    private func drainDetached(_ iterator: io_iterator_t, notify: Bool) {
-        var removed: [String] = []
-        while true {
-            let service = IOIteratorNext(iterator)
-            guard service != 0 else { break }
-            defer { IOObjectRelease(service) }
-            guard let id = Self.entryID(of: service) else { continue }
-            if let serial = serialsByRegistryID.removeValue(forKey: id), notify {
-                removed.append(serial)
-            }
-        }
-        if notify, !removed.isEmpty {
-            let snapshot = Set(serialsByRegistryID.values)
-            DispatchQueue.main.async { [onEvent] in onEvent(snapshot, [], removed) }
-        }
-    }
-}
-
-final class Reviver {
-    enum USBMatch: Equatable {
-        case ready(Device)
-        case unauthorized(Device)
-        case none
-    }
-
-    // Keep app transports separate from any other ADB instance.
-    static let socket = "tcp:5038"
-    static let clientEnvironment = ["ADB_SERVER_SOCKET": socket, "ADB_MDNS_AUTO_CONNECT": "0"]
-    private(set) var adb: String?
-    private var server: Process?
-    private(set) var needsPermission = false
-    private(set) var authenticationFailed = false
-    private let serverLock = NSRecursiveLock()
-    private var connectedDevice: Device?
-    var winner: String? { UserDefaults.standard.string(forKey: "winner") } // legacy wizard preview
-
-    init() {
-        try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
-        refreshAdb()
-    }
-
-    static func findAdb() -> String? {
-        let env = ProcessInfo.processInfo.environment
-        var dirs = [home.path + "/Library/Android/sdk/platform-tools"]
-        dirs += [env["ANDROID_HOME"], env["ANDROID_SDK_ROOT"]].compactMap { $0 }.map { $0 + "/platform-tools" }
-        dirs += [platformToolsDir.path, "/opt/homebrew/bin", "/usr/local/bin"]
-        return dirs.map { $0 + "/adb" }.first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    func refreshAdb() { adb = Reviver.findAdb() }
-    func permissionAllowed() { needsPermission = false }
-
-    func adbCommand(_ args: [String], timeout: TimeInterval = 10) -> (code: Int32, out: String)? {
-        guard let adb, server?.isRunning == true, portOpen() else { return nil }
-        return run(adb, ["-L", Self.socket] + args, env: Self.clientEnvironment, timeout: timeout)
-    }
-
-    func mdnsServices() -> [(name: String, type: String, addr: String)] {
-        (adbCommand(["mdns", "services"], timeout: 5)?.out ?? "").split(separator: "\n").compactMap { line in
-            let f = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard f.count == 3, f[1].hasPrefix("_adb"), Device(serial: f[2], state: "").isIPPort else { return nil }
-            return (f[0], f[1], f[2])
-        }
-    }
-
-    private func readDevices() -> [Device]? {
-        guard let result = adbCommand(["devices", "-l"], timeout: 5), result.code == 0 else { return nil }
-        return Device.parseADBListing(result.out)
-    }
-
-    func devices() -> [Device] { readDevices() ?? [] }
-
-    /// Physical Android ADB transports only; the wizard polls on its worker.
-    func usbDevices() -> [Device] { Self.usbDevices(in: devices()) }
-
-    static func usbDevices(in devices: [Device]) -> [Device] {
-        let serials = Dictionary(grouping: devices, by: \.serial)
-        return devices.filter { $0.isUSB && serials[$0.serial]?.count == 1
-            && ["device", "unauthorized", "offline"].contains($0.state) }
-    }
-
-    func connected() -> Device? {
-        guard let selection = connectedDevice else { return nil }
-        let current = devices()
-        if selection.isUSB {
-            guard let usb = Self.usbDevice(serial: selection.serial, in: current), usb.state == "device",
-                  usb.isSameConnection(as: selection) else { return nil }
-            return usb
-        }
-        return current.first { $0.state == "device" && $0.isSameConnection(as: selection) }
-    }
-
-    func phoneInfo(_ device: Device) -> (name: String, android: String?, addr: String?) {
-        let name = shell(device, ["settings", "get", "global", "device_name"]) ?? device.model ?? device.serial
-        let android = shell(device, ["getprop", "ro.build.version.release"])
-        guard device.isWireless else { return (name, android, nil) }
-        let address = device.isIPPort ? device.serial : mdnsServices().first {
-            $0.type.hasPrefix("_adb-tls-connect") && device.serial.hasPrefix($0.name + "._adb-tls-connect.")
-        }?.addr
-        return (name, android, address)
-    }
-
-    func hardwareSerial(_ device: Device) -> String? {
-        for property in ["ro.serialno", "ro.boot.serialno"] {
-            if let serial = shell(device, ["getprop", property]),
-               !serial.isEmpty, serial.lowercased() != "unknown" {
-                return serial
-            }
-        }
-        return nil
-    }
-
-    private func shell(_ device: Device, _ args: [String]) -> String? {
-        let target = device.isUSB ? device.transportID.map { ["-t", $0] } : nil
-        guard let r = adbCommand((target ?? ["-s", device.serial]) + ["shell"] + args, timeout: 4),
-              r.code == 0, !r.out.isEmpty, r.out != "null" else { return nil }
-        return r.out
-    }
-
-    func adbVersion() -> String? {
-        guard let adb else { return nil }
-        return run(adb, ["version"], timeout: 5).out.split(separator: "\n").first { $0.hasPrefix("Version ") }
-            .map { String($0.dropFirst(8).split(separator: "-").first ?? "") }
-    }
-
-    func ensureServer(for transport: PhoneTransport = .wireless) -> Bool {
-        serverLock.lock(); defer { serverLock.unlock() }
-        if let server, server.isRunning {
-            if portOpen() { return true }
-            connectedDevice = nil
-            server.terminate()
-            guard waitUntil(3, { !server.isRunning }) else { return false }
-        }
-        connectedDevice = nil
-        refreshAdb()
-        // Never replace an unrelated server listening on the reserved port.
-        guard let adb, !portOpen() else { return false }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: adb)
-        p.arguments = ["-L", Self.socket, "nodaemon", "server"]
-        var environment = ProcessInfo.processInfo.environment.merging(Self.clientEnvironment) { $1 }
-        // Run a single managed ADB server supporting both USB and wireless so switching
-        // transports never tears down the server or requires re-pairing.
-        environment.merge(["ADB_USB": "1", "ADB_EMU": "0"]) { $1 }
-        p.environment = environment
-        if let output = openLogForAppending(serverLogURL) {
-            p.standardOutput = output; p.standardError = output
-        }
-        do { try p.run() } catch { log("Failed to start managed ADB: \(error)"); return false }
-        server = p
-        let ready = waitUntil(4) { p.isRunning && portOpen() } && p.isRunning
-        if !ready && p.isRunning { p.terminate() }
-        return ready
-    }
-
-    @discardableResult
-    func disconnect(except serial: String? = nil) -> Bool {
-        if serial == nil { connectedDevice = nil }
-        guard server?.isRunning == true else { return serial == nil }
-        if let serial {
-            guard let devices = readDevices() else { return false }
-            for device in devices where device.isWireless && device.serial != serial {
-                _ = adbCommand(["disconnect", device.serial], timeout: 5)
-            }
-        } else {
-            guard let devices = readDevices() else { return false }
-            if devices.contains(where: \.isWireless) {
-                _ = adbCommand(["disconnect"], timeout: 5)
-            }
-        }
-        guard let devices = readDevices() else { return false }
-        return !devices.contains { $0.isWireless && $0.serial != serial }
-    }
-
-    private func connectAddress(_ address: String, service: String?, verify: (Device) -> Bool) -> Device? {
-        let result = adbCommand(["connect", address], timeout: 6)
-        log("Managed adb connect \(address): \(result?.out ?? "server unavailable")")
-        let output = result?.out.lowercased() ?? ""
-        authenticationFailed = authenticationFailed || output.contains("failed to authenticate") || output.contains("authentication failed")
-        let serviceSerial = service.map { $0 + "._adb-tls-connect." }
-        var found: Device?
-        _ = waitUntil(2) {
-            found = self.devices().first { $0.isWireless && ($0.serial == address || $0.serial == serviceSerial) && $0.state == "device" }
-            return found != nil
-        }
-        if let found, verify(found), disconnect(except: found.serial) {
-            connectedDevice = found
-            return found
-        }
-        _ = disconnect()
-        return nil
-    }
-
-    func connectPaired(service: String?, pairingAddress: String) -> Device? {
-        authenticationFailed = false
-        let host = pairingAddress.lastIndex(of: ":").map { pairingAddress[..<$0] }
-        // Prefer the GUID returned by adb pair. Older adb without a GUID may
-        // use a sole connect advertisement for the host the user just paired.
-        for attempt in 0..<5 {
-            let services = mdnsServices().filter { $0.type.hasPrefix("_adb-tls-connect") }
-            let matches = services.filter { entry in
-                if let service { return entry.name == service }
-                guard let host, let colon = entry.addr.lastIndex(of: ":") else { return false }
-                return entry.addr[..<colon] == host
-            }
-            if matches.count == 1, let target = matches.first,
-               let device = connectAddress(target.addr, service: target.name, verify: { _ in true }) { return device }
-            if attempt == 0, let service, case .found(let address) = findPhone(service: service, timeout: 3),
-               let device = connectAddress(address, service: service, verify: { _ in true }) { return device }
-            if attempt < 4 { Thread.sleep(forTimeInterval: 1) }
-        }
-        _ = disconnect()
-        return nil
-    }
-
-    func serviceName(for device: Device) -> String? {
-        guard device.isWireless else { return nil }
-        if let range = device.serial.range(of: "._adb-tls-connect.") { return String(device.serial[..<range.lowerBound]) }
-        let names = Set(mdnsServices().filter { $0.type.hasPrefix("_adb-tls-connect") && $0.addr == device.serial }.map(\.name))
-        return names.count == 1 ? names.first : nil
-    }
-
-    static func usbDevice(serial: String?, in devices: [Device]) -> Device? {
-        guard let serial, !serial.isEmpty else { return nil }
-        // All commands from scrcpy use -s; never adopt an ambiguous serial.
-        let matches = devices.filter { $0.serial == serial }
-        guard matches.count == 1, let device = matches.first, device.isUSB else { return nil }
-        return device
-    }
-
-    static func directUSBMatch(for profile: PhoneProfile, in devices: [Device]) -> USBMatch {
-        let candidates = [profile.usbSerial, profile.hardwareSerial].compactMap { $0 }.filter { !$0.isEmpty }
-        for serial in candidates {
-            if let device = usbDevice(serial: serial, in: devices) {
-                if device.state == "device" { return .ready(device) }
-                if device.state == "unauthorized" { return .unauthorized(device) }
-            }
-        }
-        return .none
-    }
-
-    func matchingUSBDevice(for profile: PhoneProfile, in devices: [Device]? = nil) -> USBMatch {
-        let list = devices ?? self.devices()
-        switch Self.directUSBMatch(for: profile, in: list) {
-        case .ready(let device):
-            if let saved = profile.hardwareSerial, let observed = hardwareSerial(device), saved != observed {
-                return .none
-            }
-            return .ready(device)
-        case .unauthorized(let device):
-            return .unauthorized(device)
-        case .none:
-            break
-        }
-        // Fallback for devices whose USB descriptor serial differs from ro.serialno.
-        if let saved = profile.hardwareSerial, !saved.isEmpty {
-            for device in Self.usbDevices(in: list) where device.state == "device" {
-                if hardwareSerial(device) == saved { return .ready(device) }
-            }
-        }
-        return .none
-    }
-
-    /// Recheck the wizard's explicit selection before it is saved and used.
-    func adoptUSB(_ selected: Device) -> Device? {
-        guard server?.isRunning == true, selected.isUSB, selected.state == "device",
-              let device = Self.usbDevice(serial: selected.serial, in: devices()), device.state == "device",
-              device.isSameConnection(as: selected) else { return nil }
-        _ = disconnect()
-        connectedDevice = device
-        return device
-    }
-
-    func connect(_ profile: PhoneProfile, preservingMirrorSessions: Bool = false) -> (device: Device?, message: String) {
-        needsPermission = false
-        authenticationFailed = false
-        if preservingMirrorSessions && (server?.isRunning != true || !portOpen()) {
-            return (nil, L("다른 미러링 창을 유지하기 위해 adb 서버를 다시 시작하지 않았어요. 창을 닫고 다시 시도해 주세요.",
-                           "ADB was not restarted to protect other mirroring windows. Close them and try again."))
-        }
-        guard ensureServer() else { return (nil, L("adb 서버를 시작하지 못했어요.", "Couldn’t start the managed ADB server.")) }
-
-        let current = connected()
-        var unauthorizedUSB = false
-        if let devices = readDevices() {
-            switch matchingUSBDevice(for: profile, in: devices) {
-            case .ready(let usb):
-                if let current, current.isSameConnection(as: usb) { return (current, "") }
-                if preservingMirrorSessions, let current, !current.isSameConnection(as: usb) {
-                    return (current, "")
-                }
-                guard disconnect() else { return (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone.")) }
-                connectedDevice = usb
-                return (usb, "")
-            case .unauthorized:
-                unauthorizedUSB = true
-                if !profile.hasWireless {
-                    return (nil, L("휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요.", "Unlock the phone and allow USB debugging on it."))
-                }
-            case .none:
-                if !profile.hasWireless {
-                    if let usb = Self.usbDevice(serial: profile.usbSerial, in: devices), usb.state == "device",
-                       let saved = profile.hardwareSerial, let observed = hardwareSerial(usb), saved != observed {
-                        return (nil, L("다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was connected. Try again with the original phone."))
-                    }
-                    return (nil, L("데이터 케이블로 이 휴대폰을 연결하고 USB 디버깅을 켜 주세요.", "Connect this phone by USB with a data cable and turn on USB debugging."))
-                }
-            }
-        } else if !profile.hasWireless {
-            return (nil, L("관리되는 ADB 서버에서 USB 기기를 읽지 못했어요.", "Couldn't read USB devices from the managed ADB server."))
-        }
-
-        if let current, current.isWireless { return (current, "") }
-        guard disconnect() else { return (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone.")) }
-
-        let advertisements = mdnsServices().filter { $0.type.hasPrefix("_adb-tls-connect") }
-        var trustedAddresses = advertisements.filter { $0.name == profile.service }.map(\.addr)
-        if let service = profile.service, trustedAddresses.isEmpty {
-            let result = findPhone(service: service, timeout: 3)
-            needsPermission = result == .permissionDenied
-            if case .found(let addr) = result { trustedAddresses.append(addr) }
-        }
-        var tried = Set<String>()
-        for address in trustedAddresses where tried.insert(address).inserted {
-            if let device = connectAddress(address, service: profile.service, verify: { device in
-                profile.hardwareSerial == nil || self.hardwareSerial(device) == profile.hardwareSerial
-            }) { return (device, "") }
-        }
-        if let address = profile.address, let hardware = profile.hardwareSerial, tried.insert(address).inserted,
-           let device = connectAddress(address, service: nil, verify: { self.hardwareSerial($0) == hardware }) {
-            return (device, "")
-        }
-        // Legacy stored only the last address/name. Permit a port change on
-        // that host if it has an unambiguous advertisement and the name matches.
-        if profile.hardwareSerial == nil, profile.service == nil, let address = profile.address,
-           let separator = address.lastIndex(of: ":") {
-            let host = address[..<separator]
-            let candidates = advertisements.filter { entry in
-                guard let end = entry.addr.lastIndex(of: ":") else { return false }
-                return entry.addr[..<end] == host
-            }
-            if candidates.count == 1, let entry = candidates.first,
-               let device = connectAddress(entry.addr, service: entry.name, verify: { device in
-                !profile.name.isEmpty && (profile.name == self.phoneInfo(device).name || profile.name == device.model)
-            }) { return (device, "") }
-        }
-        if unauthorizedUSB {
-            return (nil, L("휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요.", "Unlock the phone and allow USB debugging on it."))
-        }
-        if needsPermission { return (nil, L("로컬 네트워크 권한이 필요해요.", "Allow Paneo in Local Network settings.")) }
-        if authenticationFailed {
-            return (nil, L("휴대폰을 다시 페어링해 주세요.", "Pair this phone again to restore authorization."))
-        }
-        return (nil, L("같은 Wi-Fi에 연결하고 휴대폰의 무선 디버깅을 확인하세요.", "Check that the phone is on the same Wi-Fi and wireless debugging is on."))
-    }
-
-    func shutdown() { if let server, server.isRunning { server.terminate() } }
 }
 
 // MARK: - 메뉴 막대 UI
@@ -848,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         didSet { panelModel.busy = busy; settingsModel.working = busy }
     }
     private var lastPoll = 0
+    private var pollInFlight = false
     private var retryAfter = Date.distantPast
     private var autoRetry = true
 
@@ -1007,7 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let error = firstError {
                 DispatchQueue.main.async {
-                    AppAlert.show(title: L("Mac 앱을 업데이트하지 못했어요", "Couldn’t update Mac apps"), body: error.localizedDescription)
+                    AppAlert.show(title: L("Couldn’t update Mac apps"), body: error.localizedDescription)
                 }
             }
         }
@@ -1080,13 +422,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func restingStatus() {
         syncProfiles()
         if let phone = store.phone(settingsModel.connectedID) {
-            show(.connected, L("연결됨 · ", "Connected · ") + phone.name)
+            show(.connected, L("Connected · ") + phone.name)
         } else if store.paused {
-            show(.disconnected, L("자동 재연결 일시 중지", "Auto-reconnect paused"))
+            show(.disconnected, L("Auto-reconnect paused"))
         } else if let phone = store.phone(settingsModel.failedID) {
-            show(.disconnected, L("{0}에 다시 연결하지 못했어요", "Couldn't reconnect to {0}", phone.name))
+            show(.disconnected, L("Couldn't reconnect to {0}", phone.name))
         } else {
-            show(.disconnected, L("연결된 휴대폰 없음", "No phone connected"))
+            show(.disconnected, L("No phone connected"))
         }
         panelModel.mirroring = mirror.isRunning
     }
@@ -1141,7 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelModel.needsPermission = denied
         if denied { LocalNetwork.last = .denied }
         if notify {
-            showReconnectAlert(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message) { [weak self] in
+            showReconnectAlert(title: L("Couldn't reconnect"), body: message) { [weak self] in
                 guard let self, self.settingsModel.failedID == id else { return }
                 if let retry { retry() } else { self.connect(id) }
             }
@@ -1150,8 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showReconnectAlert(title: String, body: String, retry: @escaping () -> Void) {
         AppAlert.show(title: title, body: body, actions: [
-            (L("다시 시도", "Try again"), retry),
-            (L("진단 보기", "Diagnostics"), { [weak self] in self?.openLog() })
+            (L("Try again"), retry),
+            (L("Diagnostics"), { [weak self] in self?.openLog() })
         ])
     }
 
@@ -1232,12 +574,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clearFailure()
         if different || force { setConnected(nil) }
         syncProfiles()
-        show(.working, different ? L("연결하는 중…", "Connecting…") : L("다시 연결하는 중…", "Reconnecting…"))
+        show(.working, different ? L("Connecting…") : L("Reconnecting…"))
         if !automatic { autoRetry = true }
         queue.async {
             let (device, message): (Device?, String)
             if (different || force) && !self.reviver.disconnect() {
-                (device, message) = (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone."))
+                (device, message) = (nil, L("Couldn’t disconnect the previous phone."))
             } else {
                 (device, message) = self.reviver.connect(profile, preservingMirrorSessions: preserve)
             }
@@ -1368,11 +710,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             deferredUSBUpgradeForRecording = true
             restingStatus()
             AppAlert.show(
-                title: L("USB 연결로 전환할까요?", "Switch to USB connection?"),
-                body: L("현재 녹화가 진행 중입니다. USB로 전환하면 현재 미러링 창이 다시 열리고 녹화가 저장됩니다.",
-                        "A screen recording is in progress. Switching to USB will save the recording and reopen your mirroring windows."),
+                title: L("Switch to USB connection?"),
+                body: L("A screen recording is in progress. Switching to USB will save the recording and reopen your mirroring windows."),
                 actions: [
-                    (L("USB로 전환", "Switch to USB"), { [weak self] in
+                    (L("Switch to USB"), { [weak self] in
                         self?.upgradeActivePhoneToUSB(profileID: profileID, device: device, forceInterruptRecording: true)
                     })
                 ]
@@ -1385,7 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         busy = true
         settingsModel.connectingID = profileID
         clearFailure()
-        show(.working, L("USB로 전환하는 중…", "Switching to USB…"))
+        show(.working, L("Switching to USB…"))
         queue.async {
             let adopted = self.reviver.adoptUSB(device)
             let details = adopted.map(self.phoneDetails)
@@ -1427,14 +768,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let observedHardware = valid ? self.reviver.hardwareSerial(selected) : nil
                 DispatchQueue.main.async {
                     guard valid else {
-                        let message = L("USB 연결이 끊겼어요. 케이블을 다시 연결하고 시도하세요.", "The USB connection was lost. Reconnect the cable and try again.")
-                        AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
+                        let message = L("The USB connection was lost. Reconnect the cable and try again.")
+                        AppAlert.show(title: L("Couldn't reconnect"), body: message)
                         self.finishPairingWindow()
                         return
                     }
                     if let savedHardware = profile.hardwareSerial, let observedHardware, savedHardware != observedHardware {
-                        let message = L("다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was connected. Try again with the original phone.")
-                        AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
+                        let message = L("A different phone was connected. Try again with the original phone.")
+                        AppAlert.show(title: L("Couldn't reconnect"), body: message)
                         self.finishPairingWindow()
                         return
                     }
@@ -1466,18 +807,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
-        guard let profile = store.phone(id) else { return }
+        guard !pollInFlight, let profile = store.phone(id) else { return }
+        pollInFlight = true
         lastPoll += 1
         let token = lastPoll
         queue.async {
-            let device = self.reviver.connected()
+            let devices = self.reviver.devices()
+            let device = self.reviver.connected(in: devices)
             let usbMatch: Reviver.USBMatch
             if let device, device.isWireless {
-                usbMatch = self.reviver.matchingUSBDevice(for: profile)
+                usbMatch = self.reviver.matchingUSBDevice(for: profile, in: devices)
             } else {
                 usbMatch = .none
             }
             DispatchQueue.main.async {
+                self.pollInFlight = false
                 guard !self.busy, token == self.lastPoll, self.store.activeID == id else { return }
                 if device == nil {
                     self.setConnected(nil)
@@ -1502,12 +846,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func confirmEndingMirroring() -> Bool {
         guard mirror.hasActiveSessions else { return true }
         let alert = NSAlert()
-        alert.messageText = L("현재 미러링을 종료할까요?", "End the current mirroring sessions?")
+        alert.messageText = L("End the current mirroring sessions?")
         alert.informativeText = mirror.isRecording
-            ? L("미러링 창이 닫히고 현재 녹화가 저장됩니다.", "Mirroring windows will close and the current recording will be saved.")
-            : L("현재 미러링 창이 닫힙니다.", "The current mirroring windows will close.")
-        alert.addButton(withTitle: L("계속", "Continue"))
-        alert.addButton(withTitle: L("취소", "Cancel"))
+            ? L("Mirroring windows will close and the current recording will be saved.")
+            : L("The current mirroring windows will close.")
+        alert.addButton(withTitle: L("Continue"))
+        alert.addButton(withTitle: L("Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         mirror.stopAll()
@@ -1522,7 +866,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         autoRetry = false
         pendingLaunches.removeAll()
         clearFailure()
-        show(.working, L("연결을 끊는 중…", "Disconnecting…"))
+        show(.working, L("Disconnecting…"))
         queue.async {
             let ok = self.reviver.disconnect()
             RunLoop.main.perform(inModes: [.default, .eventTracking]) {
@@ -1530,7 +874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let idToRemove, ok { self.store.remove(idToRemove) }
                 else { self.store.select(id, paused: true) }
                 if !ok {
-                    self.connectionFailure(id, previous: nil, message: L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone."), notify: true, denied: false, auth: false)
+                    self.connectionFailure(id, previous: nil, message: L("Couldn’t disconnect the previous phone."), notify: true, denied: false, auth: false)
                 }
                 self.finishWork()
             }
@@ -1571,7 +915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         busy = true
         let before = store.activeID
         pendingLaunches.removeAll()
-        show(.working, L("페어링 준비 중…", "Preparing to pair…"))
+        show(.working, L("Preparing to pair…"))
         queue.async {
             let disconnected = self.reviver.disconnect()
             DispatchQueue.main.async {
@@ -1582,7 +926,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.openWizard(step: nil, repair: repair, pair: true)
                 } else {
                     if let before {
-                        self.connectionFailure(before, previous: nil, message: L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone."), notify: true, denied: false, auth: false)
+                        self.connectionFailure(before, previous: nil, message: L("Couldn’t disconnect the previous phone."), notify: true, denied: false, auth: false)
                     }
                     self.finishWork()
                 }
@@ -1605,7 +949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             accepting = true
             self.queue.async {
                 guard let device = selected.isUSB ? self.reviver.adoptUSB(selected) : selected else {
-                    let message = L("USB 연결이 끊겼어요. 케이블을 다시 연결하고 시도하세요.", "The USB connection was lost. Reconnect the cable and try again.")
+                    let message = L("The USB connection was lost. Reconnect the cable and try again.")
                     DispatchQueue.main.async { self.finishSetupFailure(repair, message: message) }
                     return
                 }
@@ -1638,8 +982,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     } else { wrongPhone = false }
                     if wrongPhone {
                         let message = device.isUSB
-                            ? L("다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was connected. Try again with the original phone.")
-                            : L("다른 휴대폰이 페어링됐어요. 원래 휴대폰으로 다시 시도하세요.", "A different phone was paired. Try again with the original phone.")
+                            ? L("A different phone was connected. Try again with the original phone.")
+                            : L("A different phone was paired. Try again with the original phone.")
                         self.queue.async {
                             self.reviver.disconnect()
                             DispatchQueue.main.async { self.finishSetupFailure(repair, message: message) }
@@ -1674,7 +1018,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             connectionFailure(repair, previous: nil, message: message, notify: false, denied: false, auth: false)
             settingsModel.requestedSelection = repair
         }
-        AppAlert.show(title: L("연결하지 못했어요", "Couldn't reconnect"), body: message)
+        AppAlert.show(title: L("Couldn't reconnect"), body: message)
         finishPairingWindow()
     }
 
@@ -1685,7 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func loadCatalog(_ id: UUID, refresh: Bool, done: @escaping (Result<[ProjectionApp], Error>) -> Void) {
         guard settingsModel.connectedID == id else {
-            done(.failure(ProjectionCatalogError(message: L("앱을 보려면 이 휴대폰을 연결하세요.", "Connect this phone to browse its installed apps."))))
+            done(.failure(ProjectionCatalogError(message: L("Connect this phone to browse its installed apps."))))
             return
         }
         if !refresh, let catalogResult, !settingsModel.readingCatalog { done(catalogResult); return }
@@ -1700,7 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !busy, needsCatalogRefresh, let serial = panelModel.phone?.serial else { return }
         needsCatalogRefresh = false
         guard let scrcpy = ScreenMirror.findScrcpy() else {
-            completeCatalog(.failure(ProjectionCatalogError(message: L("scrcpy가 필요해요", "scrcpy is required"))))
+            completeCatalog(.failure(ProjectionCatalogError(message: L("scrcpy is required"))))
             return
         }
         // Listing and mirroring startup share scrcpy's remote server jar. Serialize
@@ -1716,7 +1060,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async {
                 if let apps { self.completeCatalog(.success(apps)) }
-                else { self.completeCatalog(.failure(ProjectionCatalogError(message: L("앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요.", "Couldn’t read apps. Check the connection and scrcpy version.")))) }
+                else { self.completeCatalog(.failure(ProjectionCatalogError(message: L("Couldn’t read apps. Check the connection and scrcpy version.")))) }
                 self.settingsModel.readingCatalog = false
                 self.finishWork()
             }
@@ -1761,16 +1105,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch request {
             case .screen:
                 guard profile != nil else {
-                    AppAlert.show(title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"),
-                                  body: L("이 바로가기의 휴대폰이 Paneo에서 삭제됐어요.", "This shortcut’s phone was removed from Paneo."))
+                    AppAlert.show(title: L("Couldn't start mirroring"),
+                                  body: L("This shortcut’s phone was removed from Paneo."))
                     continue
                 }
                 target = .screen
             case .app(let app):
                 guard let profile, app.profileID == nil || profile.apps.contains(where: { $0.package == app.package }) else {
                     let message = app.profileID == nil
-                        ? L("연결할 휴대폰을 선택하세요.", "Choose a phone to connect.")
-                        : L("이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요.", "This shortcut’s phone or app was removed from Paneo.")
+                        ? L("Choose a phone to connect.")
+                        : L("This shortcut’s phone or app was removed from Paneo.")
                     appLaunchFailed(app.package, message)
                     continue
                 }
@@ -1794,8 +1138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard AppInstall.isInApplications, reviver.adb != nil else { pendingLaunches.removeAll(); openingLaunch = nil; showPrerequisites(); return }
         guard let scrcpy = ScreenMirror.findScrcpy() else {
             pendingLaunches.removeAll(); openingLaunch = nil
-            AppAlert.show(title: L("scrcpy가 필요해요", "scrcpy is required"),
-                          body: L("설치 화면에서 화면 미러링을 설치하세요.", "Install screen mirroring from the setup window."))
+            AppAlert.show(title: L("scrcpy is required"),
+                          body: L("Install screen mirroring from the setup window."))
             openWizard(step: .install, repair: nil, pair: false)
             return
         }
@@ -1816,7 +1160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .app(let package) = target {
             beginAppStartupFeedback(name: profile.apps.first { $0.package == package }?.name ?? package)
         } else {
-            show(.working, L("미러링 준비 중…", "Preparing mirroring…"))
+            show(.working, L("Preparing mirroring…"))
         }
         let preserve = !switchTransport && mirror.hasActiveSessions
         let wantsDisplayMetrics: Bool
@@ -1830,7 +1174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let reusing {
                 r = (reusing, "")
             } else if switchTransport && !self.reviver.disconnect() {
-                r = (nil, L("이전 연결을 끊지 못했어요.", "Couldn’t disconnect the previous phone."))
+                r = (nil, L("Couldn’t disconnect the previous phone."))
             } else {
                 r = self.reviver.connect(profile, preservingMirrorSessions: preserve)
             }
@@ -1877,17 +1221,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func offerScreenFallback(_ package: String, phone: PhoneProfile, device: Device, scrcpy: String, adb: String,
                                      appSupport: ScreenMirror.AppLaunchSupport?) {
         let alert = NSAlert()
-        alert.messageText = L("휴대폰 미러링에서 열까요?", "Open in phone mirroring?")
-        alert.informativeText = L("현재 scrcpy는 독립 앱 창을 지원하지 않아요. 앱을 열면 휴대폰의 전체 화면을 미러링합니다.", "This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror.")
-        alert.addButton(withTitle: L("휴대폰 미러링에서 열기", "Open in Phone Mirror"))
-        alert.addButton(withTitle: L("취소", "Cancel"))
+        alert.messageText = L("Open in phone mirroring?")
+        alert.informativeText = L("This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror.")
+        alert.addButton(withTitle: L("Open in Phone Mirror"))
+        alert.addButton(withTitle: L("Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { finishWork(); return }
         queue.async {
             let result = self.reviver.adbCommand(["-s", device.serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], timeout: 8)
             DispatchQueue.main.async {
                 guard let result, result.code == 0, result.out.contains("Events injected: 1") else {
-                    self.appLaunchFailed(package, L("앱을 시작하지 못했어요.", "The app could not be started on the phone.")); self.finishWork(); return
+                    self.appLaunchFailed(package, L("The app could not be started on the phone.")); self.finishWork(); return
                 }
                 if self.mirror.isRunning { self.finishWork() }
                 else { self.launchMirror(.screen, phone: phone, device: device, scrcpy: scrcpy, adb: adb, appSupport: appSupport) }
@@ -1933,7 +1277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if case .app(let package) = target { appLaunchFailed(package, result.message) }
             else {
                 let request = openingLaunch
-                showReconnectAlert(title: L("미러링을 시작하지 못했어요", "Couldn't start mirroring"), body: result.message) { [weak self] in
+                showReconnectAlert(title: L("Couldn't start mirroring"), body: result.message) { [weak self] in
                     if let request {
                         self?.enqueueLaunch(request)
                         self?.openNextProjection()
@@ -1945,7 +1289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beginAppStartupFeedback(name: String) {
-        let message = L("{0} 열기 준비 중…", "Opening {0}…", name)
+        let message = L("Opening {0}…", name)
         show(.working, message)
         let id = UUID().uuidString
         appStartupFeedbackID = id
@@ -1993,11 +1337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let name = store.phone(profileID)?.apps.first { $0.package == package }?.name ?? package
         var retry = false
         var actions: [(title: String, run: () -> Void)] = []
-        if profileID != nil { actions.append((L("다시 시도", "Try again"), { retry = true })) }
-        actions.append((L("진단 보기", "Diagnostics"), { [weak self] in self?.openLog(.mirror) }))
-        AppAlert.show(title: L("{0} 앱을 여는 데 시간이 너무 오래 걸렸어요", "{0} took too long to open", name),
-                      body: L("휴대폰에서 영상이 들어오지 않아 앱 창 열기를 중단했어요. 휴대폰 연결을 확인하고 다시 시도하세요.",
-                              "No video arrived from your phone, so Paneo stopped opening the app. Check your phone’s connection and try again."),
+        if profileID != nil { actions.append((L("Try again"), { retry = true })) }
+        actions.append((L("Diagnostics"), { [weak self] in self?.openLog(.mirror) }))
+        AppAlert.show(title: L("{0} took too long to open", name),
+                      body: L("No video arrived from your phone, so Paneo stopped opening the app. Check your phone’s connection and try again."),
                       actions: actions, onDismissed: { [weak self] in
             guard let self else { return }
             self.appStartupDecisionPending = false
@@ -2015,7 +1358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func appLaunchFailed(_ package: String, _ message: String) {
         log("Android app \(package): \(message)")
-        AppAlert.show(title: L("Android 앱을 열지 못했어요", "Couldn't open Android app"), body: "\(package) · \(message)")
+        AppAlert.show(title: L("Couldn't open Android app"), body: "\(package) · \(message)")
     }
 
     private func mirrorDidExit(_ target: ScreenMirror.Target, code: Int32, byUser: Bool) {
@@ -2024,12 +1367,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !byUser && code != 0 {
             switch target {
             case .screen:
-                showReconnectAlert(title: L("미러링이 끊겼어요", "Mirroring stopped"),
-                                   body: L("연결 상태와 미러링 로그를 확인하세요.", "Check the connection and mirroring log.")) { [weak self] in
+                showReconnectAlert(title: L("Mirroring stopped"),
+                                   body: L("Check the connection and mirroring log.")) { [weak self] in
                     self?.reviveNow()
                 }
             case .app(let package):
-                appLaunchFailed(package, L("scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요.", "scrcpy exited. See the mirroring log."))
+                appLaunchFailed(package, L("scrcpy exited. See the mirroring log."))
             }
         }
         refresh()
@@ -2083,14 +1426,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let connection = settingsModel.connectionGeneration
         let name = phone.apps.first { $0.package == package }?.name ?? package
         let alert = NSAlert()
-        alert.messageText = L("{0} 크기를 기본값으로 되돌릴까요?", "Reset {0} to Default Size?", name)
+        alert.messageText = L("Reset {0} to Default Size?", name)
         alert.informativeText = context.resetsAspectRatio
-            ? L("앱 창이 기본 크기와 화면 비율로 다시 열립니다. 앱에서 저장하지 않은 변경 사항이 사라질 수 있어요.",
-                "The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost.")
-            : L("앱 창이 기본 크기로 다시 열립니다. 앱에서 저장하지 않은 변경 사항이 사라질 수 있어요.",
-                "The app window will reopen at its default size. Unsaved changes in the app may be lost.")
-        alert.addButton(withTitle: L("크기 재설정", "Reset Size"))
-        alert.addButton(withTitle: L("취소", "Cancel"))
+            ? L("The app window will reopen at its default size and aspect ratio. Unsaved changes in the app may be lost.")
+            : L("The app window will reopen at its default size. Unsaved changes in the app may be lost.")
+        alert.addButton(withTitle: L("Reset Size"))
+        alert.addButton(withTitle: L("Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         // A modal alert can process new launches or connection changes. Mirror also checks the live session token.
         guard alert.runModal() == .alertFirstButtonReturn, !busy, store.activeID == profileID,
@@ -2105,7 +1446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openLog(_ log: PhoneLog = .app) {
         guard NSWorkspace.shared.open(log.url) else {
-            AppAlert.show(title: L("로그를 열 수 없어요", "Couldn’t open log"), body: log.url.path)
+            AppAlert.show(title: L("Couldn’t open log"), body: log.url.path)
             return
         }
     }
@@ -2117,53 +1458,3 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 }
-
-// Exercise the actual settings window (including its native toolbar) in the
-// existing developer snapshot mode. Never load real profiles or start ADB.
-private func saveSettingsSnapshots(to directory: URL) {
-    let suite = "Paneo.Snapshots.\(UUID().uuidString)"
-    guard let defaults = UserDefaults(suiteName: suite) else { return }
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let store = PhoneStore(defaults: defaults)
-    let phone = PhoneProfile(name: "V2339A", model: "V2339A")
-    store.add(phone)
-    store.add(PhoneProfile(name: "Pixel 8", model: "Pixel 8", transport: .usb))
-    store.select(phone.id, paused: true)
-    let window = makePhoneSettingsWindow(model: SettingsModel(store: store), onClose: {})
-    defer { window.close() }
-    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-        window.appearance = NSAppearance(named: appearance)
-        window.displayIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
-        guard let frame = window.contentView?.superview else { continue }
-        frame.layoutSubtreeIfNeeded()
-        guard let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { continue }
-        frame.cacheDisplay(in: frame.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("settings-\(name).png"))
-    }
-}
-
-// MARK: - Executable entry point
-let app = NSApplication.shared
-if CommandLine.arguments.contains("--uninstall") {
-    AppInstall.uninstall()
-    exit(0)
-}
-if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
-    app.setActivationPolicy(.prohibited)
-    let directory = URL(fileURLWithPath: CommandLine.arguments[i + 1])
-    saveSnapshots(to: directory)
-    saveSettingsSnapshots(to: directory)
-    exit(0)
-}
-// (개발용) 로컬 네트워크 권한 상태를 로그에 남기고 끝: open -n <앱> --args --check-network
-// 터미널에서 실행 파일을 바로 띄우면 터미널의 권한이 확인되므로 open으로 띄운다
-if CommandLine.arguments.contains("--check-network") {
-    app.setActivationPolicy(.prohibited)
-    LocalNetwork.check(timeout: 5) { s in log(L("로컬 네트워크 확인: ", "Local Network check: ") + "\(s)"); exit(0) }
-    app.run()
-}
-let delegate = AppDelegate()
-app.delegate = delegate
-app.setActivationPolicy(.accessory)
-app.run()

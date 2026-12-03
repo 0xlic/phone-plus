@@ -4,6 +4,7 @@
 #       다른 인증서를 쓰려면 SIGN_ID="..." ./mac/build_app.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/mac/sources.sh"
 NAME="Paneo"
 EXECUTABLE="paneo"
 APP="$ROOT/dist/$NAME.app"
@@ -21,7 +22,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/paneo-build.XXXXXXXX")"
 trap 'if [[ "$TMP" == /*/paneo-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
-        "$ROOT/mac/main.swift" "$ROOT/mac/Setup.swift" "$ROOT/mac/Mirror.swift" "$ROOT/mac/ScreenWindowSize.swift" "$ROOT/mac/ProjectionResetButton.swift" "$ROOT/mac/ProjectionWindowMonitor.swift" "$ROOT/mac/Update.swift" "$ROOT/mac/Panel.swift" "$ROOT/mac/Permission.swift" "$ROOT/mac/Phones.swift" "$ROOT/mac/PhoneSettings.swift" "$ROOT/mac/AppShortcuts.swift" "$ROOT/mac/AndroidAppIcons.swift" -o "$TMP/$arch"
+        "$ROOT/mac/EntryPoint/main.swift" "${APP_SOURCES[@]}" -o "$TMP/$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
         "$ROOT/mac/NativeLauncher/Installer.swift" -o "$TMP/installer-$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
@@ -51,7 +52,7 @@ cat > "$NOTIFIER/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
+cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/android/android-icon-reader.jar" "$APP/Contents/Resources/"
 swift "$ROOT/assets/compose_icon.swift" --device "$ROOT/assets/interface-phone.png" "$TMP"
 iconutil -c icns "$TMP/DeviceIcon.iconset" -o "$APP/Contents/Resources/DeviceIcon.icns"
 cp "$ROOT"/assets/sidebar-icons/sidebar-*.png "$APP/Contents/Resources/"
@@ -105,7 +106,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
         </dict>
     </array>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string><string>ja</string><string>zh-Hans</string><string>zh-Hant</string></array>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string></array>
     <!-- 앱이 띄운 adb 서버가 같은 Wi-Fi의 휴대폰에 붙으려면 로컬 네트워크 권한이 필요 -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>Needed to find your phone on Wi-Fi and reconnect wireless debugging.</string>
@@ -119,12 +120,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# 언어: macOS가 이 lproj들 중에서 고른다 (없는 언어는 영어). 권한 안내문(InfoPlist.strings)과 앱 화면이 같은 규칙
-# 한국어·영어 화면 문구는 코드 안에, 일본어·중국어는 assets/i18n/<lang>.strings → <lang>.lproj/App.strings
-mkdir -p "$APP/Contents/Resources/en.lproj" "$APP/Contents/Resources/ko.lproj"
+# English is the fallback. Package Chinese UI strings and permission prompts.
+mkdir -p "$APP/Contents/Resources/en.lproj"
 echo '"NSLocalNetworkUsageDescription" = "Needed to find your phone on Wi-Fi and reconnect wireless debugging.";' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
-echo '"NSLocalNetworkUsageDescription" = "무선 디버깅 중인 휴대폰을 찾고 다시 연결하기 위해 로컬 네트워크 접근이 필요합니다.";' > "$APP/Contents/Resources/ko.lproj/InfoPlist.strings"
-for lang in ja zh-Hans zh-Hant; do
+for lang in zh-Hans zh-Hant; do
     mkdir -p "$APP/Contents/Resources/$lang.lproj"
     cp "$ROOT/assets/i18n/$lang.strings" "$APP/Contents/Resources/$lang.lproj/App.strings"
     cp "$ROOT/assets/i18n/$lang.InfoPlist.strings" "$APP/Contents/Resources/$lang.lproj/InfoPlist.strings"

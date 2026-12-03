@@ -11,7 +11,7 @@ here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
 platform="$sdk/platforms/android-34/android.jar"
 d8="$sdk/build-tools/34.0.0/d8"
-output="$here/../assets/android-icon-reader.jar"
+output="$here/android-icon-reader.jar"
 if [[ -n "${JAVA_HOME:-}" ]]; then
     export PATH="$JAVA_HOME/bin:$PATH"
 fi

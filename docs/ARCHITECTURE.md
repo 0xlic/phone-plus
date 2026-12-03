@@ -1,4 +1,41 @@
-# 多窗口主线程开销验证
+# 仓库体检与 Windows 移植边界
+
+## 现有代码如何复用
+
+| 目录 | 职责 | Windows 接入点 |
+| --- | --- | --- |
+| `shared/` | 只依赖 Foundation 的 ADB 设备列表解析、连接身份比较、投屏 URL 解析及校验 | Swift 宿主可直接编译同一组源码。采用其他语言时，可用相同输入输出验证实现。 |
+| `android/` | 设备端图标读取器的 Java 源码、可复现构建脚本和预编译 DEX JAR | 两个桌面端可打包同一份 JAR，按此目录 README 的协议经 ADB 调用。 |
+| `mac/Connection/` | 托管 ADB 子进程、Bonjour 发现、IOKit USB 热插拔和重连策略 | Windows 需要自己的进程生命周期、工具发现、设备通知和网络发现实现。 |
+| `mac/` | AppKit/SwiftUI、配置存储、scrcpy 会话管理、窗口跟踪及原生快捷方式 | 托盘、窗口、快捷方式、配置路径和安装包由各桌面端负责。 |
+| `assets/` | 图标源文件、macOS 界面资源和本地化字符串 | 可复用图标原稿。Windows 安装资源和本地化产物由其打包入口生成。 |
+
+macOS 程序入口位于 `mac/EntryPoint/main.swift`。宿主构建和两组集成测试从 `mac/sources.sh` 获取同一份源码清单，各自编入自己的入口。运行 `bash mac/test_phone_profiles.sh` 也会单独编译共享测试，能发现共享层意外引用宿主类型的问题。
+
+安装 Swift 工具链后，可在 Windows PowerShell 的仓库根目录运行共享测试。该命令用于首次 Windows 验证，本次仅在 macOS 执行了等价编译。
+
+```powershell
+$sources = (Get-ChildItem shared/*.swift).FullName
+$exe = Join-Path $env:TEMP 'paneo-shared-tests.exe'
+swiftc -swift-version 5 @sources shared/Tests/main.swift -o $exe
+if ($LASTEXITCODE -eq 0) { & $exe }
+```
+
+## 架构问题与移植顺序
+
+1. **连接策略仍与宿主服务耦合。** `Reviver.connect` 在一次流程内查找 ADB、检查端口、验证设备身份并决定何时重连。移植时先用 Windows 上的 `adb.exe devices -l` 采集 USB、未授权设备、模拟器及 Wi‑Fi 的实际输出，特别验证 USB 行中是否含解析器依赖的 `usb:` 字段。保留同序列号消歧、重插后的 transport ID 校验和独立 ADB 端口 5038。
+2. **桌面控制器仍集中管理多类状态。** `AppDelegate` 同时维护连接、快捷方式同步、投屏启动队列和视图反馈。下一步适合提取连接状态转换，给它输入设备快照和用户动作，单测覆盖断线、主动暂停和 Wi‑Fi 转 USB。平台通知和弹窗继续留在宿主侧。
+3. **scrcpy 探测与打包依赖平台。** 当前构建同时生成 arm64 和 x86_64 主程序，内置 scrcpy 按构建机器架构选取。Windows 首个端到端里程碑应覆盖启动和回收受管进程、只向所选设备投屏、退出后保留用户已有的 ADB 服务；之后再接协议注册、应用快捷方式和安装包。
+
+## 性能发现
+
+| 路径 | 证据 | 处理 |
+| --- | --- | --- |
+| 已连接手机的状态刷新 | 原先 Wi‑Fi 分支先确认当前连接，再查找可切换的 USB 设备，每轮执行两次 `adb devices -l`；定时器与菜单点击都能触发刷新。 | 两项判断共用本轮设备列表，枚举降为一次。前一轮仍在处理时合并重复请求，切换手机后的过期结果仍通过轮询序号和当前配置 ID 识别并丢弃。 |
+| 投屏窗口跟踪 | 旧实现中，每个重置按钮每 50 ms 在主线程查询可见窗口，每个尺寸跟踪器另有 80 ms 定时器。 | 所有按钮与尺寸跟踪器共用一次后台窗口查询，主线程按同一份快照更新。点击重置时即时复核遮挡，最后一个观察者退出时停表。 |
+| 应用目录与连接操作共用串行队列 | `refreshCatalogIfNeeded` 将 `scrcpy --list-apps` 排入连接队列，命令超时设置为 35 秒。读取期间全局 busy 标记会推迟投屏启动，并跳过定时状态检查。 | 在应用数量多的真机上记录目录读取时间及其对投屏启动延迟的影响。目录读取和投屏启动共用设备上的 scrcpy 服务端 JAR，调整调度时要保留两者的互斥。 |
+
+### 多窗口主线程开销验证
 
 在 Apple Silicon、macOS 27.2 上，用四个独立 AppKit 进程各创建一个互不遮挡的窗口。每个窗口都绑定实际的重置按钮和尺寸跟踪器。保持四个按钮可见，预热 0.4 秒，再用线程 CPU 时钟记录 2.5 秒。优化前后均以 `swiftc -O` 编译，各测三轮，交替运行。
 

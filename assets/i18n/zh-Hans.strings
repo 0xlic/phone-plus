@@ -813,3 +813,7 @@
 "A screen recording is in progress. Switching to USB will save the recording and reopen your mirroring windows." = "当前正在录制屏幕。切换到 USB 会先保存当前录制，并重新打开镜像窗口。";
 "Switch to USB" = "切换到 USB";
 "Switching to USB…" = "正在切换到 USB…";
+
+/* Seamless window resizing */
+"  Resize replacement ended, code " = "  调整窗口尺寸的镜像进程已退出，退出码 ";
+"  Seamless resize failed: " = "  无缝调整窗口尺寸失败：";

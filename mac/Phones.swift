@@ -52,8 +52,6 @@ struct AppResolution: Codable, Equatable {
 
 enum AppDisplayMode: String, Codable { case phone, flexible, tablet }
 
-enum PhoneTransport: String, Codable { case wireless, usb }
-
 struct PhoneProfile: Identifiable, Codable {
     var id = UUID()
     var name: String
@@ -130,7 +128,7 @@ final class PhoneStore: ObservableObject {
             activeID = saved.phones.contains { $0.id == saved.activeID } ? saved.activeID : nil
             paused = saved.paused
         } else if defaults.object(forKey: key) == nil, let addr = defaults.string(forKey: "lastAddr") {
-            let name = defaults.string(forKey: "lastPhoneName") ?? L("휴대폰", "Phone")
+            let name = defaults.string(forKey: "lastPhoneName") ?? L("Phone")
             let phone = PhoneProfile(name: name, model: name, address: addr, mirror: .legacy(defaults))
             phones = [phone]
             activeID = phone.id

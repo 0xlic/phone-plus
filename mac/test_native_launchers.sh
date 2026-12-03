@@ -80,10 +80,8 @@ ln -s "$LAUNCHER" "$DIR/alias.app"
 expect_failure "$INSTALLER" install --package "$PKG" --name alias --directory "$DIR" --icon "$ROOT/assets/icon.png"
 expect_failure "$INSTALLER" remove --package "$PKG" --name alias --directory "$DIR"
 [[ -L "$DIR/alias.app" && -f "$LAUNCHER/sentinel" ]]
-awk '/^\/\/ MARK: - Executable entry point$/ { exit } { print }' "$ROOT/mac/main.swift" > "$TMP/AppController.swift"
-swiftc -swift-version 5 -parse-as-library "$TMP/AppController.swift" \
-    "$ROOT/mac/"{AndroidAppIcons,AppShortcuts,Mirror,Panel,Permission,PhoneSettings,Phones,ProjectionResetButton,ProjectionWindowMonitor,ScreenWindowSize,Setup,Update}.swift \
-    "$ROOT/mac/Tests/AppShortcutsTests.swift" -o "$TMP/test-mappings"
+source "$ROOT/mac/sources.sh"
+swiftc -swift-version 5 -parse-as-library "${APP_SOURCES[@]}" "$ROOT/mac/Tests/AppShortcutsTests.swift" -o "$TMP/test-mappings"
 "$TMP/test-mappings" "$HELPERS/paneo-native-launcher" \
     "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/DeviceIcon.icns"
 echo 'Native launcher packaging and installation checks passed.'
