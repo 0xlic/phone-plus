@@ -12,7 +12,10 @@ BUNDLE_ID="io.github.0xlic.phone-plus"
 
 rm -rf "$APP"
 HELPERS="$APP/Contents/Helpers"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$HELPERS"
+NOTIFIER="$HELPERS/Paneo Notifications.app"
+NOTIFIER_EXECUTABLE="paneo-notifications"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" \
+    "$NOTIFIER/Contents/MacOS" "$NOTIFIER/Contents/Resources"
 # Universal (Apple silicon + Intel)
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/paneo-build.XXXXXXXX")"
 trap 'if [[ "$TMP" == /*/paneo-build.* && -d "$TMP" ]]; then rm -rf -- "$TMP"; fi' EXIT
@@ -23,16 +26,52 @@ for arch in arm64 x86_64; do
         "$ROOT/mac/NativeLauncher/Installer.swift" -o "$TMP/installer-$arch"
     swiftc -O -swift-version 5 -target "$arch-apple-macos13" \
         "$ROOT/mac/NativeLauncher/Launcher.swift" -o "$TMP/launcher-$arch"
+    swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos13" \
+        "$ROOT/mac/NativeLauncher/Notifications.swift" -o "$TMP/notifier-$arch"
 done
 lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/$EXECUTABLE"
 lipo -create "$TMP/installer-arm64" "$TMP/installer-x86_64" -output "$HELPERS/paneo-native-installer"
 lipo -create "$TMP/launcher-arm64" "$TMP/launcher-x86_64" -output "$HELPERS/paneo-native-launcher"
+lipo -create "$TMP/notifier-arm64" "$TMP/notifier-x86_64" -output "$NOTIFIER/Contents/MacOS/$NOTIFIER_EXECUTABLE"
+cp "$ROOT/assets/AppIcon.icns" "$NOTIFIER/Contents/Resources/"
+cat > "$NOTIFIER/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>io.github.0xlic.paneo.notifications</string>
+    <key>CFBundleName</key><string>$NAME</string>
+    <key>CFBundleDisplayName</key><string>$NAME</string>
+    <key>CFBundleExecutable</key><string>$NOTIFIER_EXECUTABLE</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
 cp "$ROOT/assets/AppIcon.icns" "$ROOT/assets/interface-phone.png" "$ROOT/assets/android-icon-reader.jar" "$APP/Contents/Resources/"
 swift "$ROOT/assets/compose_icon.swift" --device "$ROOT/assets/interface-phone.png" "$TMP"
 iconutil -c icns "$TMP/DeviceIcon.iconset" -o "$APP/Contents/Resources/DeviceIcon.icns"
 cp "$ROOT"/assets/sidebar-icons/sidebar-*.png "$APP/Contents/Resources/"
 # 메뉴 막대 상태 아이콘 마스크 (assets/make_icons.sh)
 cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-dot.png" "$APP/Contents/Resources/"
+
+# 내장 scrcpy 번들 (HiDPI --flex-display 포함). 없으면 tools/build_scrcpy.sh 로 생성
+# 코드 서명 규칙상 실행 파일·dylib는 Contents/Helpers/scrcpy/, 데이터 파일은 Contents/Resources/scrcpy/ 에 분리 배치
+HOST_ARCH="$(uname -m)"
+SCRCPY_BUNDLE="${SCRCPY_BUNDLE:-$ROOT/.build/scrcpy-bundle/$HOST_ARCH}"
+if [ -z "${SKIP_BUNDLED_SCRCPY:-}" ]; then
+    if [ ! -x "$SCRCPY_BUNDLE/scrcpy" ] || [ ! -f "$SCRCPY_BUNDLE/scrcpy-server" ]; then
+        "$ROOT/tools/build_scrcpy.sh"
+    fi
+    mkdir -p "$HELPERS/scrcpy" "$APP/Contents/Resources/scrcpy"
+    cp "$SCRCPY_BUNDLE/scrcpy" "$HELPERS/scrcpy/scrcpy"
+    ditto "$SCRCPY_BUNDLE/lib" "$HELPERS/scrcpy/lib"
+    cp "$SCRCPY_BUNDLE/scrcpy-server" "$SCRCPY_BUNDLE/paneo-scrcpy.json" "$SCRCPY_BUNDLE/NOTICE.txt" \
+        "$APP/Contents/Resources/scrcpy/"
+fi
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -42,7 +81,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleName</key><string>$NAME</string>
     <key>CFBundleDisplayName</key><string>$NAME</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleVersion</key><string>7</string>
+    <key>CFBundleVersion</key><string>8</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>$EXECUTABLE</string>
@@ -93,14 +132,26 @@ done
 
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')}"
 if [ -n "$SIGN_ID" ]; then
-    for helper in "$HELPERS/paneo-native-installer" "$HELPERS/paneo-native-launcher"; do
+    if [ -d "$HELPERS/scrcpy" ]; then
+        for lib in "$HELPERS/scrcpy/lib/"*.dylib; do
+            [ -f "$lib" ] && codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$lib"
+        done
+        codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPERS/scrcpy/scrcpy"
+    fi
+    for helper in "$HELPERS/paneo-native-installer" "$HELPERS/paneo-native-launcher" "$NOTIFIER"; do
         codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
     done
     codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP" 2>/dev/null \
         || codesign --force --options runtime --sign "$SIGN_ID" "$APP"
     echo "서명: $SIGN_ID"
 else
-    for helper in "$HELPERS/paneo-native-installer" "$HELPERS/paneo-native-launcher"; do
+    if [ -d "$HELPERS/scrcpy" ]; then
+        for lib in "$HELPERS/scrcpy/lib/"*.dylib; do
+            [ -f "$lib" ] && codesign --force -s - "$lib"
+        done
+        codesign --force -s - "$HELPERS/scrcpy/scrcpy"
+    fi
+    for helper in "$HELPERS/paneo-native-installer" "$HELPERS/paneo-native-launcher" "$NOTIFIER"; do
         codesign --force -s - "$helper"
     done
     codesign --force -s - --identifier "$BUNDLE_ID" "$APP"

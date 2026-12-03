@@ -22,12 +22,17 @@ struct PhoneProfilesTests {
         let backup = PhoneProfile(name: "Backup", model: "Pixel")
         store.add(backup)
         let app = ProjectionApp(package: "com.example.app", name: "Example")
-        store.update(backup.id) { $0.mirror.audio = false; $0.apps.append(app) }
-        precondition(store.activeID == primary.id && store.phones[0].mirror.audio)
+        store.update(backup.id) {
+            $0.mirror.audio = false
+            $0.mirror.preventAutoLock = true
+            $0.apps.append(app)
+        }
+        precondition(store.activeID == primary.id && store.phones[0].mirror.audio && !primary.mirror.preventAutoLock)
         store.select(backup.id, paused: true)
         let reopened = PhoneStore(defaults: defaults)
         precondition(reopened.activeID == backup.id && reopened.paused)
         precondition(reopened.phone(backup.id)?.apps == [app] && reopened.phone(backup.id)?.mirror.audio == false)
+        precondition(reopened.phone(backup.id)?.mirror.preventAutoLock == true)
         reopened.remove(backup.id)
         precondition(reopened.activeID == nil && reopened.phones.count == 1)
         reopened.remove(primary.id)
@@ -92,11 +97,90 @@ struct PhoneProfilesTests {
         testAndroidAppIcons()
         testMirrorAudio()
         testProjectionLaunchSizes()
+        testSeamlessFlexResize()
+        testBundledHiDPIFlexDisplay()
         testProjectionStartupTimeout()
+        testMirrorAutoLock()
         testScreenWindowObservation()
         testCastAvailability()
         testLatencyProbe()
         print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, and menu tests passed")
+    }
+
+    private static func testMirrorAutoLock() {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! files.createDirectory(at: root, withIntermediateDirectories: true)
+        let mirror = ScreenMirror()
+        defer { mirror.stopAll(); try? files.removeItem(at: root) }
+        let fake = root.appendingPathComponent("scrcpy")
+        let script = #"""
+        #!/bin/bash
+        cd "$(dirname "$0")" || exit 1
+        if [[ " $* " == *" --keep-active "* ]]; then
+            printf '%s\n' "$@" >> keep-awake
+            trap 'touch keeper-stopped; exit 0' TERM
+            echo '[server] INFO: Device: Test'
+        else
+            printf '%s\n' "$@" >> windows
+            echo 'INFO: Texture: 800x600'
+        fi
+        while :; do sleep 0.05; done
+        """#
+        try! script.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        func args(_ receipt: String) -> [String] {
+            let value = try? String(contentsOf: root.appendingPathComponent(receipt), encoding: .utf8)
+            return value?.split(whereSeparator: \.isNewline).map(String.init) ?? []
+        }
+        let app = ScreenMirror.Target.app("com.example.app")
+        let flags = "--new-display\n--start-app=name\n--no-vd-system-decorations\n"
+        let modern = ScreenMirror.AppLaunchSupport(help: flags + "--keep-active\n", exitCode: 0)
+        let legacy = ScreenMirror.AppLaunchSupport(help: flags, exitCode: 0)
+        func launch(_ target: ScreenMirror.Target, support: ScreenMirror.AppLaunchSupport = modern,
+                    preventAutoLock: Bool = true, screenOff: Bool = true) {
+            var ready = false
+            let result = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/false", serial: "phone", title: "Test",
+                                      preferences: MirrorPreferences(audio: false, turnScreenOff: screenOff,
+                                                                     preventAutoLock: preventAutoLock),
+                                      appLaunchSupport: support) { ready = true }
+            precondition(result.ok, result.message)
+            wait("Timed out starting mirror") { ready }
+        }
+        launch(app, preventAutoLock: false)
+        precondition(args("keep-awake").isEmpty)
+        mirror.stop(app)
+        wait("Unprotected app did not exit") { !mirror.hasActiveSessions }
+
+        launch(.screen, support: legacy)
+        precondition(args("keep-awake").isEmpty && args("windows").contains("--turn-screen-off"))
+        mirror.stop(.screen)
+        wait("Legacy mirror did not exit") { !mirror.hasActiveSessions }
+
+        launch(app)
+        let keeper = args("keep-awake")
+        precondition(["--keep-active", "--turn-screen-off", "--no-power-on", "--no-video", "--no-window"]
+            .allSatisfy(keeper.contains) && !keeper.contains("--new-display"),
+            "App-only projection must keep the physical screen active and allow it to be turned off")
+        launch(.screen)
+        precondition(args("keep-awake") == keeper, "Both windows must share one keep-awake connection")
+        precondition(args("windows").filter { $0 == "--turn-screen-off" }.count == 1,
+                     "Only the keeper controls screen power when auto-lock prevention is enabled")
+        let stopped = root.appendingPathComponent("keeper-stopped").path
+        var appExited = false
+        mirror.onExit = { target, _, _ in if target == app { appExited = true } }
+        mirror.stop(app)
+        wait("App projection did not exit") { appExited }
+        precondition(mirror.isRunning(.screen) && !files.fileExists(atPath: stopped))
+        mirror.stop(.screen)
+        wait("Keep-awake session must stop after the last projection") {
+            files.fileExists(atPath: stopped) && !mirror.hasActiveSessions
+        }
+
+        launch(.screen, screenOff: false)
+        precondition(args("keep-awake").filter { $0 == "--keep-active" }.count == 2)
+        precondition(args("keep-awake").filter { $0 == "--turn-screen-off" }.count == 1,
+                     "Preventing auto-lock must also work with the physical screen on")
     }
 
     private static func testSavedTransport() {
@@ -107,9 +191,13 @@ struct PhoneProfilesTests {
         let encoded = try! JSONEncoder().encode(legacy)
         var oldProfile = (try! JSONSerialization.jsonObject(with: encoded)) as! [String: Any]
         oldProfile.removeValue(forKey: "transport")
+        var oldMirror = oldProfile["mirror"] as! [String: Any]
+        oldMirror.removeValue(forKey: "preventAutoLock")
+        oldProfile["mirror"] = oldMirror
         defaults.set(try! JSONSerialization.data(withJSONObject: ["activeID": legacy.id.uuidString, "paused": false, "phones": [oldProfile]]), forKey: "phoneProfiles.v1")
         let store = PhoneStore(defaults: defaults)
         precondition(store.phone(legacy.id)?.transport == .wireless && store.phone(legacy.id)?.address == legacy.address)
+        precondition(store.phone(legacy.id)?.mirror.preventAutoLock == false)
         let wired = PhoneProfile(name: "USB phone", model: "Pixel", hardwareSerial: "H123", transport: .usb, usbSerial: "CableSerial123")
         store.add(wired)
         store.select(wired.id, paused: true)
@@ -145,6 +233,12 @@ struct PhoneProfilesTests {
                      "Narrow windows must preserve at least 360 dp at high DPI")
         precondition(!FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 390, height: 868)!,
                                                                    to: AppResolution(width: 430, height: 956)!))
+        precondition(!FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 960, height: 600)!,
+                                                                   to: AppResolution(width: 1020, height: 600)!),
+                     "Small aspect-ratio nudges should stay smoothly scaled without recreating the display")
+        precondition(FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 490, height: 510)!,
+                                                                  to: AppResolution(width: 510, height: 490)!),
+                     "Crossing portrait to landscape must reapply the virtual display")
         precondition(FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 390, height: 868)!,
                                                                   to: AppResolution(width: 700, height: 800)!))
         precondition(FlexibleDisplayGeometry.shouldReapplyDisplay(from: AppResolution(width: 480, height: 480)!,
@@ -699,7 +793,7 @@ struct PhoneProfilesTests {
 
         let screenArgs = launch(.screen, "screen", flexSupport, oldSize, mode: .tablet)
         precondition(screenArgs.contains("--window-width=393") && screenArgs.contains("--window-height=824"))
-        precondition(screenArgs.contains("--stay-awake") && screenArgs.contains("--keyboard=uhid") &&
+        precondition(!screenArgs.contains("--stay-awake") && screenArgs.contains("--keyboard=uhid") &&
                      screenArgs.contains("--turn-screen-off") && screenArgs.contains("--always-on-top") &&
                      screenArgs.contains { $0.hasPrefix("--record=") })
         precondition(!screenArgs.contains { $0.hasPrefix("--new-display") || $0.hasPrefix("--start-app") || $0.hasPrefix("--verbosity") } &&
@@ -768,6 +862,282 @@ struct PhoneProfilesTests {
         wait("Timed out waiting for quick scrcpy exit") { quickExited }
     }
 
+    private static func testSeamlessFlexResize() {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-seamless-resize-\(UUID())")
+        try! files.createDirectory(at: root, withIntermediateDirectories: false)
+        let mirror = ScreenMirror()
+        defer {
+            mirror.stopAll()
+            try? files.removeItem(at: root)
+        }
+        let logFile = root.appendingPathComponent("launches.log")
+        let gateFile = root.appendingPathComponent("gate")
+        let failNextFile = root.appendingPathComponent("fail-next")
+        let fake = root.appendingPathComponent("fake-scrcpy")
+        try! """
+        #!/bin/sh
+        printf '%s\\t%s\\n' "$$" "$*" >> "\(logFile.path)"
+        case " $* " in
+            *" --no-video "*)
+                printf '[server] INFO: Device: [Test] Phone (Android 15)\\r\\n'
+                exec /bin/sleep 30 ;;
+        esac
+        if [ -f "\(failNextFile.path)" ]; then
+            /bin/rm -f "\(failNextFile.path)"
+            exit 1
+        fi
+        while [ -f "\(gateFile.path)" ]; do
+            /bin/sleep 0.02
+        done
+        printf 'INFO: Texture: 1256x2800\\r\\n'
+        exec /bin/sleep 30
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        func launchEntries() -> [(pid: pid_t, args: String)] {
+            let text = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "\t", maxSplits: 1)
+                guard parts.count == 2, let pid = pid_t(parts[0]) else { return nil }
+                return (pid, String(parts[1]))
+            }
+        }
+
+        let profileID = UUID()
+        let package = "com.tencent.qqmusicpad"
+        let target = ScreenMirror.Target.app(package)
+        let help = """
+          --new-display[=size]
+          --start-app=name
+          --no-vd-system-decorations
+          -x, --flex-display
+          --no-window-aspect-ratio-lock
+          --render-fit=mode
+          --no-video
+          --no-window
+          -n, --no-control
+        """
+        let support = ScreenMirror.AppLaunchSupport(help: help, exitCode: 0)
+        let phoneMetrics = PhoneDisplayMetrics(size: AppResolution(width: 1260, height: 2800)!, dpi: 560)
+        let defaultWindow = AppResolution(width: 390, height: 868)!
+        var exits: [(ScreenMirror.Target, Int32, Bool)] = []
+        var launchErrors: [(String, String)] = []
+        var savedSizes: [AppResolution?] = []
+        mirror.onExit = { exits.append(($0, $1, $2)) }
+        mirror.onAppLaunchError = { launchErrors.append(($0, $1)) }
+        mirror.onAppResolutionChange = { _, _, size in savedSizes.append(size) }
+
+        var started = false
+        let initial = mirror.start(target, scrcpy: fake.path, adb: "/usr/bin/true", serial: "phone",
+                                   title: "QQ Music HD", preferences: MirrorPreferences(audio: true),
+                                   profileID: profileID, appLaunchSupport: support, appResolution: nil,
+                                   appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
+                                   defaultFlexWindow: defaultWindow) { started = true }
+        precondition(initial.ok, initial.message)
+        wait("Timed out waiting for initial flex launch") { started && launchEntries().count == 1 }
+        let first = launchEntries()[0]
+        precondition(!first.args.contains("--no-audio"), "Initial session must forward audio")
+
+        // Gate the replacement so we can verify the old process stays alive while the new one warms up.
+        try! "hold".write(to: gateFile, atomically: true, encoding: .utf8)
+        let wideSize = AppResolution(width: 960, height: 600)!
+        let placement = ScreenWindowPlacement(windowFrame: CGRect(x: -420, y: -120, width: 960, height: 628), titleBarHeight: 28)!
+        mirror.handleFlexWindowResize(target, size: wideSize, placement: placement)
+        wait("Timed out waiting for overlapping replacement launch") { launchEntries().count == 2 }
+        let second = launchEntries()[1]
+        precondition(kill(first.pid, 0) == 0, "Old window must stay running while the replacement prepares")
+        precondition(mirror.isRunning(target) && exits.isEmpty, "Seamless resize must not report session exit")
+        precondition(second.args.contains("--no-audio") &&
+                     second.args.contains("--new-display=2432x1520/405") &&
+                     second.args.contains("--window-width=960") && second.args.contains("--window-height=600") &&
+                     second.args.contains("--window-x=-420") && second.args.contains("--window-y=-92"),
+                     "Replacement must match window geometry and avoid fighting the active audio stream: \(second.args)")
+
+        // Release the gate: replacement becomes active, old session exits, and headless audio relay takes over.
+        try! files.removeItem(at: gateFile)
+        wait("Timed out waiting for audio relay handoff after replacement") {
+            launchEntries().count == 3 && kill(first.pid, 0) != 0
+        }
+        let relay = launchEntries()[2]
+        precondition(relay.args.contains("--no-video") && relay.args.contains("--no-window") && relay.args.contains("--no-control"),
+                     "Headless audio relay must run without a window or video: \(relay.args)")
+        precondition(mirror.isRunning(target) && kill(second.pid, 0) == 0 && exits.isEmpty && launchErrors.isEmpty,
+                     "Replacing the flex display must keep the app running with no exit callback")
+        precondition(savedSizes.last == wideSize)
+
+        // A failed replacement must leave the existing window running untouched.
+        try! "fail".write(to: failNextFile, atomically: true, encoding: .utf8)
+        mirror.handleFlexWindowResize(target, size: AppResolution(width: 420, height: 860)!, placement: placement)
+        wait("Timed out waiting for failed replacement attempt") { launchEntries().count == 4 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        precondition(mirror.isRunning(target) && kill(second.pid, 0) == 0 && kill(relay.pid, 0) == 0 &&
+                     exits.isEmpty && launchErrors.isEmpty,
+                     "A failed seamless resize must keep the current window and audio relay alive")
+
+        // A subsequent resize reuses the running audio relay without restarting it.
+        mirror.handleFlexWindowResize(target, size: AppResolution(width: 440, height: 880)!, placement: placement)
+        wait("Timed out waiting for second seamless replacement") {
+            launchEntries().count == 5 && kill(second.pid, 0) != 0
+        }
+        let third = launchEntries()[4]
+        precondition(third.args.contains("--no-audio") && kill(third.pid, 0) == 0 && kill(relay.pid, 0) == 0 &&
+                     launchEntries().count == 5 && exits.isEmpty,
+                     "Subsequent resizes must reuse the headless audio relay without restarting it")
+
+        // Closing the window stops both the app session and the headless audio relay.
+        mirror.stop(target)
+        wait("Timed out waiting for session and audio relay shutdown") {
+            exits.count == 1 && !mirror.hasActiveSessions && kill(relay.pid, 0) != 0
+        }
+        precondition(exits[0].0 == target && exits[0].2 == true)
+    }
+
+    private static func testBundledHiDPIFlexDisplay() {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-bundled-scrcpy-\(UUID())")
+        let bundle = root.appendingPathComponent("Paneo.app", isDirectory: true)
+        let scrcpyDir = bundle.appendingPathComponent("Contents/Helpers/scrcpy", isDirectory: true)
+        let scrcpyResourcesDir = bundle.appendingPathComponent("Contents/Resources/scrcpy", isDirectory: true)
+        try! files.createDirectory(at: scrcpyDir, withIntermediateDirectories: true)
+        try! files.createDirectory(at: scrcpyResourcesDir, withIntermediateDirectories: true)
+        let mirror = ScreenMirror()
+        defer {
+            mirror.stopAll()
+            try? files.removeItem(at: root)
+        }
+
+        let bundledScrcpy = scrcpyDir.appendingPathComponent("scrcpy")
+        let bundledServer = scrcpyResourcesDir.appendingPathComponent("scrcpy-server")
+        let metaFile = scrcpyResourcesDir.appendingPathComponent("paneo-scrcpy.json")
+        let logFile = root.appendingPathComponent("launches.log")
+        let adbLog = root.appendingPathComponent("adb.log")
+        let fakeAdb = root.appendingPathComponent("fake-adb")
+
+        try! """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> "\(adbLog.path)"
+        """.write(to: fakeAdb, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeAdb.path)
+
+        try! """
+        #!/bin/sh
+        if [ "$1" = "--help" ]; then
+            printf '  --new-display[=size]\\n  --start-app=name\\n  --no-vd-system-decorations\\n  -x, --flex-display\\n  --no-window-aspect-ratio-lock\\n  --render-fit=mode\\n  --no-terminal-title\\n  --no-video\\n  --no-window\\n  -n, --no-control\\n'
+            exit 0
+        fi
+        printf '%s\\t%s\\t%s\\n' "$$" "$SCRCPY_SERVER_PATH" "$*" >> "\(logFile.path)"
+        printf '[server] INFO: New display: 784x1736/320 (id=42)\\r\\n'
+        printf 'INFO: Texture: 784x1736\\r\\n'
+        exec /bin/sleep 30
+        """.write(to: bundledScrcpy, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: bundledScrcpy.path)
+        try! "fake-server".write(to: bundledServer, atomically: true, encoding: .utf8)
+
+        #if arch(arm64)
+        let hostArch = "arm64"
+        let wrongArch = "x86_64"
+        #else
+        let hostArch = "x86_64"
+        let wrongArch = "arm64"
+        #endif
+
+        // Wrong architecture bundled binary must not be selected.
+        try! "{\"hiDPIFlex\": true, \"arch\": \"\(wrongArch)\"}".write(to: metaFile, atomically: true, encoding: .utf8)
+        precondition(ScreenMirror.findScrcpy(env: [:], bundleURL: bundle) != bundledScrcpy.path,
+                     "Bundled scrcpy with mismatched architecture must be skipped")
+
+        // Matching architecture bundled binary must be preferred over system scrcpy unless SCRCPY overrides it.
+        try! "{\"hiDPIFlex\": true, \"arch\": \"\(hostArch)\"}".write(to: metaFile, atomically: true, encoding: .utf8)
+        precondition(ScreenMirror.findScrcpy(env: [:], bundleURL: bundle) == bundledScrcpy.path,
+                     "Matching bundled scrcpy must be preferred")
+        precondition(ScreenMirror.findScrcpy(env: ["SCRCPY": fakeAdb.path], bundleURL: bundle) == fakeAdb.path,
+                     "Explicit SCRCPY override must take precedence")
+
+        let env = ScreenMirror.scrcpyEnvironment(for: bundledScrcpy.path, adb: fakeAdb.path, base: [:])
+        precondition(env["SCRCPY_SERVER_PATH"] == bundledServer.path)
+        precondition(ScreenMirror.scrcpyEnvironment(for: fakeAdb.path, adb: fakeAdb.path, base: [:])["SCRCPY_SERVER_PATH"] == nil)
+
+        let support = ScreenMirror.appLaunchSupport(bundledScrcpy.path)
+        precondition(support.supportsFlexDisplay && support.supportsHiDPIFlex,
+                     "Bundled metadata must enable native HiDPI --flex-display")
+
+        let metrics = PhoneDisplayMetrics(size: AppResolution(width: 1260, height: 2800)!, dpi: 560)
+        precondition(metrics.hiDPIFlexDisplay(forWindow: AppResolution(width: 390, height: 868)!, backingScale: 2)
+                     == VirtualDisplaySpec(size: AppResolution(width: 784, height: 1736)!, dpi: 320))
+        precondition(metrics.hiDPIFlexDisplay(forWindow: AppResolution(width: 960, height: 600)!, backingScale: 1)
+                     == VirtualDisplaySpec(size: AppResolution(width: 960, height: 600)!, dpi: 160))
+
+        func entries() -> [(pid: pid_t, server: String, args: String)] {
+            let text = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "\t", maxSplits: 2)
+                guard parts.count == 3, let pid = pid_t(parts[0]) else { return nil }
+                return (pid, String(parts[1]), String(parts[2]))
+            }
+        }
+
+        let profileID = UUID()
+        let package = "com.tencent.qqmusicpad"
+        let target = ScreenMirror.Target.app(package)
+        var exits = 0
+        var savedSizes: [AppResolution?] = []
+        mirror.onExit = { _, _, _ in exits += 1 }
+        mirror.onAppResolutionChange = { _, _, size in savedSizes.append(size) }
+
+        var started = false
+        let launch = mirror.start(target, scrcpy: bundledScrcpy.path, adb: fakeAdb.path, serial: "phone",
+                                  title: "QQ Music HD", preferences: MirrorPreferences(audio: true),
+                                  profileID: profileID, appLaunchSupport: support, appResolution: nil,
+                                  appDisplayMode: .flexible, phoneMetrics: metrics,
+                                  defaultFlexWindow: AppResolution(width: 390, height: 868)!,
+                                  backingScale: 2) { started = true }
+        precondition(launch.ok, launch.message)
+        wait("Timed out waiting for bundled HiDPI flex launch") { started && entries().count == 1 }
+        let first = entries()[0]
+        precondition(first.server == bundledServer.path, "Bundled launch must pass SCRCPY_SERVER_PATH")
+        precondition(first.args.contains("--flex-display") && first.args.contains("--new-display=784x1736/320") &&
+                     !first.args.contains("--window-width=") && !first.args.contains("--window-height="),
+                     "Native HiDPI flex must use --flex-display with Retina physical pixels: \(first.args)")
+
+        // Resizing to landscape must NOT restart scrcpy; it remembers the size and updates display orientation live.
+        mirror.handleFlexWindowResize(target, size: AppResolution(width: 960, height: 600)!)
+        wait("Timed out waiting for live landscape lock") {
+            let log = (try? String(contentsOf: adbLog, encoding: .utf8)) ?? ""
+            return log.contains("wm set-ignore-orientation-request -d 42 true; wm user-rotation -d 42 lock 0")
+        }
+        precondition(entries().count == 1 && kill(first.pid, 0) == 0 && exits == 0 &&
+                     savedSizes.last == AppResolution(width: 960, height: 600)!,
+                     "Native HiDPI --flex-display must resize in-place without restarting scrcpy")
+
+        // Resizing back to portrait unlocks landscape orientation live without restarting scrcpy.
+        mirror.handleFlexWindowResize(target, size: AppResolution(width: 400, height: 840)!)
+        wait("Timed out waiting for live portrait unlock") {
+            let log = (try? String(contentsOf: adbLog, encoding: .utf8)) ?? ""
+            return log.contains("wm set-ignore-orientation-request -d 42 false; wm user-rotation -d 42 free")
+        }
+        precondition(entries().count == 1 && kill(first.pid, 0) == 0 && exits == 0)
+
+        // Tablet and screen mirroring must scale logical Mac window dimensions to physical pixels for HiDPI scrcpy.
+        var tabletStarted = false
+        _ = mirror.start(.app("tv.danmaku.bili"), scrcpy: bundledScrcpy.path, adb: fakeAdb.path, serial: "phone",
+                         title: "Bilibili", preferences: MirrorPreferences(audio: false), profileID: profileID,
+                         appLaunchSupport: support, appDisplayMode: .tablet, phoneMetrics: metrics,
+                         backingScale: 2) { tabletStarted = true }
+        wait("Timed out waiting for HiDPI tablet launch") { tabletStarted && entries().count == 2 }
+        precondition(entries()[1].args.contains("--window-width=1920") && entries()[1].args.contains("--window-height=1200"),
+                     "HiDPI tablet mode must pass physical pixel window dimensions: \(entries()[1].args)")
+
+        var screenStarted = false
+        _ = mirror.start(.screen, scrcpy: bundledScrcpy.path, adb: fakeAdb.path, serial: "phone",
+                         title: "Phone", preferences: MirrorPreferences(audio: false),
+                         appLaunchSupport: support, backingScale: 2,
+                         screenWindowSize: ScreenWindowSize(width: 393, height: 824)!) { screenStarted = true }
+        wait("Timed out waiting for HiDPI screen launch") { screenStarted && entries().count == 3 }
+        precondition(entries()[2].args.contains("--window-width=786") && entries()[2].args.contains("--window-height=1648"),
+                     "HiDPI screen mode must pass physical pixel window dimensions: \(entries()[2].args)")
+    }
+
     private static func testProjectionStartupTimeout() {
         let mirror = ScreenMirror(appStartupTimeout: 0.6)
         let profile = UUID()
@@ -819,6 +1189,10 @@ struct PhoneProfilesTests {
         let initial = ScreenWindowSize(windowFrame: frame, titleBarHeight: 28)
         precondition(initial == ScreenWindowSize(width: 393, height: 824),
                      "Use SDL content size in logical points, excluding the title bar")
+        let placement = ScreenWindowPlacement(windowFrame: frame, titleBarHeight: 28)
+        precondition(placement?.x == -250 && placement?.y == 138 &&
+                     placement?.scrcpyArguments == ["--window-x=-250", "--window-y=138"],
+                     "Negative multi-monitor coordinates must be preserved for window placement")
         precondition(ScreenWindowSize(windowFrame: frame, titleBarHeight: frame.height) == nil)
         let resized = ScreenWindowSize(width: 440, height: 900)!
         let final = ScreenWindowSize(width: 430, height: 875)!
@@ -826,9 +1200,12 @@ struct PhoneProfilesTests {
         precondition(observation.observe(nil, at: 0) == nil)
         precondition(observation.observe(initial, at: 1) == nil && observation.observe(initial, at: 2) == nil,
                      "Never persist the auto-sized baseline")
-        precondition(observation.observe(resized, at: 3) == nil)
-        precondition(observation.observe(resized, at: 3.20) == nil, "Wait for resizing to settle")
-        precondition(observation.observe(resized, at: 3.30) == resized)
+        precondition(observation.observe(resized, at: 3, isInteracting: true) == nil)
+        precondition(observation.observe(resized, at: 3.50, isInteracting: true) == nil,
+                     "Never settle while the user is still holding the mouse button")
+        precondition(observation.observe(resized, at: 3.60, isInteracting: false) == nil,
+                     "Wait for the full settle delay after mouse release")
+        precondition(observation.observe(resized, at: 3.80, isInteracting: false) == resized)
         precondition(observation.observe(resized, at: 4) == nil, "Report a settled size only once")
         precondition(observation.observe(final, at: 5) == nil && observation.observe(nil, at: 5.1) == nil)
         precondition(observation.finish() == final && observation.finish() == nil,

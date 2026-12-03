@@ -808,6 +808,8 @@ private struct PhoneSettingsView: View {
                     Divider()
                     mirrorToggle(L("미러링 중 폰 화면 끄기", "Turn phone screen off"), phone, \.turnScreenOff)
                     Divider()
+                    mirrorToggle(L("미러링 중 자동 잠금 방지", "Prevent phone auto-lock while mirroring"), phone, \.preventAutoLock)
+                    Divider()
                     mirrorToggle(L("동영상으로 녹화 (Movies 폴더)", "Record to Movies folder"), phone, \.record)
                 }
                 .padding(.horizontal, 12)
@@ -815,6 +817,12 @@ private struct PhoneSettingsView: View {
             Text(L("옵션은 다음 미러링부터 적용돼요", "Options apply to the next mirroring session"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            if phone.mirror.preventAutoLock {
+                Text(L("자동 잠금 방지는 scrcpy 4.0 이상에서 화면 및 앱 미러링에 적용돼요.",
+                       "Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

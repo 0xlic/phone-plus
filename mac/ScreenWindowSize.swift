@@ -44,10 +44,11 @@ struct ScreenWindowPlacement: Equatable {
     init?(windowFrame: CGRect, titleBarHeight: CGFloat) {
         let x = windowFrame.minX.rounded()
         let y = (windowFrame.minY + titleBarHeight).rounded()
+        let limit = CGFloat(Int16.max)
         guard titleBarHeight.isFinite, titleBarHeight >= 0,
               x.isFinite, y.isFinite,
-              x >= 0, y >= 0,
-              x <= CGFloat(Int16.max), y <= CGFloat(Int16.max) else { return nil }
+              x >= -limit, y >= -limit,
+              x <= limit, y <= limit else { return nil }
         self.x = Int(x)
         self.y = Int(y)
     }
@@ -66,14 +67,19 @@ struct ScreenWindowSizeObservation {
         self.settleDelay = settleDelay
     }
 
-    mutating func observe(_ size: ScreenWindowSize?, at time: TimeInterval) -> ScreenWindowSize? {
+    mutating func observe(_ size: ScreenWindowSize?, at time: TimeInterval,
+                          isInteracting: Bool = false) -> ScreenWindowSize? {
         guard let size else { return nil }
         // The first visible size may be scrcpy's automatic default; don't persist it as a resize.
         if reported == nil { reported = size }
         if latest != size {
             latest = size
             lastChangeAt = time
+        } else if isInteracting {
+            // Do not settle while the user is still holding the mouse button mid-drag.
+            lastChangeAt = time
         }
+        guard !isInteracting else { return nil }
         return time - lastChangeAt >= settleDelay ? finish() : nil
     }
 
@@ -119,7 +125,9 @@ final class ScreenWindowSizeTracker {
         guard !stopped else { return }
         let current = windowGeometry()
         if let placement = current?.placement { latestPlacement = placement }
-        if let size = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime) {
+        let interacting = NSEvent.pressedMouseButtons != 0
+        if let size = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime,
+                                          isInteracting: interacting) {
             onChange(size, latestPlacement)
         }
     }

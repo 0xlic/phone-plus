@@ -5,7 +5,6 @@
 import AppKit
 import Combine
 import Network
-import UserNotifications
 
 // MARK: - 경로, 로그
 
@@ -651,7 +650,7 @@ final class MenuLatencyProbe {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let reviver = Reviver()
     let queue = DispatchQueue(label: "phone-connection")
     let store = PhoneStore()
@@ -668,6 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var openingLaunch: ProjectionLaunch?
     private var launchQueueWaitingForModal = false
     private var appStartupFeedbackID: String?
+    private var appStartupNotificationInput: FileHandle?
     private var appStartupDecisionPending = false
     private var catalogResult: Result<[ProjectionApp], Error>?
     private var catalogReaders: [(Result<[ProjectionApp], Error>) -> Void] = []
@@ -694,9 +694,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationWillFinishLaunching(_ note: Notification) {
         if let paneoIconURL, let icon = NSImage(contentsOf: paneoIconURL) {
             NSApp.applicationIconImage = icon
-        }
-        if Bundle.main.bundleIdentifier != nil {
-            UNUserNotificationCenter.current().delegate = self
         }
     }
 
@@ -776,11 +773,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         endAppStartupFeedback()
         mirror.stopAll()
         reviver.shutdown()
-    }
-
-    @MainActor
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        appStartupFeedbackID == notification.request.identifier ? [.banner] : []
     }
 
     private func syncProfiles() {
@@ -1318,7 +1310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         queue.async {
             var apps: [ProjectionApp]?
             if let adb = self.reviver.adb {
-                let result = run(scrcpy, ["-s", serial, "--list-apps"], env: Reviver.clientEnvironment.merging(["ADB": adb]) { $1 }, timeout: 35)
+                let result = run(scrcpy, ["-s", serial, "--list-apps"], env: ScreenMirror.scrcpyEnvironment(for: scrcpy, adb: adb), timeout: 35)
                 if result.code == 0 { apps = ProjectionCatalog.parse(result.out) }
                 if apps == nil { log("scrcpy --list-apps failed: \(result.out.suffix(1500))") }
             }
@@ -1521,6 +1513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             title = current.apps.first { $0.package == package }?.name ?? package
             iconURL = AndroidAppIcons.cachedIcon(profileID: current.id, package: package)
         }
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2
         let defaultFlexWindow = NSScreen.main.flatMap { screen in
             phoneMetrics?.defaultFlexWindow(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
         }
@@ -1528,7 +1521,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                   title: title + " · " + appName, preferences: current.mirror,
                                   profileID: current.id, appLaunchSupport: appSupport, appResolution: resolution,
                                   appDisplayMode: displayMode, phoneMetrics: phoneMetrics,
-                                  defaultFlexWindow: defaultFlexWindow, appIcon: (iconURL, iconOption),
+                                  defaultFlexWindow: defaultFlexWindow, backingScale: backingScale,
+                                  appIcon: (iconURL, iconOption),
                                   screenWindowSize: current.screenWindowSize,
                                   onScreenWindowSizeChanged: { [weak self, id = current.id] size in
                                       guard let store = self?.store, store.phone(id)?.screenWindowSize != size else { return }
@@ -1566,36 +1560,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func postAppStartupNotification(_ message: String, id: String) {
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert]) { [weak self] granted, error in
-            if let error { log("Could not request notification permission: \(error)") }
-            guard granted else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.appStartupFeedbackID == id else { return }
-                let content = UNMutableNotificationContent()
-                content.title = message
-                let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-                center.add(request) { [weak self] error in
-                    if let error { log("Could not post app launch notification: \(error)"); return }
-                    DispatchQueue.main.async { [weak self] in
-                        // Startup can finish before the system accepts the request.
-                        if self?.appStartupFeedbackID != id { Self.removeAppStartupNotification(id) }
-                    }
-                }
-            }
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Paneo Notifications.app")
+        guard let executable = Bundle(url: helper)?.executableURL else {
+            log("Paneo notification helper is missing")
+            return
+        }
+        let process = Process()
+        let lifetime = Pipe()
+        process.executableURL = executable
+        process.arguments = [id, message]
+        process.standardInput = lifetime
+        if let output = openLogForAppending(logURL) { process.standardError = output }
+        do {
+            try process.run()
+            appStartupNotificationInput = lifetime.fileHandleForWriting
+        } catch {
+            log("Could not start Paneo notification helper: \(error)")
         }
     }
 
     private func endAppStartupFeedback() {
-        guard let id = appStartupFeedbackID else { return }
         appStartupFeedbackID = nil
-        Self.removeAppStartupNotification(id)
-    }
-
-    private static func removeAppStartupNotification(_ id: String) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [id])
-        center.removeDeliveredNotifications(withIdentifiers: [id])
+        // Closing the pipe also lets the helper clean up if Paneo exits during startup.
+        try? appStartupNotificationInput?.close()
+        appStartupNotificationInput = nil
     }
 
     private func appStartupTimedOut(_ profileID: UUID?, package: String) {

@@ -321,6 +321,8 @@
 "Window always on top" = "ウインドウを常に手前に表示";
 /* ko: 미러링 중 폰 화면 끄기 */
 "Turn phone screen off" = "ミラーリング中はスマートフォンの画面をオフ";
+"Prevent phone auto-lock while mirroring" = "ミラーリング中の自動ロックを防ぐ";
+"Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later." = "自動ロックの防止には scrcpy 4.0 以降が必要です。画面とアプリのミラーリングに対応します。";
 /* ko: 동영상으로 녹화 (Movies 폴더) */
 "Record to Movies folder" = "動画として録画 (ムービーフォルダ)";
 "Logs" = "ログ";

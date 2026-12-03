@@ -321,6 +321,8 @@
 "Window always on top" = "窗口始终置顶";
 /* ko: 미러링 중 폰 화면 끄기 */
 "Turn phone screen off" = "镜像时关闭手机屏幕";
+"Prevent phone auto-lock while mirroring" = "镜像时阻止手机自动锁屏";
+"Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later." = "阻止自动锁屏需要 scrcpy 4.0 或更新版本，适用于屏幕镜像和 APP 投屏。";
 /* ko: 동영상으로 녹화 (Movies 폴더) */
 "Record to Movies folder" = "录制为视频 (“影片”文件夹)";
 "Logs" = "日志";

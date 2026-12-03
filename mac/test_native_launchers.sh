@@ -25,10 +25,18 @@ expect_failure() {
 [[ "$("$PB" -c 'Print :PhonePlusSupportsDeviceLaunch' "$APP/Contents/Info.plist")" == true ]]
 host_icon="$("$PB" -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist")"
 cmp "$APP/Contents/Resources/$host_icon" "$ROOT/assets/AppIcon.icns"
+notifier="$HELPERS/Paneo Notifications.app"
+notifier_plist="$notifier/Contents/Info.plist"
+[[ "$("$PB" -c 'Print :CFBundleIdentifier' "$notifier_plist")" == io.github.0xlic.paneo.notifications ]]
+[[ "$("$PB" -c 'Print :CFBundleDisplayName' "$notifier_plist")" == Paneo ]]
+[[ "$("$PB" -c 'Print :LSUIElement' "$notifier_plist")" == true ]]
+notifier_icon="$("$PB" -c 'Print :CFBundleIconFile' "$notifier_plist")"
+cmp "$notifier/Contents/Resources/$notifier_icon" "$APP/Contents/Resources/$host_icon"
+notifier_executable="$notifier/Contents/MacOS/$("$PB" -c 'Print :CFBundleExecutable' "$notifier_plist")"
 expect_failure "$PB" -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:1' "$APP/Contents/Info.plist"
 expect_failure "$PB" -c 'Print :CFBundleURLTypes:1' "$APP/Contents/Info.plist"
 codesign --verify --deep --strict "$APP"
-for executable in "$APP/Contents/MacOS/paneo" "$INSTALLER" "$HELPERS/paneo-native-launcher"; do
+for executable in "$APP/Contents/MacOS/paneo" "$INSTALLER" "$HELPERS/paneo-native-launcher" "$notifier_executable"; do
     lipo "$executable" -verify_arch arm64 x86_64
 done
 

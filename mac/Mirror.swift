@@ -143,6 +143,17 @@ struct PhoneDisplayMetrics: Equatable {
         }
         return VirtualDisplaySpec(size: AppResolution(width: 1920, height: 1200)!, dpi: 320)
     }
+
+    /// Virtual display spec for native HiDPI `--flex-display` (scrcpy sends physical
+    /// backing pixels on resize, so initial pixel size and density match `backingScale`).
+    func hiDPIFlexDisplay(forWindow window: AppResolution, backingScale: CGFloat) -> VirtualDisplaySpec {
+        let scale = max(1.0, backingScale)
+        func align8(_ value: CGFloat) -> Int { max(16, Int((value / 8).rounded()) * 8) }
+        let width = align8(CGFloat(window.width) * scale)
+        let height = align8(CGFloat(window.height) * scale)
+        let virtualDPI = max(160, min(640, Int((160.0 * scale).rounded())))
+        return VirtualDisplaySpec(size: AppResolution(width: width, height: height)!, dpi: virtualDPI)
+    }
 }
 
 struct FlexibleDisplayGeometry {
@@ -158,9 +169,10 @@ struct FlexibleDisplayGeometry {
     /// changes noticeably or crosses a major layout size threshold; pure proportional
     /// scaling already has 2×–3× Retina source pixels and needs no flicker.
     static func shouldReapplyDisplay(from oldWindow: AppResolution, to newWindow: AppResolution) -> Bool {
+        if (oldWindow.width > oldWindow.height) != (newWindow.width > newWindow.height) { return true }
         let oldRatio = Double(oldWindow.width) / Double(oldWindow.height)
         let newRatio = Double(newWindow.width) / Double(newWindow.height)
-        if abs(newRatio - oldRatio) / max(oldRatio, newRatio) >= 0.06 { return true }
+        if abs(newRatio - oldRatio) / max(oldRatio, newRatio) >= 0.10 { return true }
         let oldTablet = min(oldWindow.width, oldWindow.height) >= 600 || max(oldWindow.width, oldWindow.height) >= 840
         let newTablet = min(newWindow.width, newWindow.height) >= 600 || max(newWindow.width, newWindow.height) >= 840
         if oldTablet != newTablet { return true }
@@ -183,28 +195,45 @@ final class ScreenMirror {
         let id = UUID()
         let process = Process()
         let serial: String
+        let scrcpy: String
         let adb: String
         let forwardsAudio: Bool
+        let wantsAudio: Bool
+        let supportsHeadlessAudio: Bool
         var stopRequested = false
         var recording = false
+        // nil means this window does not request phone-wide power management.
+        var keepAwakeWithScreenOff: Bool?
         var startupFinished: (() -> Void)?
         var startupTimedOut = false
         var profileID: UUID?
         var flexDisplay = false
+        var nativeFlexDisplay = false
+        var isReplacement = false
+        var promoting = false
+        var superseded = false
+        var needsAudioRelayOnExit = false
         var lockLandscapeOrientation = false
         var appliedOrientationLock = false
+        var virtualDisplayID: Int?
         var activeFlexWindow: AppResolution?
         var savedResolution: AppResolution?
         var resettingDisplay = false
+        var pendingResize: (size: AppResolution, placement: ScreenWindowPlacement?)?
         var restartAtDefault: ((@escaping () -> Void) -> (ok: Bool, message: String))?
         var restartAtSize: ((AppResolution, ScreenWindowPlacement?) -> (ok: Bool, message: String))?
+        var startReplacement: ((AppResolution, ScreenWindowPlacement?, Bool) -> (ok: Bool, message: String))?
         var screenWindowTracker: ScreenWindowSizeTracker?
         var resetButton: ProjectionResetButton?
 
-        init(serial: String, adb: String, forwardsAudio: Bool) {
+        init(serial: String, scrcpy: String, adb: String, forwardsAudio: Bool,
+             wantsAudio: Bool = false, supportsHeadlessAudio: Bool = false) {
             self.serial = serial
+            self.scrcpy = scrcpy
             self.adb = adb
             self.forwardsAudio = forwardsAudio
+            self.wantsAudio = wantsAudio
+            self.supportsHeadlessAudio = supportsHeadlessAudio
         }
     }
 
@@ -299,6 +328,11 @@ final class ScreenMirror {
 
     // Session state and callbacks belong to the main queue.
     private var sessions: [Target: Session] = [:]
+    private var replacingSessions: [Target: Session] = [:]
+    private var retiringSessions: [UUID: Session] = [:]
+    private var audioRelays: [String: Session] = [:]
+    private var keepAwakeSessions: [String: Session] = [:]
+    private var pendingAudioRelays: [String: (scrcpy: String, adb: String)] = [:]
     private var pendingAppReset: (target: Target, start: () -> Void)?
     var onExit: (Target, Int32, Bool) -> Void = { _, _, _ in }
     var onAppLaunchError: (String, String) -> Void = { _, _ in }
@@ -311,12 +345,29 @@ final class ScreenMirror {
         self.appStartupTimeout = appStartupTimeout
     }
 
+    private var allSessions: [Session] {
+        Array(sessions.values) + Array(replacingSessions.values)
+            + Array(retiringSessions.values) + Array(audioRelays.values) + Array(keepAwakeSessions.values)
+    }
+
+    private var hasSessionStartingUp: Bool {
+        allSessions.contains { $0.startupFinished != nil }
+    }
+
+    private func isTrackedSession(_ session: Session, for target: Target) -> Bool {
+        sessions[target] === session || replacingSessions[target] === session
+    }
+
+    private func hasActiveAudioForwarder(for serial: String) -> Bool {
+        allSessions.contains { $0.serial == serial && $0.forwardsAudio && $0.process.isRunning && !$0.stopRequested }
+    }
+
     var isRunning: Bool { isRunning(.screen) }
     func isRunning(_ target: Target) -> Bool {
         guard let session = sessions[target] else { return false }
         return session.process.isRunning && !session.stopRequested
     }
-    var hasActiveSessions: Bool { sessions.values.contains { $0.process.isRunning } }
+    var hasActiveSessions: Bool { allSessions.contains { $0.process.isRunning } }
 
     @discardableResult
     func focus(_ target: Target) -> Bool {
@@ -329,11 +380,68 @@ final class ScreenMirror {
 
     // MARK: scrcpy 찾기
 
-    static func findScrcpy() -> String? {
-        let env = ProcessInfo.processInfo.environment
-        var paths = [env["SCRCPY"]].compactMap { $0 }
+    static func bundledScrcpyURL(in bundleURL: URL = Bundle.main.bundleURL) -> URL {
+        bundleURL.appendingPathComponent("Contents/Helpers/scrcpy/scrcpy")
+    }
+
+    static func bundledServerURL(for scrcpyPath: String) -> URL? {
+        let dir = URL(fileURLWithPath: scrcpyPath).resolvingSymlinksInPath().deletingLastPathComponent()
+        let candidates = [
+            dir.appendingPathComponent("scrcpy-server"),
+            dir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Resources/scrcpy/scrcpy-server"),
+        ]
+        return candidates.first { FileManager.default.isReadableFile(atPath: $0.path) }
+    }
+
+    static func scrcpyMetadata(for scrcpyPath: String) -> (hiDPIFlex: Bool, arch: String?)? {
+        let dir = URL(fileURLWithPath: scrcpyPath).resolvingSymlinksInPath().deletingLastPathComponent()
+        let candidates = [
+            dir.appendingPathComponent("paneo-scrcpy.json"),
+            dir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Resources/scrcpy/paneo-scrcpy.json"),
+        ]
+        guard let meta = candidates.first(where: { FileManager.default.isReadableFile(atPath: $0.path) }),
+              let data = try? Data(contentsOf: meta),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (json["hiDPIFlex"] as? Bool ?? false, json["arch"] as? String)
+    }
+
+    private static var currentArch: String {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x86_64"
+        #else
+        return ""
+        #endif
+    }
+
+    static func findScrcpy(env: [String: String] = ProcessInfo.processInfo.environment,
+                           bundleURL: URL = Bundle.main.bundleURL) -> String? {
+        var paths: [String] = []
+        if let override = env["SCRCPY"], !override.isEmpty { paths.append(override) }
+        let bundled = bundledScrcpyURL(in: bundleURL).path
+        if FileManager.default.isExecutableFile(atPath: bundled) {
+            let arch = scrcpyMetadata(for: bundled)?.arch
+            if arch == nil || arch == currentArch || arch == "universal" {
+                paths.append(bundled)
+            }
+        }
         paths += ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map { $0 + "/scrcpy" }
         return paths.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func scrcpyEnvironment(for scrcpy: String, adb: String,
+                                  base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var env = base
+        env.merge(Reviver.clientEnvironment) { _, new in new }
+        env["ADB"] = adb
+        env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        if let server = bundledServerURL(for: scrcpy) {
+            env["SCRCPY_SERVER_PATH"] = server.path
+        }
+        return env
     }
 
     static var isInstalled: Bool { findScrcpy() != nil }
@@ -359,12 +467,15 @@ final class ScreenMirror {
     struct AppLaunchSupport {
         let canLaunch: Bool
         let supportsFlexDisplay: Bool
+        let supportsHiDPIFlex: Bool
         let iconOption: IconOption?
         fileprivate let supportsUnlockingAspectRatio: Bool
         fileprivate let supportsDisablingTerminalTitle: Bool
         fileprivate let supportsRenderFit: Bool
+        fileprivate let supportsHeadlessAudio: Bool
+        fileprivate let supportsKeepActive: Bool
 
-        init(help: String, exitCode: Int32) {
+        init(help: String, exitCode: Int32, hiDPIFlex: Bool = false) {
             let flags = Set(help.split(whereSeparator: \.isNewline).compactMap { line -> Substring? in
                 let words = line.split(whereSeparator: \.isWhitespace)
                 guard let first = words.first else { return nil }
@@ -376,9 +487,13 @@ final class ScreenMirror {
                 && flags.contains("--no-vd-system-decorations")
             self.canLaunch = canLaunch
             supportsFlexDisplay = canLaunch && flags.contains("--flex-display")
+            supportsHiDPIFlex = supportsFlexDisplay && hiDPIFlex
             supportsUnlockingAspectRatio = flags.contains("--no-window-aspect-ratio-lock")
             supportsDisablingTerminalTitle = flags.contains("--no-terminal-title")
             supportsRenderFit = exitCode == 0 && flags.contains("--render-fit")
+            supportsHeadlessAudio = exitCode == 0 && flags.contains("--no-video")
+                && flags.contains("--no-window") && flags.contains("--no-control")
+            supportsKeepActive = exitCode == 0 && flags.contains("--keep-active")
             iconOption = exitCode == 0 ? IconOption.allCases.first { flags.contains(Substring($0.rawValue)) } : nil
         }
     }
@@ -390,7 +505,8 @@ final class ScreenMirror {
 
     static func appLaunchSupport(_ scrcpy: String) -> AppLaunchSupport {
         let help = run(scrcpy, ["--help"], timeout: 5)
-        return AppLaunchSupport(help: help.out, exitCode: help.code)
+        let hiDPI = scrcpyMetadata(for: scrcpy)?.hiDPIFlex == true
+        return AppLaunchSupport(help: help.out, exitCode: help.code, hiDPIFlex: hiDPI)
     }
 
     /// Find the artwork in image pixel coordinates (origin at the top left).
@@ -520,33 +636,69 @@ final class ScreenMirror {
                preferences: MirrorPreferences, profileID: UUID? = nil, appLaunchSupport: AppLaunchSupport? = nil,
                appResolution: AppResolution? = nil, appDisplayMode: AppDisplayMode = .phone,
                phoneMetrics: PhoneDisplayMetrics? = nil, defaultFlexWindow: AppResolution? = nil,
-               windowPlacement: ScreenWindowPlacement? = nil,
+               windowPlacement: ScreenWindowPlacement? = nil, backingScale: CGFloat = 2,
                appIcon: (url: URL?, option: IconOption?)? = nil, fallbackIconURL: URL? = paneoIconURL,
                screenWindowSize: ScreenWindowSize? = nil,
                onScreenWindowSizeChanged: ((ScreenWindowSize) -> Void)? = nil,
                onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
-        guard !isRunning(target), pendingAppReset?.target != target else {
-            DispatchQueue.main.async(execute: onStartupFinished)
-            return (true, "")
+        launch(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title, preferences: preferences,
+               profileID: profileID, appLaunchSupport: appLaunchSupport, appResolution: appResolution,
+               appDisplayMode: appDisplayMode, phoneMetrics: phoneMetrics, defaultFlexWindow: defaultFlexWindow,
+               windowPlacement: windowPlacement, backingScale: backingScale,
+               appIcon: appIcon, fallbackIconURL: fallbackIconURL,
+               screenWindowSize: screenWindowSize, onScreenWindowSizeChanged: onScreenWindowSizeChanged,
+               asReplacement: false, forceNoAudio: false, onStartupFinished: onStartupFinished)
+    }
+
+    private func launch(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
+                        preferences: MirrorPreferences, profileID: UUID?, appLaunchSupport: AppLaunchSupport?,
+                        appResolution: AppResolution?, appDisplayMode: AppDisplayMode,
+                        phoneMetrics: PhoneDisplayMetrics?, defaultFlexWindow: AppResolution?,
+                        windowPlacement: ScreenWindowPlacement?, backingScale: CGFloat,
+                        appIcon: (url: URL?, option: IconOption?)?, fallbackIconURL: URL?,
+                        screenWindowSize: ScreenWindowSize?,
+                        onScreenWindowSizeChanged: ((ScreenWindowSize) -> Void)?,
+                        asReplacement: Bool, forceNoAudio: Bool,
+                        onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
+        if asReplacement {
+            guard isRunning(target), replacingSessions[target] == nil, pendingAppReset == nil else {
+                DispatchQueue.main.async(execute: onStartupFinished)
+                return (false, "")
+            }
+        } else {
+            guard !isRunning(target), pendingAppReset?.target != target else {
+                DispatchQueue.main.async(execute: onStartupFinished)
+                return (true, "")
+            }
         }
-        // Decoupled high-DPI free resize requires unlocking the window's aspect ratio;
-        // older scrcpy builds fall back to the phone's native virtual display.
+        let usesPhysicalPixels = appLaunchSupport?.supportsHiDPIFlex == true
+        let pixelScale = usesPhysicalPixels ? max(1.0, backingScale) : 1.0
+        func windowSizeArgs(_ width: Int, _ height: Int) -> [String] {
+            let scaledW = max(1, min(Int(UInt16.max), Int((CGFloat(width) * pixelScale).rounded())))
+            let scaledH = max(1, min(Int(UInt16.max), Int((CGFloat(height) * pixelScale).rounded())))
+            return ["--window-width=\(scaledW)", "--window-height=\(scaledH)"]
+        }
+        // Native HiDPI --flex-display resizes the virtual display in-place with physical Retina
+        // pixels; older scrcpy builds fall back to decoupled high-DPI + overlapping hot-swap.
+        let nativeFlexDisplay = target != .screen && appDisplayMode == .flexible && usesPhysicalPixels
         let flexDisplay = target != .screen && appDisplayMode == .flexible &&
-            appLaunchSupport?.supportsUnlockingAspectRatio == true
+            (nativeFlexDisplay || appLaunchSupport?.supportsUnlockingAspectRatio == true)
         var args = ["-s", serial, "--video-bit-rate=\(preferences.quality.rawValue)", "--window-title=\(title)"]
+        let preventAutoLock = preferences.preventAutoLock && appLaunchSupport?.supportsKeepActive == true
         if preferences.alwaysOnTop { args.append("--always-on-top") }
         // scrcpy captures device-wide audio, not just the audio of a virtual display.
-        let forwardsAudio = preferences.audio && !sessions.values.contains {
-            $0.serial == serial && $0.forwardsAudio && $0.process.isRunning
-        }
+        let forwardsAudio = !forceNoAudio && preferences.audio && !hasActiveAudioForwarder(for: serial)
         if !forwardsAudio { args.append("--no-audio") }
         var activeFlexWindow: AppResolution?
         var lockLandscapeOrientation = false
         switch target {
         case .screen:
-            args += ["--stay-awake", "--keyboard=uhid"]   // HID 키보드: 한글 입력 호환
-            if let screenWindowSize { args += screenWindowSize.scrcpyArguments }
-            if preferences.turnScreenOff { args.append("--turn-screen-off") }
+            args.append("--keyboard=uhid")   // HID 키보드: 한글 입력 호환
+            if let screenWindowSize { args += windowSizeArgs(screenWindowSize.width, screenWindowSize.height) }
+            if !preventAutoLock && preferences.turnScreenOff { args.append("--turn-screen-off") }
+            if keepAwakeSessions[serial]?.keepAwakeWithScreenOff == true {
+                args.append("--no-power-on")
+            }
             if preferences.record {
                 let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
                 let file = home.appendingPathComponent("Movies").appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
@@ -560,13 +712,27 @@ final class ScreenMirror {
                 // breakpoints at 1:1 Android dp to macOS points) and lock the virtual
                 // display to landscape once created, just like a physical Android tablet.
                 let spec = (phoneMetrics ?? PhoneDisplayMetrics.fallback).tabletDisplay
-                args += ["--new-display=\(spec.scrcpyValue)", "--window-width=960", "--window-height=600"]
+                args += ["--new-display=\(spec.scrcpyValue)"] + windowSizeArgs(960, 600)
                 if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
                 lockLandscapeOrientation = true
+            } else if nativeFlexDisplay {
+                // Bundled HiDPI scrcpy reports Retina physical pixels on resize, so Android's
+                // VirtualDisplay resizes smoothly in-place with zero process restarts.
+                let metrics = phoneMetrics ?? PhoneDisplayMetrics.fallback
+                let defaultWindow = defaultFlexWindow ?? FlexibleDisplayGeometry.fallbackWindow
+                let initialWindow = FlexibleDisplayGeometry.initialWindowSize(remembered: appResolution,
+                                                                              defaultWindow: defaultWindow)
+                let spec = metrics.hiDPIFlexDisplay(forWindow: initialWindow, backingScale: backingScale)
+                activeFlexWindow = initialWindow
+                lockLandscapeOrientation = initialWindow.width > initialWindow.height
+                args += ["--new-display=\(spec.scrcpyValue)", "--flex-display"]
+                if let windowPlacement { args += windowPlacement.scrcpyArguments }
+                if appLaunchSupport?.supportsUnlockingAspectRatio == true { args.append("--no-window-aspect-ratio-lock") }
+                if appLaunchSupport?.supportsDisablingTerminalTitle == true { args.append("--no-terminal-title") }
+                if appLaunchSupport?.supportsRenderFit == true { args.append("--render-fit=letterbox") }
             } else if flexDisplay {
                 // Keep the Android virtual display decoupled from 1× macOS logical points:
-                // scrcpy's --flex-display sends logical points as pixels and forces ultra-low
-                // DPIs that break apps caching main-display density (such as WeChat).
+                // older scrcpy --flex-display sends logical points as pixels and forces low DPIs.
                 let metrics = phoneMetrics ?? PhoneDisplayMetrics.fallback
                 let defaultWindow = defaultFlexWindow ?? FlexibleDisplayGeometry.fallbackWindow
                 let initialWindow = FlexibleDisplayGeometry.initialWindowSize(remembered: appResolution,
@@ -587,10 +753,15 @@ final class ScreenMirror {
             args += ["--no-vd-system-decorations", "--start-app=\(package)", "--no-power-on"]
         }
 
-        let session = Session(serial: serial, adb: adb, forwardsAudio: forwardsAudio)
+        let session = Session(serial: serial, scrcpy: scrcpy, adb: adb, forwardsAudio: forwardsAudio,
+                              wantsAudio: preferences.audio,
+                              supportsHeadlessAudio: appLaunchSupport?.supportsHeadlessAudio == true)
         session.recording = target == .screen && preferences.record
+        session.keepAwakeWithScreenOff = preventAutoLock ? preferences.turnScreenOff : nil
         session.startupFinished = onStartupFinished
         session.flexDisplay = flexDisplay
+        session.nativeFlexDisplay = nativeFlexDisplay
+        session.isReplacement = asReplacement
         session.lockLandscapeOrientation = lockLandscapeOrientation
         session.activeFlexWindow = activeFlexWindow
         session.profileID = profileID
@@ -601,7 +772,8 @@ final class ScreenMirror {
                 return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
                                   preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
                                   appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
-                                  defaultFlexWindow: defaultFlexWindow, appIcon: appIcon, fallbackIconURL: fallbackIconURL,
+                                  defaultFlexWindow: defaultFlexWindow, backingScale: backingScale,
+                                  appIcon: appIcon, fallbackIconURL: fallbackIconURL,
                                   onStartupFinished: done)
             }
             session.restartAtSize = { [weak self] newSize, placement in
@@ -610,17 +782,25 @@ final class ScreenMirror {
                                   preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
                                   appResolution: newSize, appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
                                   defaultFlexWindow: defaultFlexWindow, windowPlacement: placement,
-                                  appIcon: appIcon, fallbackIconURL: fallbackIconURL, onStartupFinished: {})
+                                  backingScale: backingScale, appIcon: appIcon, fallbackIconURL: fallbackIconURL,
+                                  onStartupFinished: {})
+            }
+            session.startReplacement = { [weak self] newSize, placement, forceNoAudio in
+                guard let self else { return (false, "") }
+                return self.launch(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
+                                   preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
+                                   appResolution: newSize, appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
+                                   defaultFlexWindow: defaultFlexWindow, windowPlacement: placement,
+                                   backingScale: backingScale, appIcon: appIcon, fallbackIconURL: fallbackIconURL,
+                                   screenWindowSize: nil, onScreenWindowSizeChanged: nil,
+                                   asReplacement: true, forceNoAudio: forceNoAudio, onStartupFinished: {})
             }
         }
         let p = session.process
         p.executableURL = URL(fileURLWithPath: scrcpy)
         p.arguments = args
-        // ADB: 앱의 adb를 쓰게 함 (서버 버전 불일치 방지). PATH: scrcpy 폴더를 앞에 (scrcpy-server 탐색용)
-        var env = ProcessInfo.processInfo.environment
-        env.merge(Reviver.clientEnvironment) { _, new in new }
-        env["ADB"] = adb
-        env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        // ADB: 앱의 adb를 쓰게 함 (서버 버전 불일치 방지). PATH/SCRCPY_SERVER_PATH: 내장 scrcpy-server 지정
+        var env = Self.scrcpyEnvironment(for: scrcpy, adb: adb)
         var iconDirectory: URL?
         if let appIcon, let directory = appIcon.url.flatMap({ Self.prepareIconDirectory(from: $0, option: appIcon.option, target: target) })
             ?? fallbackIconURL.flatMap({ Self.prepareIconDirectory(from: $0, option: appIcon.option, target: .screen) }) {
@@ -642,7 +822,7 @@ final class ScreenMirror {
         guard let processOutput = ProcessOutput(lineBuffered: target != .screen, receive: { [weak self, weak session] line in
             try? output?.write(contentsOf: Data((line + "\n").utf8))
             DispatchQueue.main.async { [weak self, weak session] in
-                guard let self, let session, self.sessions[target] === session else { return }
+                guard let self, let session, self.isTrackedSession(session, for: target) else { return }
                 self.handleOutput(line, from: session, target: target)
             }
         }) else {
@@ -654,15 +834,40 @@ final class ScreenMirror {
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
             let code = proc.terminationStatus
             processOutput.finish { [weak self, weak session] in
-                guard let self, let session, self.sessions[target] === session else { return }
+                guard let self, let session else { return }
+                if self.retiringSessions.removeValue(forKey: session.id) != nil {
+                    let shouldStartRelay = session.needsAudioRelayOnExit
+                    session.needsAudioRelayOnExit = false
+                    if shouldStartRelay {
+                        self.startAudioRelayIfNeeded(serial: session.serial, scrcpy: session.scrcpy, adb: session.adb)
+                    } else {
+                        self.reconcileAudioRelay(for: session.serial)
+                    }
+                    self.drainPendingWork()
+                    return
+                }
+                if self.replacingSessions[target] === session {
+                    self.replacingSessions.removeValue(forKey: target)
+                    session.resetButton?.detach()
+                    log(L("  화면 크기 전환 종료, 코드 ", "  Resize replacement ended, code ") + "\(code) · \(title)")
+                    self.finishStartup(session)
+                    return
+                }
+                guard self.sessions[target] === session else { return }
                 session.screenWindowTracker?.finish()
                 session.resetButton?.detach()
                 self.sessions.removeValue(forKey: target)
+                if let incoming = self.replacingSessions.removeValue(forKey: target) {
+                    incoming.superseded = true
+                    self.retiringSessions[incoming.id] = incoming
+                    self.stopSession(incoming)
+                }
                 log(L("  미러링 종료, 코드 ", "  Mirroring ended, code ") + "\(code) · \(title)")
                 self.onExit(target, code, session.stopRequested)
                 if session.startupTimedOut, case .app(let package) = target {
                     self.onAppStartupTimeout(session.profileID, package)
                 }
+                self.reconcileAudioRelay(for: session.serial)
                 self.finishStartup(session)
             }
         }
@@ -674,34 +879,31 @@ final class ScreenMirror {
             return (false, L("scrcpy를 실행하지 못했어요: ", "Couldn't start scrcpy: ") + error.localizedDescription)
         }
         try? processOutput.writer.close()
-        sessions[target] = session
-        if target == .screen, let onScreenWindowSizeChanged {
-            session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, onChange: onScreenWindowSizeChanged)
-        } else if flexDisplay, case .app(let package) = target, let profileID {
-            session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, settleDelay: 0.45) { [weak self, weak session] size, placement in
-                guard let self, let session, self.sessions[target] === session, !session.resettingDisplay,
-                      let newSize = AppResolution(width: size.width, height: size.height) else { return }
-                if session.savedResolution != newSize {
-                    session.savedResolution = newSize
-                    self.onAppResolutionChange(profileID, package, newSize)
-                }
-                guard session.startupFinished == nil, !session.stopRequested, session.process.isRunning,
-                      self.pendingAppReset == nil, let currentWindow = session.activeFlexWindow,
-                      FlexibleDisplayGeometry.shouldReapplyDisplay(from: currentWindow, to: newSize) else { return }
-                self.reapplyFlexDisplay(session, target: target, package: package, newSize: newSize, placement: placement)
+        if asReplacement {
+            replacingSessions[target] = session
+        } else {
+            sessions[target] = session
+            if target == .screen, let onScreenWindowSizeChanged {
+                session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, onChange: onScreenWindowSizeChanged)
+            } else {
+                attachFlexTrackerIfNeeded(to: session, target: target)
             }
         }
         // Without a PTY, the texture log may be buffered even after video is visible.
         // Keep the bounded startup handoff, but don't kill a possibly healthy session.
         let canDetectTimeout = target != .screen && processOutput.usesPTY
         let deadline = DispatchTime.now() + (target == .screen ? 8 : appStartupTimeout)
-        activateWindow(for: target, session: session, until: deadline)
+        if !asReplacement {
+            activateWindow(for: target, session: session, until: deadline)
+        }
         // scrcpy instances share the same remote server-jar path. Wait for startup (not for
         // the window to close) before letting another instance push its jar.
         DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self, weak session] in
-            guard let self, let session, self.sessions[target] === session,
+            guard let self, let session, self.isTrackedSession(session, for: target),
                   session.startupFinished != nil, !session.stopRequested else { return }
-            if canDetectTimeout {
+            if session.isReplacement {
+                self.stopSession(session)
+            } else if canDetectTimeout {
                 guard session.process.isRunning else { return }
                 // End the unsuccessful projection so Retry won't just focus a black window.
                 session.startupTimedOut = true
@@ -714,6 +916,74 @@ final class ScreenMirror {
         return (true, "")
     }
 
+    private func attachFlexTrackerIfNeeded(to session: Session, target: Target) {
+        guard session.flexDisplay, case .app = target, session.profileID != nil else { return }
+        session.screenWindowTracker = ScreenWindowSizeTracker(pid: session.process.processIdentifier, settleDelay: 0.50) { [weak self, weak session] size, placement in
+            guard let self, let session, self.sessions[target] === session,
+                  let newSize = AppResolution(width: size.width, height: size.height) else { return }
+            self.handleFlexWindowResize(target, size: newSize, placement: placement)
+        }
+    }
+
+    func handleFlexWindowResize(_ target: Target, size newSize: AppResolution, placement: ScreenWindowPlacement? = nil) {
+        guard case .app(let package) = target,
+              let session = sessions[target], !session.resettingDisplay,
+              let profileID = session.profileID else { return }
+        if session.savedResolution != newSize {
+            session.savedResolution = newSize
+            onAppResolutionChange(profileID, package, newSize)
+        }
+        guard session.startupFinished == nil, !session.stopRequested, session.process.isRunning,
+              pendingAppReset == nil else { return }
+        if session.nativeFlexDisplay {
+            let wantsLandscape = newSize.width > newSize.height
+            if wantsLandscape != session.lockLandscapeOrientation {
+                session.lockLandscapeOrientation = wantsLandscape
+                if let displayID = session.virtualDisplayID {
+                    applyDisplayOrientation(id: displayID, landscape: wantsLandscape, session: session)
+                }
+            }
+            return
+        }
+        guard let currentWindow = session.activeFlexWindow,
+              FlexibleDisplayGeometry.shouldReapplyDisplay(from: currentWindow, to: newSize) else { return }
+        reapplyFlexDisplay(session, target: target, package: package, newSize: newSize, placement: placement)
+    }
+
+    private func onscreenWindow(for pid: pid_t) -> [String: Any]? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return windows.first(where: { window in
+            guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  let layer = window[kCGWindowLayer as String] as? CGWindowLevel else { return false }
+            return layer == CGWindowLevelForKey(.normalWindow) || layer == CGWindowLevelForKey(.floatingWindow)
+        })
+    }
+
+    private func attachResetButtonIfNeeded(to session: Session, target: Target, windowID: CGWindowID) {
+        guard session.resetButton == nil, session.flexDisplay, case .app(let package) = target,
+              let profileID = session.profileID else { return }
+        let context = AppDisplayReset(profileID: profileID, package: package, sessionID: session.id)
+        let button = ProjectionResetButton(accessibilityLabel: L("기본 크기로 재설정", "Reset to Default Size")) { [weak self] in
+            self?.onAppDisplayResetRequested(context)
+        }
+        session.resetButton = button
+        button.attach(to: windowID, ownerPID: session.process.processIdentifier)
+    }
+
+    private func bringApplicationToFront(_ app: NSRunningApplication) {
+        guard !app.isActive else { return }
+        if #available(macOS 14, *) {
+            if NSApp.isActive {
+                NSApp.yieldActivation(to: app)
+                app.activate(from: .current, options: [])
+            } else {
+                app.activate(options: [])
+            }
+        } else {
+            app.activate(options: [.activateIgnoringOtherApps])
+        }
+    }
+
     private func activateWindow(for target: Target, session: Session, until deadline: DispatchTime) {
         guard DispatchTime.now() < deadline, sessions[target] === session,
               session.process.isRunning, !session.stopRequested else { return }
@@ -721,33 +991,12 @@ final class ScreenMirror {
         // scrcpy is a CLI process and may not have a visible window until its first frame.
         // Match the window by PID without relying on scrcpy's version-specific log messages.
         if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited,
-           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-           let window = windows.first(where: { window in
-               guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
-                     let layer = window[kCGWindowLayer as String] as? CGWindowLevel else { return false }
-               return layer == CGWindowLevelForKey(.normalWindow) || layer == CGWindowLevelForKey(.floatingWindow)
-           }) {
-            if session.resetButton == nil, session.flexDisplay, case .app(let package) = target,
-               let profileID = session.profileID, let windowID = window[kCGWindowNumber as String] as? CGWindowID {
-                let context = AppDisplayReset(profileID: profileID, package: package, sessionID: session.id)
-                let button = ProjectionResetButton(accessibilityLabel: L("기본 크기로 재설정", "Reset to Default Size")) { [weak self] in
-                    self?.onAppDisplayResetRequested(context)
-                }
-                session.resetButton = button
-                button.attach(to: windowID, ownerPID: pid)
+           let window = onscreenWindow(for: pid) {
+            if let windowID = window[kCGWindowNumber as String] as? CGWindowID {
+                attachResetButtonIfNeeded(to: session, target: target, windowID: windowID)
             }
-            guard !app.isActive else { return }
             // Transfer focus once. The separate always-on-top setting still controls the window level.
-            if #available(macOS 14, *) {
-                if NSApp.isActive {
-                    NSApp.yieldActivation(to: app)
-                    app.activate(from: .current, options: [])
-                } else {
-                    app.activate(options: [])
-                }
-            } else {
-                app.activate(options: [.activateIgnoringOtherApps])
-            }
+            bringApplicationToFront(app)
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak session] in
@@ -773,13 +1022,15 @@ final class ScreenMirror {
         return id
     }
 
-    private func lockLandscapeDisplay(id: Int, session: Session) {
+    private func applyDisplayOrientation(id: Int, landscape: Bool, session: Session) {
         let adb = session.adb
         let serial = session.serial
         DispatchQueue.global(qos: .userInitiated).async {
             // Keep widescreen virtual displays in landscape even when an app requests portrait,
             // matching physical Android tablet display behavior. Never touches display 0.
-            let command = "wm set-ignore-orientation-request -d \(id) true; wm user-rotation -d \(id) lock 0"
+            let command = landscape
+                ? "wm set-ignore-orientation-request -d \(id) true; wm user-rotation -d \(id) lock 0"
+                : "wm set-ignore-orientation-request -d \(id) false; wm user-rotation -d \(id) free"
             _ = run(adb, ["-s", serial, "shell", command], env: Reviver.clientEnvironment, timeout: 3)
         }
     }
@@ -787,14 +1038,20 @@ final class ScreenMirror {
     private func handleOutput(_ line: String, from session: Session, target: Target) {
         // Once we commit to a timeout, wait for cleanup even if a late texture comes in.
         guard !session.startupTimedOut else { return }
-        if session.lockLandscapeOrientation, !session.appliedOrientationLock,
-           let displayID = Self.virtualDisplayID(line) {
-            session.appliedOrientationLock = true
-            lockLandscapeDisplay(id: displayID, session: session)
+        if let displayID = Self.virtualDisplayID(line) {
+            session.virtualDisplayID = displayID
+            if session.lockLandscapeOrientation, !session.appliedOrientationLock {
+                session.appliedOrientationLock = true
+                applyDisplayOrientation(id: displayID, landscape: true, session: session)
+            }
         }
         if let prefix = ["INFO: Texture: ", "INFO: Texture (VideoToolbox): "].first(where: { line.hasPrefix($0) }),
            Self.resolution(line.dropFirst(prefix.count), separator: "x") != nil {
-            finishStartup(session)
+            if session.isReplacement {
+                beginReplacementPromotion(for: target, incoming: session)
+            } else {
+                finishStartup(session)
+            }
         }
         if case .app(let package) = target, !session.stopRequested {
             let failure: String?
@@ -804,16 +1061,38 @@ final class ScreenMirror {
                 failure = L("가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요.", "The virtual display was not ready. See the mirroring log.")
             } else { failure = nil }
             if let failure {
-                stop(target)
-                session.stopRequested = true // The process may have already exited with the same error.
-                onAppLaunchError(package, failure)
+                if session.isReplacement {
+                    stopSession(session)
+                } else {
+                    stop(target)
+                    session.stopRequested = true // The process may have already exited with the same error.
+                    onAppLaunchError(package, failure)
+                }
             }
         }
     }
 
     private func reapplyFlexDisplay(_ session: Session, target: Target, package: String,
                                     newSize: AppResolution, placement: ScreenWindowPlacement?) {
-        guard pendingAppReset == nil, let restart = session.restartAtSize else { return }
+        guard pendingAppReset == nil else { return }
+        // Wait if another scrcpy instance is pushing scrcpy-server.jar or a replacement
+        // for this app is already warming up — coalesce to the latest size.
+        if hasSessionStartingUp || replacingSessions[target] != nil {
+            session.pendingResize = (newSize, placement)
+            return
+        }
+        // Keep the current window visible and the Android app alive while the replacement
+        // high-DPI virtual display renders its first frame at the exact same location.
+        if let startReplacement = session.startReplacement,
+           !session.forwardsAudio || session.supportsHeadlessAudio {
+            session.pendingResize = nil
+            let result = startReplacement(newSize, placement, session.forwardsAudio)
+            if !result.ok {
+                log(L("  화면 크기 전환 실패: ", "  Seamless resize failed: ") + result.message)
+            }
+            return
+        }
+        guard let restart = session.restartAtSize else { return }
         session.resettingDisplay = true
         pendingAppReset = (target, { [weak self] in
             let result = restart(newSize, placement)
@@ -824,11 +1103,231 @@ final class ScreenMirror {
         stopSession(session)
     }
 
-    private func finishStartup(_ session: Session) {
+    private func beginReplacementPromotion(for target: Target, incoming: Session) {
+        guard !incoming.promoting, replacingSessions[target] === incoming,
+              incoming.process.isRunning, !incoming.stopRequested else { return }
+        incoming.promoting = true
+        waitForReplacementWindow(for: target, incoming: incoming, until: .now() + 1.2)
+    }
+
+    private func waitForReplacementWindow(for target: Target, incoming: Session, until deadline: DispatchTime) {
+        guard replacingSessions[target] === incoming, incoming.process.isRunning, !incoming.stopRequested else { return }
+        let pid = incoming.process.processIdentifier
+        let app = NSRunningApplication(processIdentifier: pid)
+        let isGUIApp = app != nil && app?.activationPolicy != .prohibited
+        if !isGUIApp {
+            promoteReplacement(for: target, incoming: incoming, windowID: nil, app: nil, hasVisibleWindow: false)
+            return
+        }
+        if let window = onscreenWindow(for: pid) {
+            let windowID = window[kCGWindowNumber as String] as? CGWindowID
+            promoteReplacement(for: target, incoming: incoming, windowID: windowID, app: app, hasVisibleWindow: true)
+            return
+        }
+        if DispatchTime.now() >= deadline {
+            promoteReplacement(for: target, incoming: incoming, windowID: nil, app: app, hasVisibleWindow: false)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self, weak incoming] in
+            if let incoming { self?.waitForReplacementWindow(for: target, incoming: incoming, until: deadline) }
+        }
+    }
+
+    private func promoteReplacement(for target: Target, incoming: Session, windowID: CGWindowID?,
+                                    app: NSRunningApplication?, hasVisibleWindow: Bool) {
+        guard replacingSessions[target] === incoming, incoming.process.isRunning, !incoming.stopRequested else { return }
+        replacingSessions.removeValue(forKey: target)
+        guard let oldSession = sessions[target], !oldSession.stopRequested else {
+            incoming.superseded = true
+            retiringSessions[incoming.id] = incoming
+            stopSession(incoming)
+            finishStartup(incoming)
+            return
+        }
+        incoming.isReplacement = false
+        let queuedResize = oldSession.pendingResize
+        oldSession.pendingResize = nil
+        oldSession.resettingDisplay = true
+        oldSession.superseded = true
+        oldSession.screenWindowTracker?.finish()
+        oldSession.screenWindowTracker = nil
+        oldSession.needsAudioRelayOnExit = oldSession.forwardsAudio && !incoming.forwardsAudio
+            && incoming.wantsAudio && oldSession.supportsHeadlessAudio
+        retiringSessions[oldSession.id] = oldSession
+
+        let oldWasActive = NSRunningApplication(processIdentifier: oldSession.process.processIdentifier)?.isActive == true
+        sessions[target] = incoming
+        attachFlexTrackerIfNeeded(to: incoming, target: target)
+        if let windowID {
+            attachResetButtonIfNeeded(to: incoming, target: target, windowID: windowID)
+        } else if app != nil {
+            activateWindow(for: target, session: incoming, until: .now() + 2)
+        }
+        oldSession.resetButton?.detach()
+        oldSession.resetButton = nil
+        if let app, oldWasActive { bringApplicationToFront(app) }
+
+        if let queuedResize, let active = incoming.activeFlexWindow,
+           FlexibleDisplayGeometry.shouldReapplyDisplay(from: active, to: queuedResize.size) {
+            incoming.pendingResize = queuedResize
+        }
+
+        let closeOld = { [weak self, weak oldSession] in
+            guard let self, let oldSession else { return }
+            self.stopSession(oldSession)
+        }
+        if hasVisibleWindow {
+            // Let WindowServer composite the new window cleanly on top before closing the old one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: closeOld)
+        } else {
+            closeOld()
+        }
+        finishStartup(incoming)
+    }
+
+    private func needsAudioRelay(for serial: String) -> Bool {
+        let wantsAudio = sessions.values.contains { $0.serial == serial && $0.wantsAudio && $0.process.isRunning && !$0.stopRequested }
+            || replacingSessions.values.contains { $0.serial == serial && $0.wantsAudio && $0.process.isRunning && !$0.stopRequested }
+        let retiringAudioOwner = retiringSessions.values.contains { $0.serial == serial && $0.forwardsAudio && $0.process.isRunning }
+        return wantsAudio && !hasActiveAudioForwarder(for: serial) && !retiringAudioOwner
+    }
+
+    private func startAudioRelayIfNeeded(serial: String, scrcpy: String, adb: String) {
+        guard needsAudioRelay(for: serial) else {
+            pendingAudioRelays.removeValue(forKey: serial)
+            return
+        }
+        if hasSessionStartingUp {
+            pendingAudioRelays[serial] = (scrcpy, adb)
+            return
+        }
+        pendingAudioRelays.removeValue(forKey: serial)
+        let relay = Session(serial: serial, scrcpy: scrcpy, adb: adb, forwardsAudio: true,
+                            wantsAudio: true, supportsHeadlessAudio: true)
+        _ = startHeadless(relay, options: ["--no-control"])
+    }
+
+    private func reconcileKeepAwake(for serial: String, onStartupFinished: (() -> Void)?) -> Bool {
+        let consumers = sessions.values.filter {
+            $0.serial == serial && $0.keepAwakeWithScreenOff != nil && $0.process.isRunning && !$0.stopRequested
+        }
+        let owner = consumers.first { $0.keepAwakeWithScreenOff == true } ?? consumers.first
+        if let current = keepAwakeSessions[serial] {
+            if current.keepAwakeWithScreenOff != owner?.keepAwakeWithScreenOff { stopSession(current) }
+            return false
+        }
+        guard let owner, !hasSessionStartingUp else { return false }
+
+        // Virtual displays can have a separate Android power group. Keep display 0 active
+        // with one control connection so closing an app cannot restore the physical panel early.
+        let keeper = Session(serial: serial, scrcpy: owner.scrcpy, adb: owner.adb, forwardsAudio: false)
+        keeper.keepAwakeWithScreenOff = owner.keepAwakeWithScreenOff
+        var options = ["--no-audio", "--no-power-on", "--keep-active", "--no-clipboard-autosync",
+                       "--keyboard=disabled", "--mouse=disabled"]
+        if keeper.keepAwakeWithScreenOff == true { options.append("--turn-screen-off") }
+        return startHeadless(keeper, options: options, onStartupFinished: onStartupFinished)
+    }
+
+    private func startHeadless(_ session: Session, options: [String], onStartupFinished: (() -> Void)? = nil) -> Bool {
+        let serial = session.serial
+        let keyPath = session.forwardsAudio ? \ScreenMirror.audioRelays : \ScreenMirror.keepAwakeSessions
+        let purpose = session.forwardsAudio ? "Audio relay" : "Phone keep-awake"
+        session.startupFinished = onStartupFinished ?? {}
+        let p = session.process
+        let args = ["-s", serial, "--no-video", "--no-window"] + options
+        p.executableURL = URL(fileURLWithPath: session.scrcpy)
+        p.arguments = args
+        p.environment = Self.scrcpyEnvironment(for: session.scrcpy, adb: session.adb)
+        let output = openLogForAppending(mirrorLogURL)
+        try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
+        guard let processOutput = ProcessOutput(lineBuffered: true, receive: { [weak self, weak session] line in
+            try? output?.write(contentsOf: Data((line + "\n").utf8))
+            DispatchQueue.main.async { [weak self, weak session] in
+                guard let self, let session, self[keyPath: keyPath][serial] === session else { return }
+                if line.hasPrefix("[server] INFO: Device: ") {
+                    self.finishStartup(session, reconcilePower: session.forwardsAudio)
+                }
+            }
+        }) else { return false }
+        p.standardOutput = processOutput.writer; p.standardError = processOutput.writer
+        p.terminationHandler = { [weak self, weak session] proc in
+            let code = proc.terminationStatus
+            processOutput.finish { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.retiringSessions.removeValue(forKey: session.id)
+                if self[keyPath: keyPath][serial] === session {
+                    self[keyPath: keyPath].removeValue(forKey: serial)
+                }
+                log("  \(purpose) ended, code \(code) · \(serial)")
+                self.finishStartup(session, reconcilePower: session.forwardsAudio || session.stopRequested)
+            }
+        }
+        do { try p.run() } catch {
+            try? processOutput.writer.close()
+            processOutput.finish {}
+            log("  Failed to start \(purpose): \(error)")
+            return false
+        }
+        try? processOutput.writer.close()
+        self[keyPath: keyPath][serial] = session
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak session] in
+            guard let self, let session, self[keyPath: keyPath][serial] === session,
+                  session.startupFinished != nil else { return }
+            self.finishStartup(session, reconcilePower: session.forwardsAudio)
+        }
+        log("▶ \(purpose) started pid \(p.processIdentifier) · \(serial)")
+        return true
+    }
+
+    private func reconcileAudioRelay(for serial: String) {
+        let hasAudioConsumer = sessions.values.contains { $0.serial == serial && $0.wantsAudio && $0.process.isRunning && !$0.stopRequested }
+            || replacingSessions.values.contains { $0.serial == serial && $0.wantsAudio && $0.process.isRunning && !$0.stopRequested }
+        let otherAudioOwner = sessions.values.contains { $0.serial == serial && $0.forwardsAudio && $0.process.isRunning && !$0.stopRequested }
+            || replacingSessions.values.contains { $0.serial == serial && $0.forwardsAudio && $0.process.isRunning && !$0.stopRequested }
+        if !hasAudioConsumer || otherAudioOwner {
+            pendingAudioRelays.removeValue(forKey: serial)
+            if let relay = audioRelays.removeValue(forKey: serial) {
+                retiringSessions[relay.id] = relay
+                stopSession(relay)
+            }
+        }
+    }
+
+    private func finishStartup(_ session: Session, reconcilePower: Bool = true) {
         let callback = session.startupFinished
         session.startupFinished = nil
+        if reconcilePower {
+            restartAppDisplayIfReady()
+            if reconcileKeepAwake(for: session.serial, onStartupFinished: callback) { return }
+        }
         callback?()
+        drainPendingWork()
+    }
+
+    private func drainPendingWork() {
         restartAppDisplayIfReady()
+        guard pendingAppReset == nil, !hasSessionStartingUp else { return }
+        if let (serial, config) = pendingAudioRelays.first {
+            startAudioRelayIfNeeded(serial: serial, scrcpy: config.scrcpy, adb: config.adb)
+            if hasSessionStartingUp { return }
+        }
+        drainPendingFlexResize()
+    }
+
+    private func drainPendingFlexResize() {
+        guard pendingAppReset == nil, !hasSessionStartingUp else { return }
+        for (target, session) in sessions {
+            guard case .app(let package) = target,
+                  let pending = session.pendingResize,
+                  replacingSessions[target] == nil,
+                  !session.resettingDisplay, !session.stopRequested, session.process.isRunning else { continue }
+            session.pendingResize = nil
+            if let currentWindow = session.activeFlexWindow,
+               FlexibleDisplayGeometry.shouldReapplyDisplay(from: currentWindow, to: pending.size) {
+                reapplyFlexDisplay(session, target: target, package: package, newSize: pending.size, placement: pending.placement)
+                return
+            }
+        }
     }
 
     func appDisplayResets(for profileID: UUID) -> [AppDisplayReset] {
@@ -846,6 +1345,12 @@ final class ScreenMirror {
               session.id == context.sessionID, session.profileID == context.profileID,
               let restart = session.restartAtDefault else { return false }
         session.resettingDisplay = true // Ignore any stale resize logs while shutting down.
+        session.pendingResize = nil
+        if let incoming = replacingSessions.removeValue(forKey: target) {
+            incoming.superseded = true
+            retiringSessions[incoming.id] = incoming
+            stopSession(incoming)
+        }
         pendingAppReset = (target, { [weak self] in
             let result = restart { onStartupFinished?() }
             if !result.ok {
@@ -862,14 +1367,20 @@ final class ScreenMirror {
         // The old process must exit first (including scrcpy's remote cleanup), and another
         // launch must not be pushing to the same scrcpy-server.jar path concurrently.
         guard let reset = pendingAppReset, sessions[reset.target] == nil,
-              sessions.values.allSatisfy({ $0.startupFinished == nil }) else { return }
+              replacingSessions[reset.target] == nil, !hasSessionStartingUp else { return }
         pendingAppReset = nil
         reset.start()
     }
 
     func stop(_ target: Target = .screen) {
         if pendingAppReset?.target == target { pendingAppReset = nil }
+        if let incoming = replacingSessions.removeValue(forKey: target) {
+            incoming.superseded = true
+            retiringSessions[incoming.id] = incoming
+            stopSession(incoming)
+        }
         guard let session = sessions[target] else { return }
+        session.pendingResize = nil
         stopSession(session)
     }
 
@@ -886,10 +1397,11 @@ final class ScreenMirror {
 
     func stopAll() {
         pendingAppReset = nil
-        for session in sessions.values { stopSession(session) }
+        pendingAudioRelays.removeAll()
+        for session in allSessions { stopSession(session) }
         // At app termination the main queue will not run the delayed SIGKILL.
         if !waitUntil(3, { !hasActiveSessions }) {
-            for s in sessions.values where s.process.isRunning { kill(s.process.processIdentifier, SIGKILL) }
+            for s in allSessions where s.process.isRunning { kill(s.process.processIdentifier, SIGKILL) }
         }
     }
 }

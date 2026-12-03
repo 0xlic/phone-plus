@@ -7,12 +7,25 @@ struct MirrorPreferences: Codable, Equatable {
     var alwaysOnTop = false
     var turnScreenOff = false
     var record = false
+    var preventAutoLock = false
 
     static func legacy(_ defaults: UserDefaults) -> Self {
         Self(quality: defaults.string(forKey: "mirrorQuality").flatMap(MirrorQuality.init) ?? .normal,
              audio: defaults.object(forKey: "mirrorAudio") == nil || defaults.bool(forKey: "mirrorAudio"),
              alwaysOnTop: defaults.bool(forKey: "mirrorOnTop"), turnScreenOff: defaults.bool(forKey: "mirrorScreenOff"),
              record: defaults.bool(forKey: "mirrorRecord"))
+    }
+}
+
+extension MirrorPreferences {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        quality = try values.decode(MirrorQuality.self, forKey: .quality)
+        audio = try values.decode(Bool.self, forKey: .audio)
+        alwaysOnTop = try values.decode(Bool.self, forKey: .alwaysOnTop)
+        turnScreenOff = try values.decode(Bool.self, forKey: .turnScreenOff)
+        record = try values.decode(Bool.self, forKey: .record)
+        preventAutoLock = try values.decodeIfPresent(Bool.self, forKey: .preventAutoLock) ?? false
     }
 }
 
