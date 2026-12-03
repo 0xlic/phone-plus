@@ -87,6 +87,9 @@ if ! git -C "$SCRCPY_SRC" cat-file -e "${SCRCPY_REF}^{commit}" 2>/dev/null; then
 fi
 git -C "$SCRCPY_SRC" checkout --force "$SCRCPY_REF"
 
+# Apply Paneo’s optional input mapping adapter to the pinned client.
+python3 "$ROOT/tools/scrcpy/apply_shortcuts.py" "$SCRCPY_SRC"
+
 # 3. Obtain matching scrcpy-server (build from source if Android SDK + Java exist, else fallback).
 SERVER_OUT="$OUT/scrcpy-server"
 ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
@@ -204,7 +207,8 @@ cat > "$OUT/paneo-scrcpy.json" <<EOF
   "version": "${SCRCPY_VERSION}",
   "commit": "${SCRCPY_REF}",
   "arch": "${ARCH}",
-  "hiDPIFlex": true
+  "hiDPIFlex": true,
+  "shortcutMapping": 1
 }
 EOF
 
@@ -214,6 +218,7 @@ Bundled scrcpy and runtime libraries
 - scrcpy (${SCRCPY_VERSION}, commit ${SCRCPY_REF})
   https://github.com/Genymobile/scrcpy
   License: Apache License 2.0
+  Includes Paneo’s optional keyboard mapping adapter (tools/scrcpy/).
 
 - FFmpeg (${FFMPEG_VERSION}, LGPL build without GPL components)
   https://ffmpeg.org/

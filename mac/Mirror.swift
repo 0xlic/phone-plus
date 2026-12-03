@@ -370,7 +370,7 @@ final class ScreenMirror {
         return candidates.first { FileManager.default.isReadableFile(atPath: $0.path) }
     }
 
-    static func scrcpyMetadata(for scrcpyPath: String) -> (hiDPIFlex: Bool, arch: String?)? {
+    static func scrcpyMetadata(for scrcpyPath: String) -> (hiDPIFlex: Bool, arch: String?, shortcutMapping: Bool)? {
         let dir = URL(fileURLWithPath: scrcpyPath).resolvingSymlinksInPath().deletingLastPathComponent()
         let candidates = [
             dir.appendingPathComponent("paneo-scrcpy.json"),
@@ -380,7 +380,7 @@ final class ScreenMirror {
         guard let meta = candidates.first(where: { FileManager.default.isReadableFile(atPath: $0.path) }),
               let data = try? Data(contentsOf: meta),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return (json["hiDPIFlex"] as? Bool ?? false, json["arch"] as? String)
+        return (json["hiDPIFlex"] as? Bool ?? false, json["arch"] as? String, json["shortcutMapping"] as? Int == 1)
     }
 
     private static var currentArch: String {
@@ -413,6 +413,9 @@ final class ScreenMirror {
         var env = base
         env.merge(Reviver.clientEnvironment) { _, new in new }
         env["ADB"] = adb
+        // Never inherit mappings from the shell or send them to an unsupported engine.
+        env[ProjectionShortcutStore.environmentKey] = scrcpyMetadata(for: scrcpy)?.shortcutMapping == true
+            ? ProjectionShortcutStore().wireValue : nil
         env["PATH"] = (scrcpy as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
         if let server = bundledServerURL(for: scrcpy) {
             env["SCRCPY_SERVER_PATH"] = server.path

@@ -64,7 +64,8 @@ cp "$ROOT/assets/status-body.png" "$ROOT/assets/status-dot.png" "$APP/Contents/R
 HOST_ARCH="$(uname -m)"
 SCRCPY_BUNDLE="${SCRCPY_BUNDLE:-$ROOT/.build/scrcpy-bundle/$HOST_ARCH}"
 if [ -z "${SKIP_BUNDLED_SCRCPY:-}" ]; then
-    if [ ! -x "$SCRCPY_BUNDLE/scrcpy" ] || [ ! -f "$SCRCPY_BUNDLE/scrcpy-server" ]; then
+    if [ ! -x "$SCRCPY_BUNDLE/scrcpy" ] || [ ! -f "$SCRCPY_BUNDLE/scrcpy-server" ] ||
+       ! /usr/bin/grep -q '"shortcutMapping": 1' "$SCRCPY_BUNDLE/paneo-scrcpy.json" 2>/dev/null; then
         "$ROOT/tools/build_scrcpy.sh"
     fi
     mkdir -p "$HELPERS/scrcpy" "$APP/Contents/Resources/scrcpy"

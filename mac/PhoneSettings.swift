@@ -175,7 +175,7 @@ struct AppearanceChoices: View {
 }
 
 private enum PhoneSettingsPage: String, Hashable {
-    case devices, mirror, apps, general, video, logs, about
+    case devices, mirror, apps, general, shortcuts, video, logs, about
 
     var title: String {
         switch self {
@@ -183,6 +183,7 @@ private enum PhoneSettingsPage: String, Hashable {
         case .mirror: return L("Screen mirroring")
         case .apps: return L("Projection Apps")
         case .general: return L("General")
+        case .shortcuts: return L("Keyboard Shortcuts")
         case .video: return L("Video")
         case .logs: return PhoneLog.menuTitle
         case .about: return L("About")
@@ -195,6 +196,7 @@ private enum PhoneSettingsPage: String, Hashable {
         case .mirror: return "rectangle.on.rectangle"
         case .apps: return "square.stack.3d.up.fill"
         case .general: return "slider.horizontal.3"
+        case .shortcuts: return "keyboard"
         case .video: return "film"
         case .logs: return "text.alignleft"
         case .about: return "info.circle"
@@ -336,6 +338,7 @@ private struct PhoneSettingsSidebar: View {
                 }
                 Section(L("Application")) {
                     row(.general)
+                    row(.shortcuts)
                     row(.video)
                     row(.logs)
                     row(.about)
@@ -483,6 +486,7 @@ private struct PhoneSettingsView: View {
         case .apps:
             if let phone = selection { appsSection(phone) } else { noDeviceSettings }
         case .general: generalPage
+        case .shortcuts: ProjectionShortcutsPage()
         case .video: videoPage
         case .logs: logsPage
         case .about: aboutPage
@@ -1624,7 +1628,7 @@ private final class PhoneSettingsSplitController: NSSplitViewController, NSToolb
         case Self.pageTitle:
             let field = NSTextField(labelWithString: navigation.location.page.title)
             field.font = .systemFont(ofSize: 15, weight: .semibold)
-            let titleWidth = [.devices, .mirror, .apps, .general, .video, .logs, .about].map { (page: PhoneSettingsPage) in
+            let titleWidth = [.devices, .mirror, .apps, .general, .shortcuts, .video, .logs, .about].map { (page: PhoneSettingsPage) in
                 (page.title as NSString).size(withAttributes: [.font: field.font as Any]).width
             }.max() ?? 0
             field.widthAnchor.constraint(equalToConstant: ceil(titleWidth) + 6).isActive = true
