@@ -2,6 +2,8 @@
 
 Paneo for macOS bundles `android/android-icon-reader.jar`; normal Mac builds do not need Java or an Android SDK. The JAR contains a single DEX entry and runs under `app_process` as adb's shell user. It does not install an APK, launch any requested app, or write icon files on the phone.
 
+The same JAR also provides the menu’s `com.lichen.paneo.LockScreen` entry point. It takes no arguments and asks the Android window manager to lock the phone immediately.
+
 ## Rebuild
 
 Use JDK 17 (tested with Temurin 17.0.18+8), Android SDK Platform 34 (revision 3), and Android SDK Build Tools 34.0.0. The build uses the SDK at `ANDROID_SDK_ROOT`, then `ANDROID_HOME`, then `~/Library/Android/sdk` (and `JAVA_HOME` when set).

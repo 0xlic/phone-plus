@@ -817,3 +817,8 @@
 /* Seamless window resizing */
 "  Resize replacement ended, code " = "  調整視窗大小的鏡像程序已結束，結束代碼 ";
 "  Seamless resize failed: " = "  無縫調整視窗大小失敗：";
+"Screen off" = "關閉螢幕";
+"Lock screen" = "鎖定螢幕";
+"Couldn’t turn off the phone screen" = "無法關閉手機螢幕";
+"Couldn’t lock the phone" = "無法鎖定手機";
+"Check the phone connection and try again." = "請檢查手機連線後再試一次。";

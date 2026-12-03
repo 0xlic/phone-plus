@@ -149,6 +149,11 @@ final class ScreenMirror {
         fileprivate let sessionID: UUID
     }
 
+    private struct PhonePower: Equatable {
+        var keepActive = false
+        var screenOff = false
+    }
+
     private final class Session {
         let id = UUID()
         let process = Process()
@@ -160,8 +165,7 @@ final class ScreenMirror {
         let supportsHeadlessAudio: Bool
         var stopRequested = false
         var recording = false
-        // nil means this window does not request phone-wide power management.
-        var keepAwakeWithScreenOff: Bool?
+        var power = PhonePower()
         var startupFinished: (() -> Void)?
         var startupTimedOut = false
         var profileID: UUID?
@@ -289,6 +293,8 @@ final class ScreenMirror {
     private var replacingSessions: [Target: Session] = [:]
     private var retiringSessions: [UUID: Session] = [:]
     private var audioRelays: [String: Session] = [:]
+    private var manualScreenOff = Set<String>()
+    var onScreenOffFailed: () -> Void = {}
     private var keepAwakeSessions: [String: Session] = [:]
     private var pendingAudioRelays: [String: (scrcpy: String, adb: String)] = [:]
     private var pendingAppReset: (target: Target, start: () -> Void)?
@@ -666,7 +672,7 @@ final class ScreenMirror {
             args.append("--keyboard=uhid")   // HID 키보드: 한글 입력 호환
             if let screenWindowSize { args += windowSizeArgs(screenWindowSize.width, screenWindowSize.height) }
             if !preventAutoLock && preferences.turnScreenOff { args.append("--turn-screen-off") }
-            if keepAwakeSessions[serial]?.keepAwakeWithScreenOff == true {
+            if keepAwakeSessions[serial]?.power.screenOff == true {
                 args.append("--no-power-on")
             }
             if preferences.record {
@@ -727,7 +733,7 @@ final class ScreenMirror {
                               wantsAudio: preferences.audio,
                               supportsHeadlessAudio: appLaunchSupport?.supportsHeadlessAudio == true)
         session.recording = target == .screen && preferences.record
-        session.keepAwakeWithScreenOff = preventAutoLock ? preferences.turnScreenOff : nil
+        session.power = PhonePower(keepActive: preventAutoLock, screenOff: preventAutoLock && preferences.turnScreenOff)
         session.startupFinished = onStartupFinished
         session.flexDisplay = flexDisplay
         session.nativeFlexDisplay = nativeFlexDisplay
@@ -1180,31 +1186,52 @@ final class ScreenMirror {
         _ = startHeadless(relay, options: ["--no-control"])
     }
 
-    private func reconcileKeepAwake(for serial: String, onStartupFinished: (() -> Void)?) -> Bool {
-        let consumers = sessions.values.filter {
-            $0.serial == serial && $0.keepAwakeWithScreenOff != nil && $0.process.isRunning && !$0.stopRequested
+    func isProjecting(to serial: String) -> Bool {
+        sessions.values.contains { $0.serial == serial && $0.process.isRunning && !$0.stopRequested }
+    }
+
+    func turnScreenOff(serial: String) {
+        guard isProjecting(to: serial) else { return }
+        manualScreenOff.insert(serial)
+        if let keeper = keepAwakeSessions[serial] {
+            // The user may have woken the panel since the last request. Reapply after cleanup.
+            stopSession(keeper)
+        } else {
+            _ = reconcileKeepAwake(for: serial, onStartupFinished: nil)
         }
-        let owner = consumers.first { $0.keepAwakeWithScreenOff == true } ?? consumers.first
+    }
+
+    private func reportScreenOffFailure(for serial: String) {
+        if manualScreenOff.remove(serial) != nil && isProjecting(to: serial) { onScreenOffFailed() }
+    }
+
+    private func reconcileKeepAwake(for serial: String, onStartupFinished: (() -> Void)?) -> Bool {
+        let consumers = sessions.values.filter { $0.serial == serial && $0.process.isRunning && !$0.stopRequested }
+        if consumers.isEmpty { manualScreenOff.remove(serial) }
+        let power = PhonePower(keepActive: consumers.contains { $0.power.keepActive },
+                               screenOff: manualScreenOff.contains(serial) || consumers.contains { $0.power.screenOff })
         if let current = keepAwakeSessions[serial] {
-            if current.keepAwakeWithScreenOff != owner?.keepAwakeWithScreenOff { stopSession(current) }
+            if current.power != power { stopSession(current) }
             return false
         }
-        guard let owner, !hasSessionStartingUp else { return false }
+        guard power.keepActive || power.screenOff, let owner = consumers.first, !hasSessionStartingUp else { return false }
 
-        // Virtual displays can have a separate Android power group. Keep display 0 active
-        // with one control connection so closing an app cannot restore the physical panel early.
+        // One control connection owns physical display power until the last projection closes.
         let keeper = Session(serial: serial, scrcpy: owner.scrcpy, adb: owner.adb, forwardsAudio: false)
-        keeper.keepAwakeWithScreenOff = owner.keepAwakeWithScreenOff
-        var options = ["--no-audio", "--no-power-on", "--keep-active", "--no-clipboard-autosync",
+        keeper.power = power
+        var options = ["--no-audio", "--no-power-on", "--no-clipboard-autosync",
                        "--keyboard=disabled", "--mouse=disabled"]
-        if keeper.keepAwakeWithScreenOff == true { options.append("--turn-screen-off") }
-        return startHeadless(keeper, options: options, onStartupFinished: onStartupFinished)
+        if power.keepActive { options.append("--keep-active") }
+        if power.screenOff { options.append("--turn-screen-off") }
+        let started = startHeadless(keeper, options: options, onStartupFinished: onStartupFinished)
+        if !started { reportScreenOffFailure(for: serial) }
+        return started
     }
 
     private func startHeadless(_ session: Session, options: [String], onStartupFinished: (() -> Void)? = nil) -> Bool {
         let serial = session.serial
         let keyPath = session.forwardsAudio ? \ScreenMirror.audioRelays : \ScreenMirror.keepAwakeSessions
-        let purpose = session.forwardsAudio ? "Audio relay" : "Phone keep-awake"
+        let purpose = session.forwardsAudio ? "Audio relay" : "Phone display control"
         session.startupFinished = onStartupFinished ?? {}
         let p = session.process
         let args = ["-s", serial, "--no-video", "--no-window"] + options
@@ -1230,6 +1257,9 @@ final class ScreenMirror {
                 self.retiringSessions.removeValue(forKey: session.id)
                 if self[keyPath: keyPath][serial] === session {
                     self[keyPath: keyPath].removeValue(forKey: serial)
+                }
+                if !session.forwardsAudio && !session.stopRequested && session.power.screenOff {
+                    self.reportScreenOffFailure(for: serial)
                 }
                 log("  \(purpose) ended, code \(code) · \(serial)")
                 self.finishStartup(session, reconcilePower: session.forwardsAudio || session.stopRequested)

@@ -38,6 +38,7 @@ final class SettingsModel: ObservableObject {
     @Published var liveAddress: String?
     @Published var liveTransport: PhoneTransport?
     @Published var working = false
+    @Published var projectionTargets: [ScreenMirror.Target] = []
     @Published var connectingID: UUID?
     @Published var readingCatalog = false
     @Published var failedID: UUID?
@@ -65,6 +66,7 @@ final class SettingsModel: ObservableObject {
     var catalog: (UUID, Bool, @escaping (Result<[ProjectionApp], Error>) -> Void) -> Void = { _, _, done in
         done(.failure(CocoaError(.featureUnsupported)))
     }
+    var performProjectionAction: (DeviceProjectionAction, UUID) -> Void = { _, _ in }
     var launch: (UUID, String) -> Void = { _, _ in }
     var revealShortcuts: (UUID) -> Void = { _ in }
     var diagnostics: () -> Void = {}
@@ -523,19 +525,21 @@ private struct PhoneSettingsView: View {
         let latency = measurement.flatMap { $0.target == latencyTarget ? $0.ms : nil }
         return settingsCard {
             VStack(spacing: 12) {
-                HStack(spacing: 13) {
-                    DeviceAvatar(height: 53)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(phone?.name ?? L("No saved devices"))
-                            .font(.title2.weight(.semibold)).lineLimit(2)
-                        if let phone {
-                            PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
-                                                failed: model.failedID == phone.id,
-                                                liveTransport: model.connectedID == phone.id ? model.liveTransport : nil)
+                if let phone {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            deviceIdentity(phone)
+                            Spacer(minLength: 0)
+                            projectionActions(phone)
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            deviceIdentity(phone)
+                            projectionActions(phone).frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
+                } else {
+                    deviceIdentity(nil).frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
                 Divider()
                 HStack(spacing: 12) {
                     metric(L("IP Address"), value: endpoint?.host)
@@ -549,6 +553,43 @@ private struct PhoneSettingsView: View {
             }
             .padding(14)
         }
+    }
+
+    private func deviceIdentity(_ phone: PhoneProfile?) -> some View {
+        HStack(spacing: 13) {
+            DeviceAvatar(height: 53)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(phone?.name ?? L("No saved devices"))
+                    .font(.title2.weight(.semibold)).lineLimit(2)
+                if let phone {
+                    PhoneSettingsStatus(phone: phone, connected: model.connectedID == phone.id,
+                                        failed: model.failedID == phone.id,
+                                        liveTransport: model.connectedID == phone.id ? model.liveTransport : nil)
+                }
+            }
+        }
+    }
+
+    private func projectionActions(_ phone: PhoneProfile) -> some View {
+        let connected = model.connectedID == phone.id && store.activeID == phone.id
+        let mirroring = connected && model.projectionTargets.contains(.screen)
+        let ready = connected && !model.working && !store.paused
+        let canCast = mirroring || ready
+        let canControlPower = ready && !model.projectionTargets.isEmpty
+        return HStack(spacing: 6) {
+            ForEach(DeviceProjectionAction.allCases, id: \.self) { action in
+                Button {
+                    model.performProjectionAction(action, phone.id)
+                } label: {
+                    Label(action.title(mirroring: mirroring), systemImage: action.symbol(mirroring: mirroring))
+                        .labelStyle(.titleAndIcon)
+                }
+                .disabled(!(action == .mirror ? canCast : canControlPower))
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+        .fixedSize()
     }
 
     private func metric(_ title: String, value: String?) -> some View {

@@ -817,3 +817,8 @@
 /* Seamless window resizing */
 "  Resize replacement ended, code " = "  调整窗口尺寸的镜像进程已退出，退出码 ";
 "  Seamless resize failed: " = "  无缝调整窗口尺寸失败：";
+"Screen off" = "息屏";
+"Lock screen" = "锁屏";
+"Couldn’t turn off the phone screen" = "手机息屏失败";
+"Couldn’t lock the phone" = "手机锁屏失败";
+"Check the phone connection and try again." = "请检查手机连接后重试。";

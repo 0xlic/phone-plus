@@ -98,7 +98,7 @@ struct PhoneProfilesTests {
         let script = #"""
         #!/bin/bash
         cd "$(dirname "$0")" || exit 1
-        if [[ " $* " == *" --keep-active "* ]]; then
+        if [[ " $* " == *" --no-window "* ]]; then
             printf '%s\n' "$@" >> keep-awake
             trap 'touch keeper-stopped; exit 0' TERM
             echo '[server] INFO: Device: Test'
@@ -163,6 +163,26 @@ struct PhoneProfilesTests {
         precondition(args("keep-awake").filter { $0 == "--keep-active" }.count == 2)
         precondition(args("keep-awake").filter { $0 == "--turn-screen-off" }.count == 1,
                      "Preventing auto-lock must also work with the physical screen on")
+        mirror.turnScreenOff(serial: "phone")
+        wait("Manual screen-off must also work with keep-active enabled") {
+            args("keep-awake").filter { $0 == "--turn-screen-off" }.count == 2
+        }
+        precondition(mirror.isRunning)
+        mirror.stop()
+        wait("Manual screen-off helper did not exit") { !mirror.hasActiveSessions }
+
+        launch(app, preventAutoLock: false, screenOff: false)
+        let before = args("keep-awake")
+        mirror.turnScreenOff(serial: "other")
+        precondition(args("keep-awake") == before)
+        mirror.turnScreenOff(serial: "phone")
+        wait("App-only projection did not blank the physical display") {
+            args("keep-awake").count > before.count
+        }
+        let manual = args("keep-awake").dropFirst(before.count)
+        precondition(manual.contains("--turn-screen-off") && !manual.contains("--keep-active"))
+        precondition(mirror.isRunning(app))
+
     }
 
     private static func testSavedTransport() {

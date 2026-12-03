@@ -35,8 +35,29 @@ enum PhoneLog: CaseIterable {
     static var menuTitle: String { L("Logs") }
 }
 
+enum DeviceProjectionAction: CaseIterable {
+    case mirror, screenOff, lockPhone
+
+    func title(mirroring: Bool) -> String {
+        switch self {
+        case .mirror: return mirroring ? L("Stop casting") : L("Cast screen")
+        case .screenOff: return L("Screen off")
+        case .lockPhone: return L("Lock screen")
+        }
+    }
+
+    func symbol(mirroring: Bool) -> String {
+        switch self {
+        case .mirror: return mirroring ? "stop.fill" : "display"
+        case .screenOff: return "moon"
+        case .lockPhone: return "lock"
+        }
+    }
+}
+
 enum PanelAction {
-    case mirror, copyAddress, pair, permission, settings, quit
+    case projection(DeviceProjectionAction)
+    case copyAddress, pair, permission, settings, quit
     case openLog(PhoneLog)
     case switchPhone(UUID), launchApp(String), retryPrevious(UUID)
     case toggleLink(UUID), deviceSettings(UUID), moreDevices
@@ -58,6 +79,7 @@ final class PanelModel: ObservableObject {
     @Published var paused = false
     @Published var busy = false
     @Published var mirroring = false
+    @Published var hasAppProjection = false
     @Published var latency: PanelLatency = .hidden
     @Published var needsPermission = false
     @Published var now = Date()
@@ -119,6 +141,40 @@ private struct PanelDivider: View {
     var body: some View { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 5) }
 }
 
+private struct ProjectionActionButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                Image(systemName: symbol)
+                    .frame(width: 24, height: 24)
+                if hovered {
+                    Text(title)
+                        .fixedSize()
+                        .padding(.trailing, 8)
+                        .transition(.opacity)
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
+            .background(Capsule().fill(Color.primary.opacity(hovered ? 0.12 : 0.08)))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { hovered = inside }
+        }
+        .onDisappear { hovered = false }
+    }
+}
+
 struct PanelView: View {
     @ObservedObject var m: PanelModel
     static let width: CGFloat = 320
@@ -148,30 +204,51 @@ struct PanelView: View {
         .frame(width: Self.width)
     }
 
+    private var showsPowerControls: Bool { m.mirroring || m.hasAppProjection }
+
     private var mirrorRow: some View {
         let tint: Color = m.canCast ? .primary : .secondary
         return HStack(spacing: 4) {
-            Button { m.act(.mirror) } label: {
+            Button { m.act(.projection(.mirror)) } label: {
                 HStack(spacing: 12) {
-                    IconDisk(tint: tint, size: 24) { Image(systemName: m.mirroring ? "stop.fill" : "display") }
-                    Text(m.mirroring ? L("Stop casting") : L("Cast screen"))
-                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
-                        .foregroundStyle(tint)
+                    IconDisk(tint: tint, size: 24) { Image(systemName: DeviceProjectionAction.mirror.symbol(mirroring: m.mirroring)) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(DeviceProjectionAction.mirror.title(mirroring: m.mirroring))
+                            .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                            .foregroundStyle(tint)
+                        if showsPowerControls { latencyView }
+                    }
                 }
             }
             .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10), fillsWidth: false))
             .disabled(!m.canCast)
 
             Spacer(minLength: 0)
-            latencyView
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if showsPowerControls {
+                HStack(spacing: 3) {
+                    ForEach([DeviceProjectionAction.screenOff, .lockPhone], id: \.self) { action in
+                        ProjectionActionButton(title: action.title(mirroring: m.mirroring),
+                                               symbol: action.symbol(mirroring: m.mirroring)) {
+                            m.act(.projection(action))
+                        }
+                    }
+                }
+                .disabled(m.working || m.paused || m.link != .connected)
+            } else {
+                latencyView
+            }
         }
-        .padding(.trailing, m.latency == .hidden ? 0 : 8)
+        .padding(.trailing, showsPowerControls || m.latency != .hidden ? 8 : 0)
     }
 
-    @ViewBuilder private var latencyView: some View {
+    private var latencyView: some View {
+        latencyLabel
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder private var latencyLabel: some View {
         switch m.latency {
         case .hidden:
             EmptyView()

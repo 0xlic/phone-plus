@@ -2,21 +2,34 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+enum AndroidShellHelper {
+    typealias ADBCommand = ([String], TimeInterval) -> (code: Int32, out: String)?
+
+    static func run(_ entryPoint: String, arguments: [String] = [], serial: String, command: ADBCommand,
+                    helper: URL? = Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar"))
+        -> (code: Int32, out: String)? {
+        guard let helper else { return nil }
+        let remote = "/data/local/tmp/paneo-icons-\(UUID().uuidString.lowercased()).jar"
+        let prefix = ["-s", serial]
+        defer { _ = command(prefix + ["shell", "rm", "-f", remote], 3) }
+        guard command(prefix + ["push", helper.path, remote], 8)?.code == 0,
+              command(prefix + ["shell", "chmod", "400", remote], 5)?.code == 0,
+              let result = command(prefix + ["shell", "-T", "CLASSPATH=" + remote, "app_process", "/", entryPoint] + arguments, 12) else { return nil }
+        return result
+    }
+}
+
 /// Reads Android-rendered launcher icons without parsing APKs or installing an Android app.
 enum AndroidAppIcons {
-    typealias ADBCommand = ([String], TimeInterval) -> (code: Int32, out: String)?
+    typealias ADBCommand = AndroidShellHelper.ADBCommand
     static let batchSize = 8
 
     static func fetch(_ packages: [String], serial: String, command: ADBCommand,
                       helper: URL? = Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")) -> [String: Data] {
         let packages = Array(Set(packages.filter(AndroidAppLaunch.isValidPackage)).sorted().prefix(batchSize))
         guard !packages.isEmpty, let helper else { return [:] }
-        let remote = "/data/local/tmp/paneo-icons-\(UUID().uuidString.lowercased()).jar"
-        let prefix = ["-s", serial]
-        defer { _ = command(prefix + ["shell", "rm", "-f", remote], 3) }
-        guard command(prefix + ["push", helper.path, remote], 8)?.code == 0,
-              command(prefix + ["shell", "chmod", "400", remote], 5)?.code == 0,
-              let result = command(prefix + ["shell", "-T", "CLASSPATH=" + remote, "app_process", "/", "com.lichen.paneo.IconReader"] + packages, 12),
+        guard let result = AndroidShellHelper.run("com.lichen.paneo.IconReader", arguments: packages,
+                                                  serial: serial, command: command, helper: helper),
               result.code == 0 else {
             log("Couldn’t read Android launcher icons for \(packages.count) app(s)")
             return [:]

@@ -223,6 +223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.remove = { [weak self] in self?.remove($0) }
         settingsModel.repair = { [weak self] in self?.addPhone(repair: $0) }
         settingsModel.catalog = { [weak self] id, refresh, done in self?.loadCatalog(id, refresh: refresh, done: done) }
+        settingsModel.performProjectionAction = { [weak self] action, id in
+            guard let self, self.settingsModel.connectedID == id, self.store.activeID == id else { return }
+            self.performProjectionAction(action)
+        }
         settingsModel.launch = { [weak self] id, package in self?.openApp(id, package: package) }
         settingsModel.revealShortcuts = { [weak self] id in
             self?.shortcutQueue.async {
@@ -230,6 +234,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
+        mirror.onScreenOffFailed = {
+            AppAlert.show(title: L("Couldn’t turn off the phone screen"), body: L("Check the connection and mirroring log."))
+        }
         mirror.onExit = { [weak self] target, code, user in self?.mirrorDidExit(target, code: code, byUser: user) }
         mirror.onAppResolutionChange = { [weak self] profileID, package, resolution in
             self?.store.setAppResolution(resolution, profileID: profileID, package: package)
@@ -419,6 +426,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelModel.status = title
     }
 
+    private func syncProjectionState() {
+        let targets = mirror.activeTargets
+        settingsModel.projectionTargets = targets
+        panelModel.mirroring = targets.contains(.screen)
+        panelModel.hasAppProjection = targets.contains { $0 != .screen }
+    }
+
     private func restingStatus() {
         syncProfiles()
         if let phone = store.phone(settingsModel.connectedID) {
@@ -430,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             show(.disconnected, L("No phone connected"))
         }
-        panelModel.mirroring = mirror.isRunning
+        syncProjectionState()
     }
 
     private func setConnected(_ id: UUID?, info: PhoneInfo? = nil) {
@@ -1272,7 +1286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                       guard let store = self?.store, store.phone(id)?.screenWindowSize != size else { return }
                                       store.update(id) { $0.screenWindowSize = size }
                                   }) { [weak self] in self?.finishWork() }
-        panelModel.mirroring = mirror.isRunning
+        syncProjectionState()
         if !result.ok {
             if case .app(let package) = target { appLaunchFailed(package, result.message) }
             else {
@@ -1362,7 +1376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func mirrorDidExit(_ target: ScreenMirror.Target, code: Int32, byUser: Bool) {
-        panelModel.mirroring = mirror.isRunning
+        syncProjectionState()
         if !mirror.isRecording { deferredUSBUpgradeForRecording = false }
         if !byUser && code != 0 {
             switch target {
@@ -1381,13 +1395,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         if panel.isShown { panel.dismiss(); return }
         panelModel.now = Date()
+        syncProjectionState()
         refresh()
         panel.show(from: item)
     }
 
+    private func performProjectionAction(_ action: DeviceProjectionAction) {
+        if action == .mirror {
+            mirrorNow()
+            return
+        }
+        guard !busy, !store.paused, let serial = panelModel.phone?.serial, mirror.isProjecting(to: serial) else { return }
+        if action == .screenOff {
+            mirror.turnScreenOff(serial: serial)
+        } else {
+            queue.async {
+                let result = AndroidShellHelper.run("com.lichen.paneo.LockScreen", serial: serial,
+                                                    command: self.reviver.adbCommand)
+                if result?.code != 0 {
+                    log("Lock screen failed: " + (result?.out ?? "ADB unavailable"))
+                    AppAlert.show(title: L("Couldn’t lock the phone"), body: L("Check the phone connection and try again."))
+                }
+            }
+        }
+    }
+
     private func panelAction(_ action: PanelAction) {
         switch action {
-        case .mirror: panel.dismiss { self.mirrorNow() }
+        case .projection(let action):
+            let id = settingsModel.connectedID
+            panel.dismiss {
+                guard self.settingsModel.connectedID == id else { return }
+                self.performProjectionAction(action)
+            }
         case .toggleLink(let id):
             let toggle = {
                 if self.settingsModel.connectedID == id { self.disconnect() }
