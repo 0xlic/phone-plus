@@ -95,7 +95,7 @@ struct ScreenWindowSizeObservation {
 final class ScreenWindowSizeTracker {
     private let pid: pid_t
     private let onChange: (ScreenWindowSize, ScreenWindowPlacement?) -> Void
-    private let timer = DispatchSource.makeTimerSource(queue: .main)
+    private var subscription: UUID?
     private var windowID: CGWindowID?
     private var latestPlacement: ScreenWindowPlacement?
     private var observation: ScreenWindowSizeObservation
@@ -116,14 +116,18 @@ final class ScreenWindowSizeTracker {
         self.pid = pid
         self.observation = ScreenWindowSizeObservation(settleDelay: settleDelay)
         self.onChange = onChange
-        timer.setEventHandler { [weak self] in self?.sample() }
-        timer.schedule(deadline: .now(), repeating: .milliseconds(80), leeway: .milliseconds(15))
-        timer.resume()
+        subscription = ProjectionWindowMonitor.shared.observe(interval: 0.08, windowID: { [weak self] in
+            self?.windowID
+        }) { [weak self] snapshot in self?.sample(snapshot) }
     }
 
-    private func sample() {
+    deinit {
+        if let subscription { ProjectionWindowMonitor.shared.remove(subscription) }
+    }
+
+    private func sample(_ snapshot: ProjectionWindowSnapshot) {
         guard !stopped else { return }
-        let current = windowGeometry()
+        let current = windowGeometry(in: snapshot)
         if let placement = current?.placement { latestPlacement = placement }
         let interacting = NSEvent.pressedMouseButtons != 0
         if let size = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime,
@@ -135,38 +139,28 @@ final class ScreenWindowSizeTracker {
     func finish() {
         guard !stopped else { return }
         stopped = true
-        timer.cancel()
+        if let subscription { ProjectionWindowMonitor.shared.remove(subscription) }
+        subscription = nil
         // On an explicit stop the window may still be present. When the user has
         // already closed it, the last sampled geometry still includes the pending drag.
-        let current = windowGeometry()
+        let current = windowGeometry(in: ProjectionWindowSnapshot(windows: ProjectionWindow.read(windowID)))
         if let placement = current?.placement { latestPlacement = placement }
         let settled = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime)
         if let size = settled ?? observation.finish() { onChange(size, latestPlacement) }
     }
 
-    private func windowGeometry() -> (size: ScreenWindowSize, placement: ScreenWindowPlacement?)? {
-        let options: CGWindowListOption = windowID == nil ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionIncludingWindow
-        guard let windows = CGWindowListCopyWindowInfo(options, windowID ?? kCGNullWindowID) as? [[String: Any]] else { return nil }
-        let candidates = windows.compactMap { window -> (CGWindowID, CGRect)? in
-            guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
-                  window[kCGWindowIsOnscreen as String] as? Bool == true,
-                  let id = window[kCGWindowNumber as String] as? CGWindowID,
-                  let layer = window[kCGWindowLayer as String] as? CGWindowLevel,
-                  layer == CGWindowLevelForKey(.normalWindow) || layer == CGWindowLevelForKey(.floatingWindow),
-                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: bounds),
-                  !frame.isEmpty else { return nil }
-            return (id, frame)
+    private func windowGeometry(in snapshot: ProjectionWindowSnapshot) -> (size: ScreenWindowSize, placement: ScreenWindowPlacement?)? {
+        var largest: CGRect?
+        var selectedID: CGWindowID?
+        for window in snapshot.windows where window.pid == pid && window.isOnscreen && window.isProjectionLayer {
+            guard let id = window.id, windowID == nil || windowID == id, let bounds = window.bounds else { continue }
+            if let largest, largest.width * largest.height >= bounds.width * bounds.height { continue }
+            largest = bounds
+            selectedID = id
         }
-        // A normal scrcpy process owns one projection window. Keep following that ID
-        // once found, rather than mistaking a later transient window for the projection.
-        guard let (id, frame) = candidates.max(by: { $0.1.width * $0.1.height < $1.1.width * $1.1.height }) else { return nil }
-        windowID = id
-        // Native full-screen has no title bar and is not a useful windowed launch size.
-        let fillsDisplay = NSScreen.screens.contains { screen in
-            guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
-            return frame == CGDisplayBounds(displayID)
-        }
+        guard let frame = largest else { return nil }
+        windowID = selectedID
+        let fillsDisplay = snapshot.displays.contains { $0.bounds == frame }
         guard !fillsDisplay, let size = ScreenWindowSize(windowFrame: frame, titleBarHeight: Self.titleBarHeight) else { return nil }
         return (size, ScreenWindowPlacement(windowFrame: frame, titleBarHeight: Self.titleBarHeight))
     }

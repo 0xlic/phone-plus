@@ -102,6 +102,7 @@ struct PhoneProfilesTests {
         testProjectionStartupTimeout()
         testMirrorAutoLock()
         testScreenWindowObservation()
+        testSharedWindowSampling()
         testCastAvailability()
         testLatencyProbe()
         print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, and menu tests passed")
@@ -1251,6 +1252,45 @@ struct PhoneProfilesTests {
         mirror.stop(target)
         wait("Timed out waiting for normal projection stop") { events.count >= 2 }
         precondition(events == ["finished", "exit"])
+    }
+
+    private static func testSharedWindowSampling() {
+        let started = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        var sequence: CGWindowID = 0 // only accessed by the serial reader
+        let monitor = ProjectionWindowMonitor { windowID in
+            precondition(!Thread.isMainThread)
+            sequence += 1
+            if sequence == 1 {
+                precondition(windowID == 17, "A lone size tracker should query its known window")
+                started.signal()
+                precondition(resume.wait(timeout: .now() + 3) == .success)
+            } else {
+                precondition(windowID == nil)
+            }
+            return [ProjectionWindow(id: sequence, pid: 1, layer: 0, bounds: .zero, isVisible: true, isOnscreen: true)]
+        }
+        let old = monitor.observe(interval: 0.02, windowID: { 17 }) { _ in
+            preconditionFailure("Detached observer received an outstanding sample")
+        }
+        precondition(started.wait(timeout: .now() + 3) == .success)
+        monitor.remove(old)
+        var left: [CGWindowID] = [], right: [CGWindowID] = []
+        let a = monitor.observe(interval: 0.02) { snapshot in
+            precondition(Thread.isMainThread)
+            left.append(snapshot.windows[0].id!)
+        }
+        let b = monitor.observe(interval: 0.02) { right.append($0.windows[0].id!) }
+        // Let several ticks pass with the original read blocked, then allow delivery.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        resume.signal()
+        wait("Missing shared window updates") { left.count >= 3 && right.count >= 3 }
+        monitor.remove(a)
+        monitor.remove(b)
+        precondition(left == right && left.prefix(3) == [2, 3, 4], "Each tick must deliver the same fresh sample")
+        let delivered = left.count
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        precondition(left.count == delivered && right.count == delivered)
     }
 
     private static func testScreenWindowObservation() {

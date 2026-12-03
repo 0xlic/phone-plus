@@ -82,7 +82,7 @@ expect_failure "$INSTALLER" remove --package "$PKG" --name alias --directory "$D
 [[ -L "$DIR/alias.app" && -f "$LAUNCHER/sentinel" ]]
 awk '/^\/\/ MARK: - Executable entry point$/ { exit } { print }' "$ROOT/mac/main.swift" > "$TMP/AppController.swift"
 swiftc -swift-version 5 -parse-as-library "$TMP/AppController.swift" \
-    "$ROOT/mac/"{AndroidAppIcons,AppShortcuts,Mirror,Panel,Permission,PhoneSettings,Phones,ProjectionResetButton,ScreenWindowSize,Setup,Update}.swift \
+    "$ROOT/mac/"{AndroidAppIcons,AppShortcuts,Mirror,Panel,Permission,PhoneSettings,Phones,ProjectionResetButton,ProjectionWindowMonitor,ScreenWindowSize,Setup,Update}.swift \
     "$ROOT/mac/Tests/AppShortcutsTests.swift" -o "$TMP/test-mappings"
 "$TMP/test-mappings" "$HELPERS/paneo-native-launcher" \
     "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/DeviceIcon.icns"

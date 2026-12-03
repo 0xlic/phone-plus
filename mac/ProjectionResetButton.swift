@@ -33,7 +33,7 @@ final class ProjectionResetButton: NSObject {
     private let panel: ResetPanel
     private let onReset: () -> Void
     private var target: Target?
-    private var timer: Timer?
+    private var observation: UUID?
 
     init(accessibilityLabel: String = "Reset to Default Size", onReset: @escaping () -> Void) {
         self.onReset = onReset
@@ -72,24 +72,20 @@ final class ProjectionResetButton: NSObject {
         detach()
         guard windowID != kCGNullWindowID, ownerPID > 0 else { return }
         target = newTarget
-        refresh()
-
-        // Common modes keep the panel following geometry while AppKit is tracking events.
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.refresh() }
-        timer.tolerance = 0.01
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        observation = ProjectionWindowMonitor.shared.observe(interval: 0.05) { [weak self] snapshot in
+            self?.refresh(snapshot)
+        }
     }
 
     func detach() {
-        timer?.invalidate()
-        timer = nil
+        if let observation { ProjectionWindowMonitor.shared.remove(observation) }
+        observation = nil
         target = nil
         hide()
     }
 
     deinit {
-        timer?.invalidate()
+        if let observation { ProjectionWindowMonitor.shared.remove(observation) }
         panel.orderOut(nil)
     }
 
@@ -98,8 +94,8 @@ final class ProjectionResetButton: NSObject {
         if panel.isVisible { panel.orderOut(nil) }
     }
 
-    private func refresh() {
-        guard let target, let placement = placement(for: target) else {
+    private func refresh(_ snapshot: ProjectionWindowSnapshot) {
+        guard let target, let placement = placement(for: target, in: snapshot) else {
             hide()
             return
         }
@@ -114,23 +110,21 @@ final class ProjectionResetButton: NSObject {
 
     @objc private func resetPressed() {
         // The projection may have closed, moved, changed Spaces, or been covered since the last tick.
-        guard panel.isVisible, let target, let placement = placement(for: target),
+        let snapshot = ProjectionWindowSnapshot(windows: ProjectionWindow.read(nil))
+        guard panel.isVisible, let target, let placement = placement(for: target, in: snapshot),
               panel.frame == placement.frame else {
-            refresh()
+            refresh(snapshot)
             return
         }
         onReset()
     }
 
-    private func placement(for target: Target) -> Placement? {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-              let targetIndex = windows.firstIndex(where: { Self.windowID($0) == target.id }) else { return nil }
+    private func placement(for target: Target, in snapshot: ProjectionWindowSnapshot) -> Placement? {
+        let windows = snapshot.windows
+        guard let targetIndex = windows.firstIndex(where: { $0.id == target.id }) else { return nil }
         let window = windows[targetIndex]
-        guard window[kCGWindowOwnerPID as String] as? pid_t == target.pid,
-              Self.hasVisibleAlpha(window),
-              let layer = window[kCGWindowLayer as String] as? CGWindowLevel,
-              layer == CGWindowLevelForKey(.normalWindow) || layer == CGWindowLevelForKey(.floatingWindow),
-              let targetBounds = Self.bounds(window), targetBounds.width >= 96,
+        guard window.pid == target.pid, window.isVisible, window.isProjectionLayer,
+              let layer = window.layer, let targetBounds = window.bounds, targetBounds.width >= 96,
               targetBounds.height > Self.titleBarHeight else { return nil }
 
         // Core Graphics uses a top-left origin. Keep the control inside the normal title bar,
@@ -138,10 +132,7 @@ final class ProjectionResetButton: NSObject {
         let buttonBounds = CGRect(x: (targetBounds.maxX - Self.rightInset - Self.buttonSize).rounded(),
                                   y: (targetBounds.minY + (Self.titleBarHeight - Self.buttonSize) / 2).rounded(),
                                   width: Self.buttonSize, height: Self.buttonSize)
-        let displays = NSScreen.screens.compactMap { screen -> (screen: NSScreen, bounds: CGRect)? in
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
-            return (screen, CGDisplayBounds(id))
-        }
+        let displays = snapshot.displays
         // Native and SDL fullscreen windows have no title bar.
         guard !displays.contains(where: { $0.bounds == targetBounds }),
               let frame = Self.appKitFrame(for: buttonBounds, on: displays) else { return nil }
@@ -152,20 +143,21 @@ final class ProjectionResetButton: NSObject {
         // WindowServer gives bounds, not per-pixel transparency. The Dock has a transparent
         // display-sized window at alpha 1; don't let it suppress every reset button.
         guard !aboveTarget.contains(where: { candidate in
-            guard Self.windowID(candidate) != panelID, Self.hasVisibleAlpha(candidate),
-                  let bounds = Self.bounds(candidate), bounds.intersects(buttonBounds) else { return false }
-            if candidate[kCGWindowLayer as String] as? CGWindowLevel == CGWindowLevelForKey(.dockWindow),
+            guard candidate.id != panelID, candidate.isVisible,
+                  let bounds = candidate.bounds, bounds.intersects(buttonBounds) else { return false }
+            if candidate.layer == CGWindowLevelForKey(.dockWindow),
                displays.contains(where: { $0.bounds == bounds }),
-               let pid = candidate[kCGWindowOwnerPID as String] as? pid_t,
+               let pid = candidate.pid,
                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock" { return false }
             return true
         }) else { return nil }
         return Placement(frame: frame, level: NSWindow.Level(rawValue: Int(layer)),
-                         isImmediatelyAboveTarget: aboveTarget.last.flatMap(Self.windowID) == panelID && panelID != nil)
+                         isImmediatelyAboveTarget: aboveTarget.last?.id == panelID && panelID != nil)
     }
 
-    private static func appKitFrame(for buttonBounds: CGRect, on displays: [(screen: NSScreen, bounds: CGRect)]) -> NSRect? {
-        for (screen, bounds) in displays where bounds.contains(buttonBounds) {
+    private static func appKitFrame(for buttonBounds: CGRect, on displays: [ProjectionWindowSnapshot.Display]) -> NSRect? {
+        for screen in displays where screen.bounds.contains(buttonBounds) {
+            let bounds = screen.bounds
             // Convert in the screen that owns the whole button. This also handles displays
             // above or below the primary and mixed Retina/non-Retina layouts (both use points).
             let frame = NSRect(x: screen.frame.minX + buttonBounds.minX - bounds.minX,
@@ -175,20 +167,5 @@ final class ProjectionResetButton: NSObject {
         }
         // Never leave a partially visible control at a display edge or under the menu bar/Dock.
         return nil
-    }
-
-    private static func windowID(_ window: [String: Any]) -> CGWindowID? {
-        window[kCGWindowNumber as String] as? CGWindowID
-    }
-
-    private static func hasVisibleAlpha(_ window: [String: Any]) -> Bool {
-        (window[kCGWindowAlpha as String] as? Double ?? 1) > 0
-    }
-
-    private static func bounds(_ window: [String: Any]) -> CGRect? {
-        guard let dictionary = window[kCGWindowBounds as String] as? NSDictionary,
-              let rect = CGRect(dictionaryRepresentation: dictionary), !rect.isEmpty, !rect.isInfinite,
-              rect.origin.x.isFinite, rect.origin.y.isFinite, rect.width.isFinite, rect.height.isFinite else { return nil }
-        return rect
     }
 }
