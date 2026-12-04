@@ -1276,7 +1276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             phoneMetrics?.defaultFlexWindow(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
         }
         let result = mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial,
-                                  title: title + " · " + appName, preferences: current.mirror,
+                                  title: title + " · " + appName, preferences: current.mirror, video: .load(),
                                   profileID: current.id, appLaunchSupport: appSupport, appResolution: resolution,
                                   appDisplayMode: displayMode, phoneMetrics: phoneMetrics,
                                   defaultFlexWindow: defaultFlexWindow, backingScale: backingScale,

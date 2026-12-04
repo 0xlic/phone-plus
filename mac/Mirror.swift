@@ -12,17 +12,9 @@ enum MirrorQuality: String, CaseIterable, Codable {
     case low = "4M", normal = "8M", high = "16M"
     var title: String {
         switch self {
-        case .low: return L("Low (4M · slow Wi‑Fi)")
-        case .normal: return L("Normal (8M)")
-        case .high: return L("High (16M)")
-        }
-    }
-    /// 패널의 세그먼트 버튼용
-    var shortTitle: String {
-        switch self {
-        case .low: return L("Low")
-        case .normal: return L("Normal")
-        case .high: return L("High")
+        case .low: return L("Smooth")
+        case .normal: return L("Balanced")
+        case .high: return L("High quality")
         }
     }
 }
@@ -164,7 +156,9 @@ final class ScreenMirror {
         let wantsAudio: Bool
         let supportsHeadlessAudio: Bool
         var stopRequested = false
-        var recording = false
+        var recordingURL: URL?
+        var recordingCompleted = false
+        var needsStandaloneAudio = false
         var power = PhonePower()
         var startupFinished: (() -> Void)?
         var startupTimedOut = false
@@ -352,7 +346,7 @@ final class ScreenMirror {
         return true
     }
 
-    var isRecording: Bool { sessions[.screen]?.recording == true && isRunning }
+    var isRecording: Bool { sessions[.screen]?.recordingURL != nil && isRunning }
 
     // MARK: scrcpy 찾기
 
@@ -612,7 +606,8 @@ final class ScreenMirror {
 
     /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
-               preferences: MirrorPreferences, profileID: UUID? = nil, appLaunchSupport: AppLaunchSupport? = nil,
+               preferences: MirrorPreferences, video: VideoSettings = VideoSettings(),
+               profileID: UUID? = nil, appLaunchSupport: AppLaunchSupport? = nil,
                appResolution: AppResolution? = nil, appDisplayMode: AppDisplayMode = .phone,
                phoneMetrics: PhoneDisplayMetrics? = nil, defaultFlexWindow: AppResolution? = nil,
                windowPlacement: ScreenWindowPlacement? = nil, backingScale: CGFloat = 2,
@@ -620,7 +615,7 @@ final class ScreenMirror {
                screenWindowSize: ScreenWindowSize? = nil,
                onScreenWindowSizeChanged: ((ScreenWindowSize) -> Void)? = nil,
                onStartupFinished: @escaping () -> Void) -> (ok: Bool, message: String) {
-        launch(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title, preferences: preferences,
+        launch(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title, preferences: preferences, video: video,
                profileID: profileID, appLaunchSupport: appLaunchSupport, appResolution: appResolution,
                appDisplayMode: appDisplayMode, phoneMetrics: phoneMetrics, defaultFlexWindow: defaultFlexWindow,
                windowPlacement: windowPlacement, backingScale: backingScale,
@@ -630,7 +625,8 @@ final class ScreenMirror {
     }
 
     private func launch(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
-                        preferences: MirrorPreferences, profileID: UUID?, appLaunchSupport: AppLaunchSupport?,
+                        preferences: MirrorPreferences, video: VideoSettings,
+                        profileID: UUID?, appLaunchSupport: AppLaunchSupport?,
                         appResolution: AppResolution?, appDisplayMode: AppDisplayMode,
                         phoneMetrics: PhoneDisplayMetrics?, defaultFlexWindow: AppResolution?,
                         windowPlacement: ScreenWindowPlacement?, backingScale: CGFloat,
@@ -662,14 +658,22 @@ final class ScreenMirror {
         let nativeFlexDisplay = target != .screen && appDisplayMode == .flexible && usesPhysicalPixels
         let flexDisplay = target != .screen && appDisplayMode == .flexible &&
             (nativeFlexDisplay || appLaunchSupport?.supportsUnlockingAspectRatio == true)
-        var args = ["-s", serial, "--video-bit-rate=\(preferences.quality.rawValue)", "--window-title=\(title)"]
+        var args = ["-s", serial, "--window-title=\(title)"] + video.arguments(for: preferences)
         let preventAutoLock = preferences.preventAutoLock && appLaunchSupport?.supportsKeepActive == true
         if preferences.alwaysOnTop { args.append("--always-on-top") }
+        let recording = target == .screen && preferences.record
+        let recordsAudio = recording && video.recordAudio
+        let needsStandaloneAudio = recording && !recordsAudio && preferences.audio
+        let supportsHeadlessAudio = appLaunchSupport?.supportsHeadlessAudio == true
+        if needsStandaloneAudio && !supportsHeadlessAudio {
+            return (false, L("This version of scrcpy can’t play phone audio while making a silent recording."))
+        }
         // scrcpy captures device-wide audio, not just the audio of a virtual display.
-        let forwardsAudio = !forceNoAudio && preferences.audio && !hasActiveAudioForwarder(for: serial)
-        if !forwardsAudio { args.append("--no-audio") }
+        let forwardsAudio = !needsStandaloneAudio && !forceNoAudio && preferences.audio && !hasActiveAudioForwarder(for: serial)
+        if !forwardsAudio { args.append(recordsAudio ? "--no-audio-playback" : "--no-audio") }
         var activeFlexWindow: AppResolution?
         var lockLandscapeOrientation = false
+        var recordingURL: URL?
         switch target {
         case .screen:
             args.append("--keyboard=uhid")   // HID 키보드: 한글 입력 호환
@@ -678,9 +682,22 @@ final class ScreenMirror {
             if keepAwakeSessions[serial]?.power.screenOff == true {
                 args.append("--no-power-on")
             }
-            if preferences.record {
-                let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-                let file = home.appendingPathComponent("Movies").appendingPathComponent("\(appName) \(f.string(from: Date())).mp4")
+            if recording {
+                let folder = video.recordingsFolder
+                let files = FileManager.default
+                if folder == VideoSettings.defaultRecordingsFolder {
+                    try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
+                var isDirectory: ObjCBool = false
+                guard files.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
+                      files.isWritableFile(atPath: folder.path) else {
+                    return (false, L("The recordings folder is unavailable or can’t be written to: {0}", folder.path))
+                }
+                let date = DateFormatter()
+                date.locale = Locale(identifier: "en_US_POSIX")
+                date.dateFormat = "yyyyMMdd-HHmmss-SSS"
+                let file = folder.appendingPathComponent("\(appName) \(date.string(from: Date())).mp4")
+                recordingURL = file
                 args.append("--record=\(file.path)")
             }
         case .app(let package):
@@ -734,8 +751,9 @@ final class ScreenMirror {
 
         let session = Session(serial: serial, scrcpy: scrcpy, adb: adb, forwardsAudio: forwardsAudio,
                               wantsAudio: preferences.audio,
-                              supportsHeadlessAudio: appLaunchSupport?.supportsHeadlessAudio == true)
-        session.recording = target == .screen && preferences.record
+                              supportsHeadlessAudio: supportsHeadlessAudio)
+        session.recordingURL = recordingURL
+        session.needsStandaloneAudio = needsStandaloneAudio
         session.power = PhonePower(keepActive: preventAutoLock, screenOff: preventAutoLock && preferences.turnScreenOff)
         session.startupFinished = onStartupFinished
         session.flexDisplay = flexDisplay
@@ -749,7 +767,7 @@ final class ScreenMirror {
             session.restartAtDefault = { [weak self] done in
                 guard let self else { return (false, "") }
                 return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
-                                  preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
+                                  preferences: preferences, video: video, profileID: profileID, appLaunchSupport: appLaunchSupport,
                                   appDisplayMode: appDisplayMode, phoneMetrics: phoneMetrics,
                                   defaultFlexWindow: defaultFlexWindow, backingScale: backingScale,
                                   appIcon: appIcon, fallbackIconURL: fallbackIconURL,
@@ -760,7 +778,7 @@ final class ScreenMirror {
             session.restartAtSize = { [weak self] newSize, placement in
                 guard let self else { return (false, "") }
                 return self.start(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
-                                  preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
+                                  preferences: preferences, video: video, profileID: profileID, appLaunchSupport: appLaunchSupport,
                                   appResolution: newSize, appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
                                   defaultFlexWindow: defaultFlexWindow, windowPlacement: placement,
                                   backingScale: backingScale, appIcon: appIcon, fallbackIconURL: fallbackIconURL,
@@ -769,7 +787,7 @@ final class ScreenMirror {
             session.startReplacement = { [weak self] newSize, placement, forceNoAudio in
                 guard let self else { return (false, "") }
                 return self.launch(target, scrcpy: scrcpy, adb: adb, serial: serial, title: title,
-                                   preferences: preferences, profileID: profileID, appLaunchSupport: appLaunchSupport,
+                                   preferences: preferences, video: video, profileID: profileID, appLaunchSupport: appLaunchSupport,
                                    appResolution: newSize, appDisplayMode: .flexible, phoneMetrics: phoneMetrics,
                                    defaultFlexWindow: defaultFlexWindow, windowPlacement: placement,
                                    backingScale: backingScale, appIcon: appIcon, fallbackIconURL: fallbackIconURL,
@@ -800,7 +818,7 @@ final class ScreenMirror {
         p.environment = env
         let output = openLogForAppending(mirrorLogURL)
         try? output?.write(contentsOf: Data("\n===== \(Date()) scrcpy \(args.joined(separator: " "))\n".utf8))
-        guard let processOutput = ProcessOutput(lineBuffered: target != .screen, receive: { [weak self, weak session] line in
+        guard let processOutput = ProcessOutput(lineBuffered: target != .screen || needsStandaloneAudio, receive: { [weak self, weak session] line in
             try? output?.write(contentsOf: Data((line + "\n").utf8))
             DispatchQueue.main.async { [weak self, weak session] in
                 guard let self, let session, self.isTrackedSession(session, for: target) else { return }
@@ -815,6 +833,11 @@ final class ScreenMirror {
             if let iconDirectory { try? FileManager.default.removeItem(at: iconDirectory) }
             let code = proc.terminationStatus
             processOutput.finish { [weak self, weak session] in
+                if session?.recordingCompleted == true, video.revealRecording, let recordingURL,
+                   let properties = try? recordingURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                   properties.isRegularFile == true, (properties.fileSize ?? 0) > 0 {
+                    NSWorkspace.shared.activateFileViewerSelecting([recordingURL])
+                }
                 guard let self, let session else { return }
                 if self.retiringSessions.removeValue(forKey: session.id) != nil {
                     let shouldStartRelay = session.needsAudioRelayOnExit
@@ -864,6 +887,7 @@ final class ScreenMirror {
             replacingSessions[target] = session
         } else {
             sessions[target] = session
+            if needsStandaloneAudio { reconcileAudioRelay(for: serial) }
             if target == .screen, let onScreenWindowSizeChanged {
                 session.screenWindowTracker = ScreenWindowSizeTracker(pid: p.processIdentifier, onChange: onScreenWindowSizeChanged)
             } else {
@@ -1018,6 +1042,10 @@ final class ScreenMirror {
     }
 
     private func handleOutput(_ line: String, from session: Session, target: Target) {
+        if let file = session.recordingURL, line.hasPrefix("INFO: Recording complete to "),
+           line.hasSuffix(" file: \(file.path)") {
+            session.recordingCompleted = true
+        }
         // Once we commit to a timeout, wait for cleanup even if a late texture comes in.
         guard !session.startupTimedOut else { return }
         if let displayID = Self.virtualDisplayID(line) {
@@ -1296,6 +1324,9 @@ final class ScreenMirror {
                 retiringSessions[relay.id] = relay
                 stopSession(relay)
             }
+        } else if let screen = sessions[.screen], screen.serial == serial, screen.needsStandaloneAudio,
+                  screen.process.isRunning, !screen.stopRequested {
+            startAudioRelayIfNeeded(serial: serial, scrcpy: screen.scrcpy, adb: screen.adb)
         }
     }
 

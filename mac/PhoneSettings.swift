@@ -184,7 +184,7 @@ private enum PhoneSettingsPage: String, Hashable {
         case .apps: return L("Projection Apps")
         case .general: return L("General")
         case .shortcuts: return L("Keyboard Shortcuts")
-        case .video: return L("Video")
+        case .video: return L("Video and Recording")
         case .logs: return PhoneLog.menuTitle
         case .about: return L("About")
         }
@@ -415,6 +415,14 @@ private struct PhoneSettingsView: View {
     @ObservedObject var store: PhoneStore
     @ObservedObject var navigation: PhoneSettingsNavigation
     @AppStorage(PaneoAppearance.defaultsKey) private var appearance = PaneoAppearance.system
+    @AppStorage(VideoSettings.qualityKey) private var videoQuality = MirrorQuality.normal
+    @AppStorage(VideoSettings.frameRateKey) private var videoFrameRate = VideoFrameRate.device
+    @AppStorage(VideoSettings.resolutionKey) private var videoResolution = VideoResolution.original
+    @AppStorage(VideoSettings.customBitRateKey) private var useCustomBitRate = false
+    @AppStorage(VideoSettings.bitRateKey) private var videoBitRate = VideoSettings.defaultBitRate
+    @AppStorage(VideoSettings.recordingsFolderKey) private var recordingsFolderPath = ""
+    @AppStorage(VideoSettings.recordAudioKey) private var recordAudio = true
+    @AppStorage(VideoSettings.revealRecordingKey) private var revealRecording = false
     @State private var sheet: PhoneSettingsSheet?
     @State private var removal: PhoneProfile?
     @State private var launchAtLogin = AppInstall.loginItemEnabled
@@ -714,19 +722,99 @@ private struct PhoneSettingsView: View {
     }
 
     private var videoPage: some View {
-        settingsCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(L("Video quality is configured in each device’s Screen mirroring settings."))
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Button(PhoneSettingsPage.mirror.title) { navigation.show(.mirror, phoneID: selection?.id) }
-                    Button(L("Open Recordings Folder")) {
-                        NSWorkspace.shared.open(home.appendingPathComponent("Movies", isDirectory: true))
+        let folder = VideoSettings.recordingsFolder(for: recordingsFolderPath)
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("Video Defaults"))
+            settingsCard {
+                VStack(spacing: 0) {
+                    videoPicker(L("Default quality"), selection: $videoQuality) {
+                        ForEach(MirrorQuality.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .disabled(useCustomBitRate)
+                    Divider()
+                    settingsToggle(L("Use custom video bitrate"), isOn: $useCustomBitRate)
+                    if useCustomBitRate {
+                        Divider()
+                        Stepper(L("Video bitrate: {0} Mbps", String(videoBitRate)), value: $videoBitRate,
+                                in: VideoSettings.bitRateRange)
+                            .padding(.vertical, 7)
+                    }
+                    Divider()
+                    videoPicker(L("Frame rate limit"), selection: $videoFrameRate) {
+                        ForEach(VideoFrameRate.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Divider()
+                    videoPicker(L("Maximum resolution"), selection: $videoResolution) {
+                        ForEach(VideoResolution.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 }
+                .padding(.horizontal, 14)
             }
-            .padding(14)
+            Text(L("720p and 1080p limit the video’s long edge to 1280 and 1920 pixels, respectively."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(L("These defaults apply to new projection sessions. You can override them in each device’s Screen Mirroring settings."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            sectionTitle(L("Recording")).padding(.top, 12)
+            settingsCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("Recordings folder"))
+                        Text(folder.path(percentEncoded: false))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        HStack {
+                            Button(L("Choose Folder…"), action: chooseRecordingsFolder)
+                            Button(L("Open Recordings Folder")) {
+                                if folder == VideoSettings.defaultRecordingsFolder {
+                                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                                }
+                                NSWorkspace.shared.open(folder)
+                            }
+                            if !recordingsFolderPath.isEmpty {
+                                Button(L("Restore Default")) { recordingsFolderPath = "" }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 9)
+                    Divider()
+                    settingsToggle(L("Include phone audio in recordings"), isOn: $recordAudio)
+                    Divider()
+                    settingsToggle(L("Show recording in Finder when finished"), isOn: $revealRecording)
+                }
+                .padding(.horizontal, 14)
+            }
+            if let phone = selection {
+                Button(L("Screen Recording Settings…")) { navigation.show(.mirror, phoneID: phone.id) }
+            }
         }
+    }
+
+    private func chooseRecordingsFolder() {
+        let panel = NSOpenPanel()
+        panel.prompt = L("Choose")
+        panel.directoryURL = VideoSettings.recordingsFolder(for: recordingsFolderPath)
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let folder = panel.url {
+            recordingsFolderPath = folder.path
+        }
+    }
+
+    private func videoPicker<Value: Hashable, Content: View>(
+        _ title: String, selection: Binding<Value>, @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Picker(title, selection: selection, content: content).labelsHidden().fixedSize()
+        }
+        .padding(.vertical, 7)
     }
 
     private var logsPage: some View {
@@ -835,18 +923,22 @@ private struct PhoneSettingsView: View {
             sectionTitle(L("Picture and Audio"))
             settingsCard {
                 VStack(spacing: 0) {
-                    HStack {
-                        Text(L("Quality"))
-                        Spacer()
-                        Picker(L("Quality"), selection: mirrorBinding(phone, \.quality)) {
-                            ForEach(MirrorQuality.allCases, id: \.self) { quality in
-                                Text(quality.title).tag(quality)
-                            }
+                    videoPicker(L("Quality"), selection: mirrorBinding(phone, \.quality)) {
+                        Text(L("Use global default")).tag(nil as MirrorQuality?)
+                        ForEach(MirrorQuality.allCases, id: \.self) {
+                            Text($0.title).tag($0 as MirrorQuality?)
                         }
-                        .labelsHidden()
-                        .fixedSize()
                     }
-                    .padding(.vertical, 7)
+                    Divider()
+                    videoPicker(L("Frame rate limit"), selection: mirrorBinding(phone, \.frameRate)) {
+                        Text(L("Use global default")).tag(nil as VideoFrameRate?)
+                        ForEach(VideoFrameRate.allCases, id: \.self) { Text($0.title).tag($0 as VideoFrameRate?) }
+                    }
+                    Divider()
+                    videoPicker(L("Maximum resolution"), selection: mirrorBinding(phone, \.resolution)) {
+                        Text(L("Use global default")).tag(nil as VideoResolution?)
+                        ForEach(VideoResolution.allCases, id: \.self) { Text($0.title).tag($0 as VideoResolution?) }
+                    }
                     Divider()
                     mirrorToggle(L("Forward audio"), phone, \.audio)
                 }
@@ -861,7 +953,7 @@ private struct PhoneSettingsView: View {
                     Divider()
                     mirrorToggle(L("Prevent phone auto-lock while mirroring"), phone, \.preventAutoLock)
                     Divider()
-                    mirrorToggle(L("Record to Movies folder"), phone, \.record)
+                    mirrorToggle(L("Record screen mirroring"), phone, \.record)
                 }
                 .padding(.horizontal, 12)
             }
@@ -877,10 +969,14 @@ private struct PhoneSettingsView: View {
     }
 
     private func mirrorToggle(_ title: String, _ phone: PhoneProfile, _ path: WritableKeyPath<MirrorPreferences, Bool>) -> some View {
+        settingsToggle(title, isOn: mirrorBinding(phone, path))
+    }
+
+    private func settingsToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack {
             Text(title)
             Spacer()
-            Toggle(title, isOn: mirrorBinding(phone, path)).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
         .padding(.vertical, 7)
     }

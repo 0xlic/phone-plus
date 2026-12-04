@@ -1,16 +1,87 @@
 import Foundation
 import Combine
 
-struct MirrorPreferences: Codable, Equatable {
+enum VideoFrameRate: Int, CaseIterable, Codable {
+    case device = 0, fps30 = 30, fps60 = 60
+
+    var title: String { self == .device ? L("Follow device") : L("{0} fps", String(rawValue)) }
+}
+
+enum VideoResolution: Int, CaseIterable, Codable {
+    case original = 0, hd = 1280, fullHD = 1920
+
+    var title: String {
+        switch self {
+        case .original: return L("Original resolution")
+        case .hd: return "720p"
+        case .fullHD: return "1080p"
+        }
+    }
+}
+
+struct VideoSettings {
+    static let qualityKey = "video.defaultQuality"
+    static let frameRateKey = "video.frameRate"
+    static let resolutionKey = "video.resolution"
+    static let customBitRateKey = "video.useCustomBitRate"
+    static let bitRateKey = "video.bitRate"
+    static let recordingsFolderKey = "video.recordingsFolder"
+    static let recordAudioKey = "video.recordAudio"
+    static let revealRecordingKey = "video.revealRecording"
+    static let bitRateRange = 1...100
+    static let defaultBitRate = 8
+
     var quality: MirrorQuality = .normal
+    var frameRate: VideoFrameRate = .device
+    var resolution: VideoResolution = .original
+    var customBitRate: Int?
+    var recordingsFolder = defaultRecordingsFolder
+    var recordAudio = true
+    var revealRecording = false
+
+    static var defaultRecordingsFolder: URL { home.appendingPathComponent("Movies", isDirectory: true) }
+
+    static func recordingsFolder(for path: String) -> URL {
+        path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true) : defaultRecordingsFolder
+    }
+
+    static func load(_ defaults: UserDefaults = .standard) -> Self {
+        let bitRate = defaults.integer(forKey: bitRateKey)
+        return Self(
+            quality: defaults.string(forKey: qualityKey).flatMap(MirrorQuality.init) ?? .normal,
+            frameRate: VideoFrameRate(rawValue: defaults.integer(forKey: frameRateKey)) ?? .device,
+            resolution: VideoResolution(rawValue: defaults.integer(forKey: resolutionKey)) ?? .original,
+            customBitRate: defaults.bool(forKey: customBitRateKey)
+                ? (bitRateRange.contains(bitRate) ? bitRate : defaultBitRate) : nil,
+            recordingsFolder: recordingsFolder(for: defaults.string(forKey: recordingsFolderKey) ?? ""),
+            recordAudio: defaults.object(forKey: recordAudioKey) == nil || defaults.bool(forKey: recordAudioKey),
+            revealRecording: defaults.bool(forKey: revealRecordingKey)
+        )
+    }
+
+    func arguments(for preferences: MirrorPreferences) -> [String] {
+        let bitRate = preferences.quality?.rawValue ?? customBitRate.map { "\($0)M" } ?? quality.rawValue
+        let fps = preferences.frameRate ?? frameRate
+        let size = preferences.resolution ?? resolution
+        var arguments = ["--video-bit-rate=\(bitRate)"]
+        if fps != .device { arguments.append("--max-fps=\(fps.rawValue)") }
+        if size != .original { arguments.append("--max-size=\(size.rawValue)") }
+        return arguments
+    }
+}
+
+struct MirrorPreferences: Codable, Equatable {
+    var quality: MirrorQuality?
     var audio = true
     var alwaysOnTop = false
     var turnScreenOff = false
     var record = false
     var preventAutoLock = false
+    var frameRate: VideoFrameRate?
+    var resolution: VideoResolution?
 
     static func legacy(_ defaults: UserDefaults) -> Self {
-        Self(quality: defaults.string(forKey: "mirrorQuality").flatMap(MirrorQuality.init) ?? .normal,
+        Self(quality: defaults.string(forKey: "mirrorQuality").flatMap(MirrorQuality.init),
              audio: defaults.object(forKey: "mirrorAudio") == nil || defaults.bool(forKey: "mirrorAudio"),
              alwaysOnTop: defaults.bool(forKey: "mirrorOnTop"), turnScreenOff: defaults.bool(forKey: "mirrorScreenOff"),
              record: defaults.bool(forKey: "mirrorRecord"))
@@ -20,12 +91,14 @@ struct MirrorPreferences: Codable, Equatable {
 extension MirrorPreferences {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        quality = try values.decode(MirrorQuality.self, forKey: .quality)
+        quality = try values.decodeIfPresent(MirrorQuality.self, forKey: .quality)
         audio = try values.decode(Bool.self, forKey: .audio)
         alwaysOnTop = try values.decode(Bool.self, forKey: .alwaysOnTop)
         turnScreenOff = try values.decode(Bool.self, forKey: .turnScreenOff)
         record = try values.decode(Bool.self, forKey: .record)
         preventAutoLock = try values.decodeIfPresent(Bool.self, forKey: .preventAutoLock) ?? false
+        frameRate = try? values.decode(VideoFrameRate.self, forKey: .frameRate)
+        resolution = try? values.decode(VideoResolution.self, forKey: .resolution)
     }
 }
 

@@ -76,6 +76,7 @@ struct PhoneProfilesTests {
         testSetupRoutes()
         testAndroidAppIcons()
         testMirrorAudio()
+        testVideoSettings()
         testProjectionLaunchSizes()
         testSeamlessFlexResize()
         testBundledHiDPIFlexDisplay()
@@ -86,6 +87,76 @@ struct PhoneProfilesTests {
         testCastAvailability()
         testLatencyProbe()
         print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, and menu tests passed")
+    }
+
+    private static func testVideoSettings() {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("My Recordings", isDirectory: true)
+        try! files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let suite = "PaneoVideoTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        let mirror = ScreenMirror()
+        defer {
+            mirror.stopAll()
+            defaults.removePersistentDomain(forName: suite)
+            try? files.removeItem(at: root)
+        }
+        defaults.set(true, forKey: VideoSettings.customBitRateKey)
+        defaults.set(12, forKey: VideoSettings.bitRateKey)
+        defaults.set(60, forKey: VideoSettings.frameRateKey)
+        defaults.set(1920, forKey: VideoSettings.resolutionKey)
+        defaults.set(folder.path, forKey: VideoSettings.recordingsFolderKey)
+        let fake = root.appendingPathComponent("scrcpy")
+        let script = #"""
+        #!/bin/bash
+        cd "$(dirname "$0")" || exit 1
+        if [[ " $* " == *" --no-window "* ]]; then
+            printf '%s\n' "$@" > relay-args
+            echo '[server] INFO: Device: Test'
+        else
+            printf '%s\n' "$@" > screen-args
+            echo 'INFO: Texture: 800x600'
+        fi
+        trap 'exit 0' TERM
+        while :; do sleep 0.1; done
+        """#
+        try! script.write(to: fake, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        let support = ScreenMirror.AppLaunchSupport(help: "--no-video\n--no-window\n--no-control\n", exitCode: 0)
+        func start(_ preferences: MirrorPreferences, video: VideoSettings) -> (ok: Bool, message: String) {
+            mirror.start(.screen, scrcpy: fake.path, adb: "/usr/bin/true", serial: "test", title: "Test",
+                         preferences: preferences, video: video, appLaunchSupport: support) {}
+        }
+        let screen = root.appendingPathComponent("screen-args")
+        let relay = root.appendingPathComponent("relay-args")
+        var exits = 0
+        mirror.onExit = { _, _, _ in exits += 1 }
+        let video = VideoSettings.load(defaults)
+        precondition(start(MirrorPreferences(audio: false, record: true), video: video).ok)
+        wait("Recording arguments were not written") {
+            (try? String(contentsOf: screen, encoding: .utf8).contains("--record=")) == true
+        }
+        var args = try! String(contentsOf: screen, encoding: .utf8).split(separator: "\n")
+        precondition(["--video-bit-rate=12M", "--max-fps=60", "--max-size=1920", "--no-audio-playback"].allSatisfy { args.contains(Substring($0)) })
+        precondition(!args.contains("--no-audio") && args.contains { $0.hasPrefix("--record=\(folder.path)/") && $0.hasSuffix(".mp4") })
+        mirror.stop()
+        wait("Recording did not stop") { exits == 1 }
+        try! files.removeItem(at: screen)
+
+        defaults.set(false, forKey: VideoSettings.recordAudioKey)
+        let preferences = MirrorPreferences(quality: .low, record: true, frameRate: .device, resolution: .original)
+        let restored = try! JSONDecoder().decode(MirrorPreferences.self, from: JSONEncoder().encode(preferences))
+        precondition(start(restored, video: .load(defaults)).ok)
+        wait("Silent recording did not start audio playback separately") { files.isReadableFile(atPath: relay.path) }
+        args = try! String(contentsOf: screen, encoding: .utf8).split(separator: "\n")
+        precondition(args.contains("--video-bit-rate=4M") && args.contains("--no-audio"))
+        precondition(!args.contains { $0.hasPrefix("--max-fps=") || $0.hasPrefix("--max-size=") })
+        mirror.stop()
+        wait("Screen recording did not release its audio relay") { exits == 2 && !mirror.hasActiveSessions }
+
+        defaults.set(root.appendingPathComponent("Missing").path, forKey: VideoSettings.recordingsFolderKey)
+        precondition(!start(restored, video: .load(defaults)).ok && !mirror.hasActiveSessions)
     }
 
     private static func testMirrorAutoLock() {

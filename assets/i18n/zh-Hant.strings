@@ -872,3 +872,31 @@
 "More Shortcuts" = "更多快速鍵";
 "Go back" = "返回";
 "Click a shortcut to customize it. Reopen projection windows to apply changes." = "按一下快速鍵即可自訂，重新開啟投影視窗後生效。";
+
+/* Video and Recording */
+"Smooth" = "流暢";
+"Balanced" = "均衡";
+"High quality" = "高畫質";
+"This version of scrcpy can’t play phone audio while making a silent recording." = "此版本的 scrcpy 無法在無聲錄製時播放手機聲音。";
+"The recordings folder is unavailable or can’t be written to: {0}" = "錄製資料夾無法使用或寫入：{0}";
+"Video and Recording" = "影片與錄製";
+"Video Defaults" = "預設畫面設定";
+"Default quality" = "預設畫質";
+"Frame rate limit" = "影格率上限";
+"Maximum resolution" = "最大解析度";
+"720p and 1080p limit the video’s long edge to 1280 and 1920 pixels, respectively." = "畫面長邊上限：720p 為 1280 像素，1080p 為 1920 像素。";
+"Use custom video bitrate" = "使用自訂影片位元速率";
+"Video bitrate: {0} Mbps" = "影片位元速率：{0} Mbps";
+"These defaults apply to new projection sessions. You can override them in each device’s Screen Mirroring settings." = "預設設定於下次投影時生效，也可在各裝置的「螢幕鏡像」中個別調整。";
+"Recording" = "錄製";
+"Recordings folder" = "錄製資料夾";
+"Choose Folder…" = "選擇資料夾…";
+"Include phone audio in recordings" = "錄製手機聲音";
+"Show recording in Finder when finished" = "錄製完成後在 Finder 顯示檔案";
+"Screen Recording Settings…" = "螢幕錄製設定…";
+"Choose" = "選擇";
+"Use global default" = "使用全域設定";
+"Record screen mirroring" = "錄製螢幕鏡像";
+"Follow device" = "跟隨裝置";
+"{0} fps" = "每秒 {0} 格";
+"Original resolution" = "原始解析度";
