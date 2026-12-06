@@ -28,6 +28,8 @@ struct VideoSettings {
     static let recordingsFolderKey = "video.recordingsFolder"
     static let recordAudioKey = "video.recordAudio"
     static let revealRecordingKey = "video.revealRecording"
+    static let screenshotsFolderKey = "video.screenshotsFolder"
+    static let copyScreenshotToClipboardKey = "video.copyScreenshotToClipboard"
     static let bitRateRange = 1...100
     static let defaultBitRate = 8
 
@@ -38,11 +40,18 @@ struct VideoSettings {
     var recordingsFolder = defaultRecordingsFolder
     var recordAudio = true
     var revealRecording = false
+    var screenshotsFolder = defaultScreenshotsFolder
+    var copyScreenshotToClipboard = true
 
     static var defaultRecordingsFolder: URL { home.appendingPathComponent("Movies", isDirectory: true) }
+    static var defaultScreenshotsFolder: URL { home.appendingPathComponent("Pictures", isDirectory: true) }
 
     static func recordingsFolder(for path: String) -> URL {
         path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true) : defaultRecordingsFolder
+    }
+
+    static func screenshotsFolder(for path: String) -> URL {
+        path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true) : defaultScreenshotsFolder
     }
 
     static func load(_ defaults: UserDefaults = .standard) -> Self {
@@ -55,7 +64,10 @@ struct VideoSettings {
                 ? (bitRateRange.contains(bitRate) ? bitRate : defaultBitRate) : nil,
             recordingsFolder: recordingsFolder(for: defaults.string(forKey: recordingsFolderKey) ?? ""),
             recordAudio: defaults.object(forKey: recordAudioKey) == nil || defaults.bool(forKey: recordAudioKey),
-            revealRecording: defaults.bool(forKey: revealRecordingKey)
+            revealRecording: defaults.bool(forKey: revealRecordingKey),
+            screenshotsFolder: screenshotsFolder(for: defaults.string(forKey: screenshotsFolderKey) ?? ""),
+            copyScreenshotToClipboard: defaults.object(forKey: copyScreenshotToClipboardKey) == nil
+                || defaults.bool(forKey: copyScreenshotToClipboardKey)
         )
     }
 

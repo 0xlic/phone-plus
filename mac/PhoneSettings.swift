@@ -423,6 +423,8 @@ private struct PhoneSettingsView: View {
     @AppStorage(VideoSettings.recordingsFolderKey) private var recordingsFolderPath = ""
     @AppStorage(VideoSettings.recordAudioKey) private var recordAudio = true
     @AppStorage(VideoSettings.revealRecordingKey) private var revealRecording = false
+    @AppStorage(VideoSettings.screenshotsFolderKey) private var screenshotsFolderPath = ""
+    @AppStorage(VideoSettings.copyScreenshotToClipboardKey) private var copyScreenshotToClipboard = true
     @State private var sheet: PhoneSettingsSheet?
     @State private var removal: PhoneProfile?
     @AppStorage("mirrorOnStartup") private var mirrorOnStartup = false
@@ -737,6 +739,7 @@ private struct PhoneSettingsView: View {
 
     private var videoPage: some View {
         let folder = VideoSettings.recordingsFolder(for: recordingsFolderPath)
+        let screenshotsFolder = VideoSettings.screenshotsFolder(for: screenshotsFolderPath)
         return VStack(alignment: .leading, spacing: 8) {
             sectionTitle(L("Video Defaults"))
             settingsCard {
@@ -804,6 +807,48 @@ private struct PhoneSettingsView: View {
             if let phone = selection {
                 Button(L("Screen Recording Settings…")) { navigation.show(.mirror, phoneID: phone.id) }
             }
+
+            sectionTitle(L("Screenshots")).padding(.top, 12)
+            settingsCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("Screenshots folder"))
+                        Text(screenshotsFolder.path(percentEncoded: false))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        HStack {
+                            Button(L("Choose Folder…"), action: chooseScreenshotsFolder)
+                            Button(L("Open Screenshots Folder")) {
+                                if screenshotsFolder == VideoSettings.defaultScreenshotsFolder {
+                                    try? FileManager.default.createDirectory(at: screenshotsFolder, withIntermediateDirectories: true)
+                                }
+                                NSWorkspace.shared.open(screenshotsFolder)
+                            }
+                            if !screenshotsFolderPath.isEmpty {
+                                Button(L("Restore Default")) { screenshotsFolderPath = "" }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 9)
+                    Divider()
+                    settingsToggle(L("Copy screenshots to clipboard automatically"), isOn: $copyScreenshotToClipboard)
+                }
+                .padding(.horizontal, 14)
+            }
+        }
+    }
+
+    private func chooseScreenshotsFolder() {
+        let panel = NSOpenPanel()
+        panel.prompt = L("Choose")
+        panel.directoryURL = VideoSettings.screenshotsFolder(for: screenshotsFolderPath)
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let folder = panel.url {
+            screenshotsFolderPath = folder.path
         }
     }
 

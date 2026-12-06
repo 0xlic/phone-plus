@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var storeObserver: AnyCancellable?
     private var item: NSStatusItem!
     private var panel: MenuPanel!
+    private let capturePreviewHUD = CapturePreviewHUD()
     private let menuLatencyProbe = MenuLatencyProbe()
     private var usbMonitor: USBDeviceMonitor?
     private var attachedUSBSerials: Set<String> = []
@@ -244,6 +245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mirror.onAppDisplayResetRequested = { [weak self] context in self?.resetAppDisplay(context) }
         mirror.onAppLaunchError = { [weak self] package, message in self?.appLaunchFailed(package, message) }
         mirror.onAppStartupTimeout = { [weak self] profileID, package in self?.appStartupTimedOut(profileID, package: package) }
+        mirror.onCaptureCompleted = { [weak self] result, windowID in
+            self?.capturePreviewHUD.show(result, nearWindowID: windowID)
+        }
+        mirror.onCaptureFailed = { title, message in
+            AppAlert.show(title: title, body: message)
+        }
         DispatchQueue.global().async { [weak self] in
             let version = self?.reviver.adbVersion()
             DispatchQueue.main.async { self?.panelModel.adbVersion = version }
@@ -292,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ n: Notification) {
         usbMonitor?.stop()
+        capturePreviewHUD.dismiss(animated: false)
         endAppStartupFeedback()
         mirror.stopAll()
         reviver.shutdown()
