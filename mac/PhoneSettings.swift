@@ -425,6 +425,7 @@ private struct PhoneSettingsView: View {
     @AppStorage(VideoSettings.revealRecordingKey) private var revealRecording = false
     @State private var sheet: PhoneSettingsSheet?
     @State private var removal: PhoneProfile?
+    @AppStorage("mirrorOnStartup") private var mirrorOnStartup = false
     @State private var launchAtLogin = AppInstall.loginItemEnabled
     @State private var query = ""
     @State private var probe = MenuLatencyProbe()
@@ -702,22 +703,35 @@ private struct PhoneSettingsView: View {
             settingsCard { AppearanceChoices(selection: $appearance).padding(14) }
             sectionTitle(L("Startup")).padding(.top, 12)
             settingsCard {
-                HStack {
-                    Text(L("Launch at login"))
-                    Spacer()
-                    Toggle(L("Launch at login"), isOn: Binding(
-                        get: { launchAtLogin },
-                        set: { enabled in
-                            AppInstall.setLoginItem(enabled)
-                            launchAtLogin = AppInstall.loginItemEnabled
-                        }
-                    ))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(L("Launch at login"))
+                        Spacer()
+                        Toggle(L("Launch at login"), isOn: Binding(
+                            get: { launchAtLogin },
+                            set: { enabled in
+                                AppInstall.setLoginItem(enabled)
+                                launchAtLogin = AppInstall.loginItemEnabled
+                            }
+                        ))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                    .padding(.vertical, 9)
+                    Divider()
+                    HStack {
+                        Text(L("Automatically open screen mirroring on startup"))
+                        Spacer()
+                        Toggle(L("Automatically open screen mirroring on startup"), isOn: $mirrorOnStartup)
+                            .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                    .padding(.vertical, 9)
                 }
-                .padding(.vertical, 9)
                 .padding(.horizontal, 14)
             }
             .onAppear { launchAtLogin = AppInstall.loginItemEnabled }
+            Text(L("On the next Paneo launch, connect to the last used device and open its screen mirror unless auto-reconnect is paused."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 

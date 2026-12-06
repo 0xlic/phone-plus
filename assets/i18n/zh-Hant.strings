@@ -873,6 +873,9 @@
 "Go back" = "返回";
 "Click a shortcut to customize it. Reopen projection windows to apply changes." = "按一下快速鍵即可自訂，重新開啟投影視窗後生效。";
 
+"Automatically open screen mirroring on startup" = "啟動後自動開啟螢幕鏡像";
+"On the next Paneo launch, connect to the last used device and open its screen mirror unless auto-reconnect is paused." = "下次啟動 Paneo 時，連線至上次使用的裝置並開啟螢幕鏡像；已暫停自動重新連線時不會自動開啟。";
+
 /* Video and Recording */
 "Smooth" = "流暢";
 "Balanced" = "均衡";

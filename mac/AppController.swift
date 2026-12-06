@@ -263,6 +263,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !pendingLaunches.isEmpty { openNextProjection() }
         else if store.phones.isEmpty && (!UserDefaults.standard.bool(forKey: "setupShown") || CommandLine.arguments.contains("--after-move")) {
             addPhone()
+        } else if UserDefaults.standard.bool(forKey: "mirrorOnStartup"), !store.paused,
+                  let profile = store.phone(store.activeID) {
+            // Use the launch queue so startup shares connection and retry handling
+            // with device shortcuts, and never toggles an existing mirror off.
+            enqueueLaunch(.screen(profile.id))
+            openNextProjection()
         } else if CommandLine.arguments.contains("--after-move"), store.activeID != nil {
             reviveNow()
         } else { refresh() }
