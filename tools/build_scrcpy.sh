@@ -87,8 +87,9 @@ if ! git -C "$SCRCPY_SRC" cat-file -e "${SCRCPY_REF}^{commit}" 2>/dev/null; then
 fi
 git -C "$SCRCPY_SRC" checkout --force "$SCRCPY_REF"
 
-# Apply Paneo’s optional input mapping adapter to the pinned client.
+# Apply Paneo’s optional input mapping and live capture adapters to the pinned client.
 python3 "$ROOT/tools/scrcpy/apply_shortcuts.py" "$SCRCPY_SRC"
+python3 "$ROOT/tools/scrcpy/apply_capture.py" "$SCRCPY_SRC"
 
 # 3. Obtain matching scrcpy-server (build from source if Android SDK + Java exist, else fallback).
 SERVER_OUT="$OUT/scrcpy-server"
@@ -208,7 +209,8 @@ cat > "$OUT/paneo-scrcpy.json" <<EOF
   "commit": "${SCRCPY_REF}",
   "arch": "${ARCH}",
   "hiDPIFlex": true,
-  "shortcutMapping": 1
+  "shortcutMapping": 1,
+  "liveCapture": 1
 }
 EOF
 
