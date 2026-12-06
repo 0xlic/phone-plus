@@ -65,4 +65,28 @@ if '#include "paneo_capture.h"' not in text:
         text = text.replace(old, new)
     scrcpy_c.write_text(text)
 
-shutil.copyfile(pathlib.Path(__file__).with_name('paneo_capture.h'), source / 'paneo_capture.h')
+# 3. Enable native macOS title-bar controls in app/meson.build.
+app_meson = pathlib.Path(sys.argv[1]) / 'app/meson.build'
+meson_text = app_meson.read_text()
+if 'paneo_titlebar_macos.m' not in meson_text:
+    anchor = """if host_machine.system() == 'windows'
+    dependencies += cc.find_library('mingw32')
+    dependencies += cc.find_library('ws2_32')
+endif"""
+    replacement = anchor + """
+
+if host_machine.system() == 'darwin'
+    add_languages('objc')
+    add_project_arguments('-fobjc-arc', language: 'objc')
+    add_project_arguments('-DHAVE_PANEO_MACOS_TITLEBAR', language: ['c', 'objc'])
+    src += [ 'src/paneo_titlebar_macos.m' ]
+    dependencies += dependency('appleframeworks', modules: ['Cocoa', 'QuartzCore'])
+endif"""
+    if meson_text.count(anchor) != 1:
+        raise SystemExit('scrcpy capture adapter needs review: app/meson.build anchor mismatch')
+    app_meson.write_text(meson_text.replace(anchor, replacement, 1))
+
+here = pathlib.Path(__file__).parent
+shutil.copyfile(here / 'paneo_capture.h', source / 'paneo_capture.h')
+shutil.copyfile(here / 'paneo_titlebar.h', source / 'paneo_titlebar.h')
+shutil.copyfile(here / 'paneo_titlebar_macos.m', source / 'paneo_titlebar_macos.m')

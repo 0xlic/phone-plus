@@ -1277,8 +1277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let scrcpy = ScreenMirror.findScrcpy() else {
             pendingLaunches.removeAll(); openingLaunch = nil
             AppAlert.show(title: L("scrcpy is required"),
-                          body: L("Install screen mirroring from the setup window."))
-            openWizard(step: .install, repair: nil, pair: false)
+                          body: L("Built-in scrcpy is missing. Reinstall Paneo."))
             return
         }
         busy = true

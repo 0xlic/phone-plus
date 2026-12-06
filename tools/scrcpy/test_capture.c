@@ -36,13 +36,100 @@ static void test_command_parsing(void) {
     assert(cmd.type == PANEO_CMD_REC_STOP);
     assert(cmd.req_id == 11);
 
+    assert(paneo_capture_parse_command("TB_REC 12 idle", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_REC);
+    assert(cmd.req_id == 12);
+    assert(cmd.tb_rec_state == PANEO_TB_REC_IDLE);
+    assert(cmd.tb_elapsed_ms == 0);
+
+    assert(paneo_capture_parse_command("TB_REC 13 starting", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_REC);
+    assert(cmd.tb_rec_state == PANEO_TB_REC_STARTING);
+
+    assert(paneo_capture_parse_command("TB_REC 14 recording 65432", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_REC);
+    assert(cmd.tb_rec_state == PANEO_TB_REC_RECORDING);
+    assert(cmd.tb_elapsed_ms == 65432);
+
+    assert(paneo_capture_parse_command("TB_REC 15 paused 12000", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_REC);
+    assert(cmd.tb_rec_state == PANEO_TB_REC_PAUSED);
+    assert(cmd.tb_elapsed_ms == 12000);
+
+    assert(paneo_capture_parse_command("TB_REC 16 stopping", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_REC);
+    assert(cmd.tb_rec_state == PANEO_TB_REC_STOPPING);
+
+    assert(paneo_capture_parse_command("TB_SHOT 17 busy", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_SHOT);
+    assert(cmd.tb_shot_action == PANEO_TB_SHOT_BUSY);
+
+    assert(paneo_capture_parse_command("TB_SHOT 18 ready", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_SHOT);
+    assert(cmd.tb_shot_action == PANEO_TB_SHOT_READY);
+
+    assert(paneo_capture_parse_command("TB_SHOT 19 flash", &cmd));
+    assert(cmd.type == PANEO_CMD_TB_SHOT);
+    assert(cmd.tb_shot_action == PANEO_TB_SHOT_FLASH);
+
     /* Reject malformed commands */
     assert(!paneo_capture_parse_command("", &cmd));
     assert(!paneo_capture_parse_command("SCREENSHOT 1", &cmd));
     assert(!paneo_capture_parse_command("SCREENSHOT abc /tmp/a.bmp", &cmd));
     assert(!paneo_capture_parse_command("REC_START 1 2 /tmp/a.mp4", &cmd));
     assert(!paneo_capture_parse_command("REC_PAUSE 1 extra", &cmd));
+    assert(!paneo_capture_parse_command("TB_REC 1 recording", &cmd));
+    assert(!paneo_capture_parse_command("TB_REC 1 recording 10 extra", &cmd));
+    assert(!paneo_capture_parse_command("TB_REC 1 idle 0", &cmd));
+    assert(!paneo_capture_parse_command("TB_SHOT 1 bogus", &cmd));
     assert(!paneo_capture_parse_command("UNKNOWN 1", &cmd));
+}
+
+static void test_titlebar_layout_and_format(void) {
+    struct paneo_tb_layout layout;
+
+    assert(paneo_titlebar_layout_fit(420, false, true, 102, 60, &layout));
+    assert(layout.show_screenshot && layout.show_record && !layout.show_timer && layout.show_reset);
+    assert(layout.total_width == 74.0);
+
+    assert(paneo_titlebar_layout_fit(320, false, false, 102, 60, &layout));
+    assert(layout.show_screenshot && layout.show_record && !layout.show_timer && !layout.show_reset);
+    assert(layout.total_width == 48.0);
+
+    /* Narrow idle window with reset: drops screenshot first, then record */
+    assert(paneo_titlebar_layout_fit(140, false, true, 102, 60, &layout));
+    assert(!layout.show_screenshot && layout.show_record && layout.show_reset);
+    assert(layout.total_width == 48.0);
+
+    assert(paneo_titlebar_layout_fit(120, false, true, 102, 60, &layout));
+    assert(!layout.show_screenshot && !layout.show_record && layout.show_reset);
+    assert(layout.total_width == 22.0);
+
+    assert(!paneo_titlebar_layout_fit(100, false, true, 102, 60, &layout));
+
+    /* Recording degradation priority */
+    assert(paneo_titlebar_layout_fit(360, true, true, 102, 60, &layout));
+    assert(layout.show_screenshot && !layout.show_record && layout.show_timer && layout.show_reset);
+
+    assert(paneo_titlebar_layout_fit(220, true, true, 102, 60, &layout));
+    assert(!layout.show_screenshot && layout.show_timer && layout.show_reset);
+
+    assert(paneo_titlebar_layout_fit(180, true, true, 102, 60, &layout));
+    assert(!layout.show_screenshot && !layout.show_timer && layout.show_reset);
+
+    assert(paneo_titlebar_layout_fit(150, true, true, 102, 60, &layout));
+    assert(!layout.show_screenshot && !layout.show_timer && !layout.show_reset);
+    assert(layout.total_width == 60.0);
+
+    char buf[32];
+    paneo_titlebar_format_elapsed(0, buf, sizeof(buf));
+    assert(strcmp(buf, "00:00") == 0);
+    paneo_titlebar_format_elapsed(59999, buf, sizeof(buf));
+    assert(strcmp(buf, "00:59") == 0);
+    paneo_titlebar_format_elapsed(65000, buf, sizeof(buf));
+    assert(strcmp(buf, "01:05") == 0);
+    paneo_titlebar_format_elapsed(3661000, buf, sizeof(buf));
+    assert(strcmp(buf, "1:01:01") == 0);
 }
 
 static void test_pts_continuity_across_pauses(void) {
@@ -99,6 +186,7 @@ static void test_pts_continuity_across_pauses(void) {
 
 int main(void) {
     test_command_parsing();
+    test_titlebar_layout_and_format();
     test_pts_continuity_across_pauses();
     puts("test_capture: all passed");
     return 0;

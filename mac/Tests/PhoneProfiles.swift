@@ -1175,10 +1175,10 @@ struct PhoneProfilesTests {
         let wrongArch = "arm64"
         #endif
 
-        // Wrong architecture bundled binary must not be selected.
+        // Wrong architecture bundled binary must not be selected and must not fall back to external system scrcpy.
         try! "{\"hiDPIFlex\": true, \"arch\": \"\(wrongArch)\"}".write(to: metaFile, atomically: true, encoding: .utf8)
-        precondition(ScreenMirror.findScrcpy(env: [:], bundleURL: bundle) != bundledScrcpy.path,
-                     "Bundled scrcpy with mismatched architecture must be skipped")
+        precondition(ScreenMirror.findScrcpy(env: [:], bundleURL: bundle) == nil,
+                     "Bundled scrcpy with mismatched architecture must return nil instead of falling back to system scrcpy")
 
         // Matching architecture bundled binary must be preferred over system scrcpy unless SCRCPY overrides it.
         try! "{\"hiDPIFlex\": true, \"arch\": \"\(hostArch)\"}".write(to: metaFile, atomically: true, encoding: .utf8)

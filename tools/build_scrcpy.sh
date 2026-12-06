@@ -210,7 +210,8 @@ cat > "$OUT/paneo-scrcpy.json" <<EOF
   "arch": "${ARCH}",
   "hiDPIFlex": true,
   "shortcutMapping": 1,
-  "liveCapture": 1
+  "liveCapture": 1,
+  "nativeTitleBar": 1
 }
 EOF
 

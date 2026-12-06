@@ -150,6 +150,7 @@ final class ScreenMirror {
         case recordingResumed(id: UInt64)
         case recordingStopped(id: UInt64, path: String)
         case recordingError(id: UInt64, reason: String)
+        case uiAction(String)
 
         static func parse(_ line: String) -> Self? {
             let prefix = "PANEO_CAPTURE:"
@@ -186,6 +187,9 @@ final class ScreenMirror {
                 return .recordingStopped(id: id, path: path)
             case "REC_ERR":
                 return .recordingError(id: id, reason: detail ?? "unknown")
+            case "UI_ACTION":
+                guard let action = detail, !action.isEmpty else { return nil }
+                return .uiAction(action)
             default:
                 return nil
             }
@@ -232,6 +236,9 @@ final class ScreenMirror {
         let wantsAudio: Bool
         let supportsHeadlessAudio: Bool
         var supportsLiveCapture = false
+        var usesNativeTitleBar = false
+        var windowID: CGWindowID?
+        var lastNativeRecState: ProjectionRecordingUIState?
         var autoStartLiveRecording = false
         var autoRecordVideoSettings: VideoSettings?
         var controlPipe: Pipe?
@@ -263,7 +270,6 @@ final class ScreenMirror {
         var restartAtSize: ((AppResolution, ScreenWindowPlacement?) -> (ok: Bool, message: String))?
         var startReplacement: ((AppResolution, ScreenWindowPlacement?, Bool) -> (ok: Bool, message: String))?
         var screenWindowTracker: ScreenWindowSizeTracker?
-        var titleBarControls: ProjectionTitleBarControls?
 
         var isLiveRecordingActive: Bool { liveRecording != nil }
 
@@ -456,7 +462,7 @@ final class ScreenMirror {
         return candidates.first { FileManager.default.isReadableFile(atPath: $0.path) }
     }
 
-    static func scrcpyMetadata(for scrcpyPath: String) -> (hiDPIFlex: Bool, arch: String?, shortcutMapping: Bool, liveCapture: Bool)? {
+    static func scrcpyMetadata(for scrcpyPath: String) -> (hiDPIFlex: Bool, arch: String?, shortcutMapping: Bool, liveCapture: Bool, nativeTitleBar: Bool)? {
         let dir = URL(fileURLWithPath: scrcpyPath).resolvingSymlinksInPath().deletingLastPathComponent()
         let candidates = [
             dir.appendingPathComponent("paneo-scrcpy.json"),
@@ -467,7 +473,8 @@ final class ScreenMirror {
               let data = try? Data(contentsOf: meta),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (json["hiDPIFlex"] as? Bool ?? false, json["arch"] as? String,
-                json["shortcutMapping"] as? Int == 1, json["liveCapture"] as? Int == 1)
+                json["shortcutMapping"] as? Int == 1, json["liveCapture"] as? Int == 1,
+                json["nativeTitleBar"] as? Int == 1)
     }
 
     private static var currentArch: String {
@@ -482,17 +489,15 @@ final class ScreenMirror {
 
     static func findScrcpy(env: [String: String] = ProcessInfo.processInfo.environment,
                            bundleURL: URL = Bundle.main.bundleURL) -> String? {
-        var paths: [String] = []
-        if let override = env["SCRCPY"], !override.isEmpty { paths.append(override) }
-        let bundled = bundledScrcpyURL(in: bundleURL).path
-        if FileManager.default.isExecutableFile(atPath: bundled) {
-            let arch = scrcpyMetadata(for: bundled)?.arch
-            if arch == nil || arch == currentArch || arch == "universal" {
-                paths.append(bundled)
-            }
+        if let override = env["SCRCPY"], !override.isEmpty,
+           FileManager.default.isExecutableFile(atPath: override) {
+            return override
         }
-        paths += ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map { $0 + "/scrcpy" }
-        return paths.first { FileManager.default.isExecutableFile(atPath: $0) }
+        let bundled = bundledScrcpyURL(in: bundleURL).path
+        guard FileManager.default.isExecutableFile(atPath: bundled) else { return nil }
+        let arch = scrcpyMetadata(for: bundled)?.arch
+        guard arch == nil || arch == currentArch || arch == "universal" else { return nil }
+        return bundled
     }
 
     static func scrcpyEnvironment(for scrcpy: String, adb: String,
@@ -511,22 +516,6 @@ final class ScreenMirror {
     }
 
     static var isInstalled: Bool { findScrcpy() != nil }
-
-    static func brewPath() -> String? {
-        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    /// Homebrew로 scrcpy 설치 (수 분 걸릴 수 있음). 끝나면 done(오류 메시지 또는 nil)
-    static func installWithBrew(done: @escaping (String?) -> Void) {
-        guard let brew = brewPath() else { done(L("Homebrew is not installed.")); return }
-        DispatchQueue.global().async {
-            log(L("Installing scrcpy (brew)"))
-            let r = run(brew, ["install", "scrcpy"], env: ["HOMEBREW_NO_AUTO_UPDATE": "1"], timeout: 900)
-            let ok = isInstalled
-            log((ok ? L("scrcpy installed") : L("scrcpy install failed: ") + String(r.out.suffix(300))))
-            done(ok ? nil : L("Couldn't install (code ") + "\(r.code)). " + String(r.out.suffix(200)))
-        }
-    }
 
     // MARK: 실행 · 중지
 
@@ -754,7 +743,9 @@ final class ScreenMirror {
         var args = ["-s", serial, "--window-title=\(title)"] + video.arguments(for: preferences)
         let preventAutoLock = preferences.preventAutoLock && appLaunchSupport?.supportsKeepActive == true
         if preferences.alwaysOnTop { args.append("--always-on-top") }
-        let supportsLiveCapture = Self.scrcpyMetadata(for: scrcpy)?.liveCapture == true
+        let scrcpyMeta = Self.scrcpyMetadata(for: scrcpy)
+        let supportsLiveCapture = scrcpyMeta?.liveCapture == true
+        let supportsNativeTitleBar = supportsLiveCapture && scrcpyMeta?.nativeTitleBar == true
         let recording = target == .screen && preferences.record
         let legacyCLIRecording = recording && !supportsLiveCapture
         let recordsAudio = recording && video.recordAudio
@@ -842,6 +833,7 @@ final class ScreenMirror {
                               wantsAudio: preferences.audio,
                               supportsHeadlessAudio: supportsHeadlessAudio)
         session.supportsLiveCapture = supportsLiveCapture
+        session.usesNativeTitleBar = supportsNativeTitleBar
         session.autoStartLiveRecording = recording && supportsLiveCapture
         session.autoRecordVideoSettings = recording && supportsLiveCapture ? video : nil
         session.recordingURL = recordingURL
@@ -897,6 +889,20 @@ final class ScreenMirror {
             let controlPipe = Pipe()
             p.standardInput = controlPipe
             session.controlPipe = controlPipe
+        }
+        if supportsNativeTitleBar {
+            let hasReset = session.restartAtDefault != nil && profileID != nil
+            env["PANEO_TITLEBAR_CONTROLS"] = "1"
+            env["PANEO_TITLEBAR_CAN_SCREENSHOT"] = "1"
+            env["PANEO_TITLEBAR_CAN_RECORD"] = "1"
+            env["PANEO_TITLEBAR_HAS_RESET"] = hasReset ? "1" : "0"
+            env["PANEO_TB_L_SCREENSHOT"] = L("Take Screenshot")
+            env["PANEO_TB_L_RECORD"] = L("Start Recording")
+            env["PANEO_TB_L_PAUSE"] = L("Pause Recording")
+            env["PANEO_TB_L_RESUME"] = L("Resume Recording")
+            env["PANEO_TB_L_STOP"] = L("Stop Recording")
+            env["PANEO_TB_L_RESET"] = L("Reset to Default Size")
+            env["PANEO_TB_L_RESET_BLOCKED"] = L("Stop recording before resetting window size")
         }
         var iconDirectory: URL?
         if let appIcon, let directory = appIcon.url.flatMap({ Self.prepareIconDirectory(from: $0, option: appIcon.option, target: target) })
@@ -955,14 +961,12 @@ final class ScreenMirror {
                 }
                 if self.replacingSessions[target] === session {
                     self.replacingSessions.removeValue(forKey: target)
-                    session.titleBarControls?.detach()
                     log(L("  Resize replacement ended, code ") + "\(code) · \(title)")
                     self.finishStartup(session)
                     return
                 }
                 guard self.sessions[target] === session else { return }
                 session.screenWindowTracker?.finish()
-                session.titleBarControls?.detach()
                 self.sessions.removeValue(forKey: target)
                 if let incoming = self.replacingSessions.removeValue(forKey: target) {
                     incoming.superseded = true
@@ -1094,43 +1098,62 @@ final class ScreenMirror {
         return folder.appendingPathComponent("\(appName) \(date.string(from: Date())).\(ext)")
     }
 
-    private func attachTitleBarControlsIfNeeded(to session: Session, target: Target, windowID: CGWindowID) {
-        guard session.titleBarControls == nil else { return }
-        var onReset: (() -> Void)?
-        if session.restartAtDefault != nil, case .app(let package) = target, let profileID = session.profileID {
-            let context = AppDisplayReset(profileID: profileID, package: package,
-                                          resetsAspectRatio: session.flexDisplay, sessionID: session.id)
-            onReset = { [weak self] in self?.onAppDisplayResetRequested(context) }
+    private func currentWindowID(for session: Session) -> CGWindowID? {
+        if let id = session.windowID {
+            return id
         }
-        let canScreenshot = session.supportsLiveCapture || target == .screen
-        let canRecord = session.supportsLiveCapture
-        let handlers = ProjectionTitleBarControls.Handlers(
-            onScreenshot: { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.captureScreenshot(for: session, target: target)
-            },
-            onStartRecording: { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.startLiveRecording(for: session, target: target, video: .load())
-            },
-            onPauseRecording: { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.pauseLiveRecording(for: session)
-            },
-            onResumeRecording: { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.resumeLiveRecording(for: session)
-            },
-            onStopRecording: { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.stopLiveRecording(for: session)
-            },
-            onReset: onReset
-        )
-        let controls = ProjectionTitleBarControls(canScreenshot: canScreenshot, canRecord: canRecord, handlers: handlers)
-        session.titleBarControls = controls
-        controls.setRecordingState(currentRecordingUIState(for: session))
-        controls.attach(to: windowID, ownerPID: session.process.processIdentifier)
+        let pid = session.process.processIdentifier
+        guard pid > 0, let id = onscreenWindow(for: pid)?[kCGWindowNumber as String] as? CGWindowID else {
+            return nil
+        }
+        session.windowID = id
+        return id
+    }
+
+    private func syncTitleBarRecordingState(_ state: ProjectionRecordingUIState, for session: Session) {
+        guard session.usesNativeTitleBar else { return }
+        let command: String
+        switch state {
+        case .idle:
+            if session.lastNativeRecState == .idle { return }
+            session.lastNativeRecState = .idle
+            command = "TB_REC \(nextRequestID(for: session)) idle"
+        case .starting:
+            if session.lastNativeRecState == .starting { return }
+            session.lastNativeRecState = .starting
+            command = "TB_REC \(nextRequestID(for: session)) starting"
+        case .recording(let elapsed):
+            let sec = max(0, Int(elapsed.rounded(.down)))
+            if case .recording(let prev) = session.lastNativeRecState,
+               max(0, Int(prev.rounded(.down))) == sec {
+                return
+            }
+            session.lastNativeRecState = state
+            command = "TB_REC \(nextRequestID(for: session)) recording \(sec * 1000)"
+        case .paused(let elapsed):
+            let sec = max(0, Int(elapsed.rounded(.down)))
+            if case .paused(let prev) = session.lastNativeRecState,
+               max(0, Int(prev.rounded(.down))) == sec {
+                return
+            }
+            session.lastNativeRecState = state
+            command = "TB_REC \(nextRequestID(for: session)) paused \(sec * 1000)"
+        case .stopping:
+            if session.lastNativeRecState == .stopping { return }
+            session.lastNativeRecState = .stopping
+            command = "TB_REC \(nextRequestID(for: session)) stopping"
+        }
+        _ = sendCaptureCommand(command, to: session)
+    }
+
+    private func syncTitleBarScreenshotBusy(_ busy: Bool, for session: Session) {
+        guard session.usesNativeTitleBar else { return }
+        _ = sendCaptureCommand("TB_SHOT \(nextRequestID(for: session)) \(busy ? "busy" : "ready")", to: session)
+    }
+
+    private func flashTitleBarScreenshotSuccess(for session: Session) {
+        guard session.usesNativeTitleBar else { return }
+        _ = sendCaptureCommand("TB_SHOT \(nextRequestID(for: session)) flash", to: session)
     }
 
     private func currentRecordingUIState(for session: Session) -> ProjectionRecordingUIState {
@@ -1164,7 +1187,7 @@ final class ScreenMirror {
     }
 
     private func captureScreenshot(for session: Session, target: Target) {
-        guard session.process.isRunning, !session.stopRequested else { return }
+        guard session.supportsLiveCapture, session.process.isRunning, !session.stopRequested else { return }
         let video = VideoSettings.load()
         let folder: URL
         switch Self.prepareWritableFolder(video.screenshotsFolder, defaultFolder: VideoSettings.defaultScreenshotsFolder, isScreenshot: true) {
@@ -1174,82 +1197,19 @@ final class ScreenMirror {
             return
         }
         let finalURL = Self.timestampedFile(in: folder, ext: "png")
-        let windowID = session.titleBarControls?.attachedWindowID
-
-        if session.supportsLiveCapture {
-            let reqID = nextRequestID(for: session)
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("paneo-shot-\(UUID().uuidString).bmp")
-            session.pendingScreenshots[reqID] = PendingScreenshot(
-                tempURL: tempURL, finalURL: finalURL,
-                copyToClipboard: video.copyScreenshotToClipboard, windowID: windowID
-            )
-            session.titleBarControls?.setScreenshotBusy(true)
-            if !sendCaptureCommand("SCREENSHOT \(reqID) \(tempURL.path)", to: session) {
-                session.pendingScreenshots.removeValue(forKey: reqID)
-                session.titleBarControls?.setScreenshotBusy(!session.pendingScreenshots.isEmpty)
-                onCaptureFailed(L("Couldn’t take screenshot"), L("The projection window is not ready for screenshots."))
-            }
-            return
-        }
-
-        // Graceful fallback for external unpatched scrcpy on main screen mirroring.
-        guard target == .screen else {
-            onCaptureFailed(L("Couldn’t take screenshot"), L("Screenshots from the title bar require Paneo’s built-in scrcpy."))
-            return
-        }
-        session.titleBarControls?.setScreenshotBusy(true)
-        let adb = session.adb
-        let serial = session.serial
-        let copyToClipboard = video.copyScreenshotToClipboard
-        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak session] in
-            let proc = Process()
-            let outPipe = Pipe()
-            proc.executableURL = URL(fileURLWithPath: adb)
-            proc.arguments = ["-s", serial, "exec-out", "screencap", "-p"]
-            proc.environment = Reviver.clientEnvironment
-            proc.standardOutput = outPipe
-            proc.standardError = Pipe()
-            var pngData = Data()
-            var ok = false
-            do {
-                try proc.run()
-                pngData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                proc.waitUntilExit()
-                ok = proc.terminationStatus == 0 && !pngData.isEmpty
-            } catch {
-                ok = false
-            }
-            guard ok,
-                  let source = CGImageSourceCreateWithData(pngData as CFData, nil),
-                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                DispatchQueue.main.async {
-                    session?.titleBarControls?.setScreenshotBusy(false)
-                    self?.onCaptureFailed(L("Couldn’t take screenshot"), L("Check the phone connection and try again."))
-                }
-                return
-            }
-            do {
-                try pngData.write(to: finalURL, options: .atomic)
-                let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-                let size = CGSize(width: cgImage.width, height: cgImage.height)
-                DispatchQueue.main.async {
-                    session?.titleBarControls?.setScreenshotBusy(false)
-                    session?.titleBarControls?.flashScreenshotSuccess()
-                    if copyToClipboard {
-                        CaptureClipboard.copyScreenshot(image: image, pngData: pngData)
-                    }
-                    self?.onCaptureCompleted(
-                        .screenshot(url: finalURL, image: image, pixelSize: size, copiedToClipboard: copyToClipboard),
-                        windowID
-                    )
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    session?.titleBarControls?.setScreenshotBusy(false)
-                    self?.onCaptureFailed(L("Couldn’t take screenshot"), error.localizedDescription)
-                }
-            }
+        let windowID = currentWindowID(for: session)
+        let reqID = nextRequestID(for: session)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("paneo-shot-\(UUID().uuidString).bmp")
+        session.pendingScreenshots[reqID] = PendingScreenshot(
+            tempURL: tempURL, finalURL: finalURL,
+            copyToClipboard: video.copyScreenshotToClipboard, windowID: windowID
+        )
+        syncTitleBarScreenshotBusy(true, for: session)
+        if !sendCaptureCommand("SCREENSHOT \(reqID) \(tempURL.path)", to: session) {
+            session.pendingScreenshots.removeValue(forKey: reqID)
+            syncTitleBarScreenshotBusy(!session.pendingScreenshots.isEmpty, for: session)
+            onCaptureFailed(L("Couldn’t take screenshot"), L("The projection window is not ready for screenshots."))
         }
     }
 
@@ -1267,12 +1227,12 @@ final class ScreenMirror {
         let reqID = nextRequestID(for: session)
         let includeAudio = video.recordAudio ? 1 : 0
         let live = LiveRecording(reqID: reqID, url: file, revealInFinder: video.revealRecording,
-                                 windowID: session.titleBarControls?.attachedWindowID)
+                                 windowID: currentWindowID(for: session))
         session.liveRecording = live
-        session.titleBarControls?.setRecordingState(.starting)
+        syncTitleBarRecordingState(.starting, for: session)
         if !sendCaptureCommand("REC_START \(reqID) \(includeAudio) \(file.path)", to: session) {
             session.liveRecording = nil
-            session.titleBarControls?.setRecordingState(.idle)
+            syncTitleBarRecordingState(.idle, for: session)
             onCaptureFailed(L("Couldn’t start recording"), L("The projection window is not ready for recording."))
         }
     }
@@ -1295,11 +1255,11 @@ final class ScreenMirror {
         live.timer.pause(at: ProcessInfo.processInfo.systemUptime)
         live.uiTimer?.invalidate()
         live.uiTimer = nil
-        session.titleBarControls?.setRecordingState(.stopping)
+        syncTitleBarRecordingState(.stopping, for: session)
         let reqID = nextRequestID(for: session)
         if !sendCaptureCommand("REC_STOP \(reqID)", to: session) {
             session.liveRecording = nil
-            session.titleBarControls?.setRecordingState(.idle)
+            syncTitleBarRecordingState(.idle, for: session)
         }
     }
 
@@ -1308,21 +1268,45 @@ final class ScreenMirror {
         live.uiTimer?.invalidate()
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self, weak session] _ in
             guard let self, let session, let current = session.liveRecording, current.phase == .recording else { return }
-            session.titleBarControls?.setRecordingState(self.currentRecordingUIState(for: session))
+            self.syncTitleBarRecordingState(self.currentRecordingUIState(for: session), for: session)
         }
         timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
         live.uiTimer = timer
     }
 
-    private func handleCaptureReply(_ reply: CaptureReply, from session: Session) {
+    private func handleCaptureReply(_ reply: CaptureReply, from session: Session, target: Target) {
         switch reply {
+        case .uiAction(let action):
+            switch action {
+            case "screenshot":
+                guard session.pendingScreenshots.isEmpty else { return }
+                captureScreenshot(for: session, target: target)
+            case "record_start":
+                guard session.liveRecording == nil else { return }
+                startLiveRecording(for: session, target: target, video: .load())
+            case "record_pause":
+                pauseLiveRecording(for: session)
+            case "record_resume":
+                resumeLiveRecording(for: session)
+            case "record_stop":
+                stopLiveRecording(for: session)
+            case "reset":
+                guard !session.isLiveRecordingActive, session.restartAtDefault != nil,
+                      case .app(let package) = target, let profileID = session.profileID else { return }
+                let context = AppDisplayReset(profileID: profileID, package: package,
+                                              resetsAspectRatio: session.flexDisplay, sessionID: session.id)
+                onAppDisplayResetRequested(context)
+            default:
+                break
+            }
+
         case .screenshotOK(let id, let bmpPath):
             guard let pending = session.pendingScreenshots.removeValue(forKey: id) else {
                 try? FileManager.default.removeItem(atPath: bmpPath)
                 return
             }
-            session.titleBarControls?.setScreenshotBusy(!session.pendingScreenshots.isEmpty)
+            syncTitleBarScreenshotBusy(!session.pendingScreenshots.isEmpty, for: session)
             let bmpURL = URL(fileURLWithPath: bmpPath)
             DispatchQueue.global(qos: .userInitiated).async { [weak self, weak session] in
                 defer { try? FileManager.default.removeItem(at: bmpURL) }
@@ -1359,13 +1343,13 @@ final class ScreenMirror {
                 let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
                 let size = CGSize(width: cgImage.width, height: cgImage.height)
                 DispatchQueue.main.async {
-                    session?.titleBarControls?.flashScreenshotSuccess()
+                    if let session { self?.flashTitleBarScreenshotSuccess(for: session) }
                     if pending.copyToClipboard {
                         CaptureClipboard.copyScreenshot(image: image, pngData: data)
                     }
                     self?.onCaptureCompleted(
                         .screenshot(url: pending.finalURL, image: image, pixelSize: size, copiedToClipboard: pending.copyToClipboard),
-                        pending.windowID ?? session?.titleBarControls?.attachedWindowID
+                        pending.windowID ?? session.flatMap { self?.currentWindowID(for: $0) }
                     )
                 }
             }
@@ -1374,7 +1358,7 @@ final class ScreenMirror {
             if let pending = session.pendingScreenshots.removeValue(forKey: id) {
                 try? FileManager.default.removeItem(at: pending.tempURL)
             }
-            session.titleBarControls?.setScreenshotBusy(!session.pendingScreenshots.isEmpty)
+            syncTitleBarScreenshotBusy(!session.pendingScreenshots.isEmpty, for: session)
             log("Screenshot failed (\(reason))")
             onCaptureFailed(L("Couldn’t take screenshot"), L("The projection window is not ready for screenshots."))
 
@@ -1382,7 +1366,7 @@ final class ScreenMirror {
             guard let live = session.liveRecording else { return }
             live.phase = .recording
             live.timer.start(at: ProcessInfo.processInfo.systemUptime)
-            session.titleBarControls?.setRecordingState(.recording(elapsed: 0))
+            syncTitleBarRecordingState(.recording(elapsed: 0), for: session)
             startRecordingUITimer(for: session)
 
         case .recordingPaused:
@@ -1391,13 +1375,13 @@ final class ScreenMirror {
             live.timer.pause(at: ProcessInfo.processInfo.systemUptime)
             live.uiTimer?.invalidate()
             live.uiTimer = nil
-            session.titleBarControls?.setRecordingState(currentRecordingUIState(for: session))
+            syncTitleBarRecordingState(currentRecordingUIState(for: session), for: session)
 
         case .recordingResumed:
             guard let live = session.liveRecording else { return }
             live.phase = .recording
             live.timer.resume(at: ProcessInfo.processInfo.systemUptime)
-            session.titleBarControls?.setRecordingState(currentRecordingUIState(for: session))
+            syncTitleBarRecordingState(currentRecordingUIState(for: session), for: session)
             startRecordingUITimer(for: session)
 
         case .recordingStopped(_, let path):
@@ -1406,9 +1390,9 @@ final class ScreenMirror {
             live?.uiTimer = nil
             let elapsed = live?.timer.elapsed(at: ProcessInfo.processInfo.systemUptime) ?? 0
             let revealInFinder = live?.revealInFinder ?? VideoSettings.load().revealRecording
-            let windowID = live?.windowID ?? session.titleBarControls?.attachedWindowID
+            let windowID = live?.windowID ?? currentWindowID(for: session)
             session.liveRecording = nil
-            session.titleBarControls?.setRecordingState(.idle)
+            syncTitleBarRecordingState(.idle, for: session)
             let url = URL(fileURLWithPath: path)
             deliverCompletedRecording(url: url, fallbackDuration: elapsed,
                                       revealInFinder: revealInFinder, windowID: windowID)
@@ -1418,7 +1402,7 @@ final class ScreenMirror {
             live?.uiTimer?.invalidate()
             live?.uiTimer = nil
             session.liveRecording = nil
-            session.titleBarControls?.setRecordingState(.idle)
+            syncTitleBarRecordingState(.idle, for: session)
             log("Live recording failed (\(reason))")
             if reason == "no_frames" {
                 onCaptureFailed(L("Recording was not saved"), L("No video frames arrived before recording stopped."))
@@ -1496,7 +1480,7 @@ final class ScreenMirror {
         if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited,
            let window = onscreenWindow(for: pid) {
             if let windowID = window[kCGWindowNumber as String] as? CGWindowID {
-                attachTitleBarControlsIfNeeded(to: session, target: target, windowID: windowID)
+                session.windowID = windowID
             }
             // Transfer focus once. The separate always-on-top setting still controls the window level.
             bringApplicationToFront(app)
@@ -1540,7 +1524,7 @@ final class ScreenMirror {
 
     private func handleOutput(_ line: String, from session: Session, target: Target) {
         if let reply = CaptureReply.parse(line) {
-            handleCaptureReply(reply, from: session)
+            handleCaptureReply(reply, from: session, target: target)
             return
         }
         if let file = session.recordingURL, line.hasPrefix("INFO: Recording complete to "),
@@ -1676,12 +1660,10 @@ final class ScreenMirror {
         sessions[target] = incoming
         attachFlexTrackerIfNeeded(to: incoming, target: target)
         if let windowID {
-            attachTitleBarControlsIfNeeded(to: incoming, target: target, windowID: windowID)
+            incoming.windowID = windowID
         } else if app != nil {
             activateWindow(for: target, session: incoming, until: .now() + 2)
         }
-        oldSession.titleBarControls?.detach()
-        oldSession.titleBarControls = nil
         if let app, oldWasActive { bringApplicationToFront(app) }
 
         if let queuedResize, let active = incoming.activeFlexWindow,
@@ -1935,7 +1917,6 @@ final class ScreenMirror {
         guard !session.stopRequested else { return }
         session.stopRequested = true
         session.screenWindowTracker?.finish()
-        session.titleBarControls?.detach()
         try? session.controlPipe?.fileHandleForWriting.close()
         let p = session.process
         guard p.isRunning else { return }

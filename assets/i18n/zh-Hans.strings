@@ -955,3 +955,4 @@
 "New notification" = "收到一条新通知";
 "Test notification from {0}" = "来自 {0} 的测试通知";
 "Phone notifications are enabled. Click this banner to open {0} in Paneo." = "手机通知转发已启用。点击此横幅可在 Paneo 中打开 {0}。";
+"Built-in scrcpy is missing. Reinstall Paneo." = "内置 scrcpy 缺失，请重新安装 Paneo。";

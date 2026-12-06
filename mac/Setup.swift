@@ -382,10 +382,6 @@ final class SetupModel: ObservableObject {
     @Published var busy = false
     @Published var message: String?
     @Published var wantLogin = true
-    /// 2단계 스위치 '화면 미러링(scrcpy)도 설치' — Homebrew가 있고 scrcpy가 없을 때만 켤 수 있음
-    @Published var wantMirror = false
-    let hasScrcpy = ScreenMirror.isInstalled
-    let hasBrew = ScreenMirror.brewPath() != nil
     @Published var device: Device?
     /// ③ 로컬 네트워크 권한 (단계에 있는 동안 2초마다 확인)
     @Published var network: LocalNetwork.Status = LocalNetwork.last
@@ -418,10 +414,7 @@ final class SetupModel: ObservableObject {
         shownIP = preview != nil ? "192.168.0.10" : (device?.isIPPort == true ? device?.serial.split(separator: ":").first.map(String.init) : nil)
         wantLogin = AppInstall.loginItemEnabled || !UserDefaults.standard.bool(forKey: "setupShown") || UserDefaults.standard.bool(forKey: "wantLogin")
         if reviver.adb != nil { skipped.insert(.adb) }
-        // Adding/repairing a phone doesn't repeat optional mirroring setup in an installed app.
-        let mirrorDeclined = UserDefaults.standard.bool(forKey: "mirrorDeclined")
-        if AppInstall.isInApplications && (requirePair || hasScrcpy || mirrorDeclined) { skipped.insert(.install) }
-        wantMirror = hasScrcpy || (hasBrew && !mirrorDeclined)
+        if AppInstall.isInApplications { skipped.insert(.install) }
         if LocalNetwork.last == .allowed { skipped.insert(.network) }
         if lockTransport { skipped.insert(.method) }
         if !requirePair && (startAt != nil || device != nil || (preview == nil && reviver.winner != nil)) {
@@ -523,25 +516,9 @@ final class SetupModel: ObservableObject {
         if reviver.adb != nil { onAdbReady(); next() } else { message = L("adb still not found.") }
     }
 
-    // ② 설치 — '미러링도 설치'가 켜져 있고 scrcpy가 없으면 먼저 Homebrew로 받고, 그다음 앱 설치를 이어 간다
+    // ② 설치 — 앱을 /Applications 로 옮기고 로그인 항목을 설정한다
     func install() {
         UserDefaults.standard.set(wantLogin, forKey: "wantLogin")
-        if wantMirror && !ScreenMirror.isInstalled {
-            busy = true
-            message = L("Installing scrcpy… (Homebrew, 1–5 min)")
-            ScreenMirror.installWithBrew { err in
-                DispatchQueue.main.async {
-                    guard !self.closed else { return }
-                    self.busy = false
-                    if let err { self.message = L("Couldn't install scrcpy (you can still continue): ") + err; return }
-                    self.message = nil
-                    UserDefaults.standard.set(false, forKey: "mirrorDeclined")
-                    self.installApp()
-                }
-            }
-            return
-        }
-        if !wantMirror && !ScreenMirror.isInstalled { UserDefaults.standard.set(true, forKey: "mirrorDeclined") }
         installApp()
     }
 
@@ -770,8 +747,7 @@ private struct InstallStep: View {
 
     var body: some View {
         WizardPage(header: StepHeader(title: installed ? L("Installed") : L("Install the app"),
-                                      desc: installed ? L("Change launch at login, or add screen mirroring (scrcpy).")
-                                                      : L("The app stays in the menu bar, ready to reconnect your phone."),
+                                      desc: L("The app stays in the menu bar, ready to reconnect your phone."),
                                       symbol: "folder")) {
             VStack(alignment: .leading, spacing: 12) {
                 settingsCard {
@@ -780,12 +756,6 @@ private struct InstallStep: View {
                             .padding(.vertical, 9)
                         Divider()
                         installToggle(L("Launch at login"), detail: L("Connects your phone automatically when you log in"), value: $m.wantLogin)
-                        Divider()
-                        installToggle(L("Also install screen mirroring (scrcpy)"),
-                                      detail: m.hasScrcpy ? L("Already installed · Choose 'Cast screen' in the menu bar panel")
-                                          : m.hasBrew ? L("See and control your phone on the Mac · via Homebrew · 1–5 min")
-                                              : L("Needs Homebrew (brew.sh) · turn on later in Settings"),
-                                      value: $m.wantMirror, disabled: m.hasScrcpy || !m.hasBrew)
                     }
                     .padding(.horizontal, 12)
                 }
@@ -794,7 +764,7 @@ private struct InstallStep: View {
         } actions: {
             WizardBack(m: m, disabled: m.busy)
             Spacer()
-            WizardAction(title: installed && !(m.wantMirror && !m.hasScrcpy) ? L("Continue") : L("Install & continue"),
+            WizardAction(title: installed ? L("Continue") : L("Install & continue"),
                          prominent: true, disabled: m.busy, shortcut: .defaultAction) { m.install() }
         }
     }

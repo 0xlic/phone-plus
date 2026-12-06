@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "paneo_titlebar.h"
+
 #define PANEO_CAPTURE_MAX_PATH 4096
 
 enum paneo_capture_cmd_type {
@@ -22,12 +24,23 @@ enum paneo_capture_cmd_type {
     PANEO_CMD_REC_PAUSE,
     PANEO_CMD_REC_RESUME,
     PANEO_CMD_REC_STOP,
+    PANEO_CMD_TB_REC,
+    PANEO_CMD_TB_SHOT,
+};
+
+enum paneo_tb_shot_action {
+    PANEO_TB_SHOT_READY = 0,
+    PANEO_TB_SHOT_BUSY,
+    PANEO_TB_SHOT_FLASH,
 };
 
 struct paneo_capture_cmd {
     enum paneo_capture_cmd_type type;
     uint64_t req_id;
     bool include_audio;
+    enum paneo_tb_rec_state tb_rec_state;
+    uint64_t tb_elapsed_ms;
+    enum paneo_tb_shot_action tb_shot_action;
     char path[PANEO_CAPTURE_MAX_PATH];
 };
 
@@ -143,6 +156,72 @@ paneo_capture_parse_command(const char *line, struct paneo_capture_cmd *out) {
         }
         out->type = PANEO_CMD_REC_STOP;
         return true;
+    }
+    if (verb_len == 6 && memcmp(p, "TB_REC", 6) == 0) {
+        if (*after_id != ' ' || after_id[1] == '\0') {
+            return false;
+        }
+        const char *state_str = after_id + 1;
+        if (strcmp(state_str, "idle") == 0) {
+            out->type = PANEO_CMD_TB_REC;
+            out->tb_rec_state = PANEO_TB_REC_IDLE;
+            out->tb_elapsed_ms = 0;
+            return true;
+        }
+        if (strcmp(state_str, "starting") == 0) {
+            out->type = PANEO_CMD_TB_REC;
+            out->tb_rec_state = PANEO_TB_REC_STARTING;
+            out->tb_elapsed_ms = 0;
+            return true;
+        }
+        if (strcmp(state_str, "stopping") == 0) {
+            out->type = PANEO_CMD_TB_REC;
+            out->tb_rec_state = PANEO_TB_REC_STOPPING;
+            out->tb_elapsed_ms = 0;
+            return true;
+        }
+        const char *ms_str = NULL;
+        enum paneo_tb_rec_state rec_state = PANEO_TB_REC_IDLE;
+        if (strncmp(state_str, "recording ", 10) == 0) {
+            rec_state = PANEO_TB_REC_RECORDING;
+            ms_str = state_str + 10;
+        } else if (strncmp(state_str, "paused ", 7) == 0) {
+            rec_state = PANEO_TB_REC_PAUSED;
+            ms_str = state_str + 7;
+        } else {
+            return false;
+        }
+        uint64_t elapsed_ms = 0;
+        const char *after_ms = NULL;
+        if (!paneo_capture_parse_u64(ms_str, &elapsed_ms, &after_ms) || *after_ms != '\0') {
+            return false;
+        }
+        out->type = PANEO_CMD_TB_REC;
+        out->tb_rec_state = rec_state;
+        out->tb_elapsed_ms = elapsed_ms;
+        return true;
+    }
+    if (verb_len == 7 && memcmp(p, "TB_SHOT", 7) == 0) {
+        if (*after_id != ' ' || after_id[1] == '\0') {
+            return false;
+        }
+        const char *act_str = after_id + 1;
+        if (strcmp(act_str, "busy") == 0) {
+            out->type = PANEO_CMD_TB_SHOT;
+            out->tb_shot_action = PANEO_TB_SHOT_BUSY;
+            return true;
+        }
+        if (strcmp(act_str, "ready") == 0) {
+            out->type = PANEO_CMD_TB_SHOT;
+            out->tb_shot_action = PANEO_TB_SHOT_READY;
+            return true;
+        }
+        if (strcmp(act_str, "flash") == 0) {
+            out->type = PANEO_CMD_TB_SHOT;
+            out->tb_shot_action = PANEO_TB_SHOT_FLASH;
+            return true;
+        }
+        return false;
     }
     return false;
 }
@@ -332,6 +411,9 @@ struct paneo_capture {
     bool writer_running;
     uint64_t written_video_packets;
     bool rec_error;
+
+    /* Native title-bar controls (macOS, owned and mutated on main thread) */
+    struct paneo_titlebar *titlebar;
 
     /* Control reader thread */
     sc_thread control_thread;
@@ -834,6 +916,82 @@ paneo_capture_handle_screenshot(struct paneo_capture *cap, uint64_t req_id, cons
 }
 
 static void
+paneo_capture_on_titlebar_action(const char *action, void *userdata) {
+    (void) userdata;
+    if (action && *action) {
+        paneo_capture_reply("UI_ACTION", 0, action);
+    }
+}
+
+struct paneo_tb_rec_job {
+    struct paneo_capture *cap;
+    enum paneo_tb_rec_state state;
+    uint64_t elapsed_ms;
+};
+
+static void
+paneo_capture_tb_rec_on_main(void *userdata) {
+    struct paneo_tb_rec_job *job = userdata;
+    if (job->cap && job->cap->titlebar) {
+        paneo_titlebar_set_recording(job->cap->titlebar, job->state, job->elapsed_ms);
+    }
+    free(job);
+}
+
+static void
+paneo_capture_handle_tb_rec(struct paneo_capture *cap,
+                            enum paneo_tb_rec_state state,
+                            uint64_t elapsed_ms) {
+    struct paneo_tb_rec_job *job = malloc(sizeof(*job));
+    if (!job) {
+        return;
+    }
+    job->cap = cap;
+    job->state = state;
+    job->elapsed_ms = elapsed_ms;
+    if (!sc_run_on_main_thread(paneo_capture_tb_rec_on_main, job, false)) {
+        free(job);
+    }
+}
+
+struct paneo_tb_shot_job {
+    struct paneo_capture *cap;
+    enum paneo_tb_shot_action action;
+};
+
+static void
+paneo_capture_tb_shot_on_main(void *userdata) {
+    struct paneo_tb_shot_job *job = userdata;
+    if (job->cap && job->cap->titlebar) {
+        switch (job->action) {
+            case PANEO_TB_SHOT_BUSY:
+                paneo_titlebar_set_screenshot_busy(job->cap->titlebar, true);
+                break;
+            case PANEO_TB_SHOT_READY:
+                paneo_titlebar_set_screenshot_busy(job->cap->titlebar, false);
+                break;
+            case PANEO_TB_SHOT_FLASH:
+                paneo_titlebar_flash_screenshot_success(job->cap->titlebar);
+                break;
+        }
+    }
+    free(job);
+}
+
+static void
+paneo_capture_handle_tb_shot(struct paneo_capture *cap, enum paneo_tb_shot_action action) {
+    struct paneo_tb_shot_job *job = malloc(sizeof(*job));
+    if (!job) {
+        return;
+    }
+    job->cap = cap;
+    job->action = action;
+    if (!sc_run_on_main_thread(paneo_capture_tb_shot_on_main, job, false)) {
+        free(job);
+    }
+}
+
+static void
 paneo_capture_dispatch(struct paneo_capture *cap, const char *line) {
     struct paneo_capture_cmd cmd;
     if (!paneo_capture_parse_command(line, &cmd)) {
@@ -854,6 +1012,12 @@ paneo_capture_dispatch(struct paneo_capture *cap, const char *line) {
             break;
         case PANEO_CMD_REC_STOP:
             paneo_capture_finalize_recording(cap, cmd.req_id, true);
+            break;
+        case PANEO_CMD_TB_REC:
+            paneo_capture_handle_tb_rec(cap, cmd.tb_rec_state, cmd.tb_elapsed_ms);
+            break;
+        case PANEO_CMD_TB_SHOT:
+            paneo_capture_handle_tb_shot(cap, cmd.tb_shot_action);
             break;
         default:
             break;
@@ -1145,6 +1309,9 @@ paneo_capture_init(struct paneo_capture *cap, struct sc_screen *screen,
     };
     cap->audio_packet_sink.ops = &audio_ops;
 
+    cap->titlebar = paneo_titlebar_create(screen->window,
+                                          paneo_capture_on_titlebar_action, cap);
+
     return true;
 }
 
@@ -1177,6 +1344,10 @@ paneo_capture_stop_control(struct paneo_capture *cap) {
     if (cap->writer_running) {
         paneo_capture_finalize_recording(cap, cap->rec_req_id, true);
     }
+    if (cap->titlebar) {
+        paneo_titlebar_destroy(cap->titlebar);
+        cap->titlebar = NULL;
+    }
 }
 
 static void
@@ -1185,6 +1356,10 @@ paneo_capture_destroy(struct paneo_capture *cap) {
         return;
     }
     paneo_capture_stop_control(cap);
+    if (cap->titlebar) {
+        paneo_titlebar_destroy(cap->titlebar);
+        cap->titlebar = NULL;
+    }
     paneo_pkt_queue_clear(&cap->video_queue);
     paneo_pkt_queue_clear(&cap->audio_queue);
     sc_vecdeque_destroy(&cap->video_queue);

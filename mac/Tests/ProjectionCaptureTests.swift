@@ -111,6 +111,11 @@ import Foundation
                      == .recordingStopped(id: 6, path: "/tmp/My Video.mp4"))
         precondition(ScreenMirror.CaptureReply.parse("PANEO_CAPTURE:REC_ERR 7 no_frames")
                      == .recordingError(id: 7, reason: "no_frames"))
+        precondition(ScreenMirror.CaptureReply.parse("PANEO_CAPTURE:UI_ACTION 0 screenshot")
+                     == .uiAction("screenshot"))
+        precondition(ScreenMirror.CaptureReply.parse("PANEO_CAPTURE:UI_ACTION 0 record_start")
+                     == .uiAction("record_start"))
+        precondition(ScreenMirror.CaptureReply.parse("PANEO_CAPTURE:UI_ACTION 0") == nil)
         precondition(ScreenMirror.CaptureReply.parse("INFO: Texture: 1080x2400") == nil)
         precondition(ScreenMirror.CaptureReply.parse("PANEO_CAPTURE:SCREENSHOT_OK bad /tmp/a.bmp") == nil)
         precondition(ScreenMirror.CaptureReply.parse("PANEO_CAPTURE:UNKNOWN 1") == nil)
@@ -120,12 +125,14 @@ import Foundation
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let meta = root.appendingPathComponent("paneo-scrcpy.json")
-        try Data("{\"hiDPIFlex\":true,\"shortcutMapping\":1,\"liveCapture\":1}".utf8).write(to: meta)
+        try Data("{\"hiDPIFlex\":true,\"shortcutMapping\":1,\"liveCapture\":1,\"nativeTitleBar\":1}".utf8).write(to: meta)
         let scrcpyPath = root.appendingPathComponent("scrcpy").path
         precondition(ScreenMirror.scrcpyMetadata(for: scrcpyPath)?.liveCapture == true)
+        precondition(ScreenMirror.scrcpyMetadata(for: scrcpyPath)?.nativeTitleBar == true)
 
         try Data("{\"hiDPIFlex\":true,\"shortcutMapping\":1}".utf8).write(to: meta)
         precondition(ScreenMirror.scrcpyMetadata(for: scrcpyPath)?.liveCapture == false)
+        precondition(ScreenMirror.scrcpyMetadata(for: scrcpyPath)?.nativeTitleBar == false)
 
         print("Projection capture settings, timer, title-bar layout, protocol parsing and capability tests passed")
     }

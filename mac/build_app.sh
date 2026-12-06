@@ -66,7 +66,8 @@ SCRCPY_BUNDLE="${SCRCPY_BUNDLE:-$ROOT/.build/scrcpy-bundle/$HOST_ARCH}"
 if [ -z "${SKIP_BUNDLED_SCRCPY:-}" ]; then
     if [ ! -x "$SCRCPY_BUNDLE/scrcpy" ] || [ ! -f "$SCRCPY_BUNDLE/scrcpy-server" ] ||
        ! /usr/bin/grep -q '"shortcutMapping": 1' "$SCRCPY_BUNDLE/paneo-scrcpy.json" 2>/dev/null ||
-       ! /usr/bin/grep -q '"liveCapture": 1' "$SCRCPY_BUNDLE/paneo-scrcpy.json" 2>/dev/null; then
+       ! /usr/bin/grep -q '"liveCapture": 1' "$SCRCPY_BUNDLE/paneo-scrcpy.json" 2>/dev/null ||
+       ! /usr/bin/grep -q '"nativeTitleBar": 1' "$SCRCPY_BUNDLE/paneo-scrcpy.json" 2>/dev/null; then
         "$ROOT/tools/build_scrcpy.sh"
     fi
     mkdir -p "$HELPERS/scrcpy" "$APP/Contents/Resources/scrcpy"
