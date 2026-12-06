@@ -156,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: MenuPanel!
     private let capturePreviewHUD = CapturePreviewHUD()
     private let menuLatencyProbe = MenuLatencyProbe()
+    private let notificationMonitor = PhoneNotificationMonitor()
+    private let notificationDeliverer = PhoneNotificationDeliverer()
     private var usbMonitor: USBDeviceMonitor?
     private var attachedUSBSerials: Set<String> = []
     private var dismissedUSBUpgradeSerials: Set<String> = []
@@ -234,7 +236,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { NSWorkspace.shared.open(AppShortcuts.directory(for: id)) }
             }
         }
+        settingsModel.testNotification = { [weak self] id in self?.sendTestPhoneNotification(for: id) }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
+        notificationMonitor.onStatusChange = { [weak self] status in
+            self?.settingsModel.notificationRelayStatus = status
+        }
+        notificationMonitor.onDeliver = { [weak self] profileID, item in
+            self?.deliverPhoneNotification(profileID: profileID, item: item)
+        }
+        notificationMonitor.onRemove = { [weak self] ids in
+            self?.notificationDeliverer.remove(identifiers: ids)
+        }
         mirror.onScreenOffFailed = {
             AppAlert.show(title: L("Couldn’t turn off the phone screen"), body: L("Check the connection and mirroring log."))
         }
@@ -298,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        notificationMonitor.stop()
         usbMonitor?.stop()
         capturePreviewHUD.dismiss(animated: false)
         endAppStartupFeedback()
@@ -314,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             info.name = name
             panelModel.phone = info
         }
+        syncNotificationMonitor()
     }
 
     private func syncShortcuts() {
@@ -472,6 +486,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.liveAddress = id == nil ? nil : info?.addr
         settingsModel.liveTransport = id == nil ? nil : info?.transport
         panelModel.phone = info
+        syncNotificationMonitor()
+    }
+
+    private func syncNotificationMonitor() {
+        guard !store.paused,
+              let id = settingsModel.connectedID,
+              let profile = store.phone(id),
+              profile.notifications.enabled,
+              let serial = panelModel.phone?.serial,
+              let adb = reviver.adb else {
+            notificationMonitor.stop()
+            return
+        }
+        notificationMonitor.start(PhoneNotificationMonitor.Target(
+            profileID: id,
+            serial: serial,
+            adbPath: adb,
+            socket: Reviver.socket,
+            environment: Reviver.clientEnvironment
+        ))
+    }
+
+    private func deliverPhoneNotification(profileID: UUID, item: AndroidNotificationTracker.DeliveredNotification) {
+        guard settingsModel.connectedID == profileID,
+              let phone = store.phone(profileID),
+              phone.notifications.enabled else { return }
+        if phone.notifications.muteWhileMirroring {
+            let targets = mirror.activeTargets
+            if targets.contains(.screen) || targets.contains(.app(item.package)) {
+                return
+            }
+        }
+
+        let displayApp = resolvedAppName(for: item.package, phone: phone)
+        let title: String
+        let subtitle: String?
+        if let rawTitle = item.title, !rawTitle.isEmpty, rawTitle.caseInsensitiveCompare(displayApp) != .orderedSame {
+            title = displayApp
+            subtitle = rawTitle
+        } else {
+            title = displayApp
+            subtitle = nil
+        }
+        let body = item.body ?? L("New notification")
+        let launchURL = "paneo://notification?package=\(item.package)&profile=\(profileID.uuidString.lowercased())"
+        let isStandalone = phone.apps.contains { $0.package == item.package }
+        notificationDeliverer.post(
+            id: item.identifier,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            launchURL: launchURL,
+            standaloneApp: isStandalone ? (profileID, item.package) : nil
+        )
+    }
+
+    private func sendTestPhoneNotification(for profileID: UUID) {
+        guard let phone = store.phone(profileID) else { return }
+        let launchURL = "paneo://mirror?profile=\(profileID.uuidString.lowercased())"
+        notificationDeliverer.post(
+            id: "paneo-phone-test-\(UUID().uuidString.lowercased())",
+            title: phone.name,
+            subtitle: L("Test notification from {0}", phone.name),
+            body: L("Phone notifications are enabled. Click this banner to open {0} in Paneo.", phone.name),
+            launchURL: launchURL
+        )
+    }
+
+    private func resolvedAppName(for package: String, phone: PhoneProfile) -> String {
+        if let saved = phone.apps.first(where: { $0.package == package }), !saved.name.isEmpty {
+            return saved.name
+        }
+        if case .success(let catalog) = catalogResult,
+           let listed = catalog.first(where: { $0.package == package }), !listed.name.isEmpty {
+            return listed.name
+        }
+        let segment = package.split(separator: ".").last.map(String.init) ?? package
+        return segment.isEmpty ? package : segment
     }
 
     private func measureMenuLatency() {
@@ -1130,6 +1222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let id = request.profileID ?? store.activeID
             let profile = store.phone(id)
             let target: ScreenMirror.Target
+            var openOnPhoneScreenPackage: String?
             switch request {
             case .screen:
                 guard profile != nil else {
@@ -1147,11 +1240,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     continue
                 }
                 target = .app(app.package)
+            case .notification(let app):
+                guard let profile else {
+                    AppAlert.show(title: L("Couldn't start mirroring"),
+                                  body: L("This shortcut’s phone was removed from Paneo."))
+                    continue
+                }
+                if profile.apps.contains(where: { $0.package == app.package }) {
+                    target = .app(app.package)
+                } else {
+                    target = .screen
+                    openOnPhoneScreenPackage = app.package
+                }
             }
             guard let profile else { continue }
-            if store.activeID == id, settingsModel.connectedID == id, mirror.focus(target) { continue }
+            if store.activeID == id, settingsModel.connectedID == id, mirror.focus(target) {
+                if let package = openOnPhoneScreenPackage, let serial = panelModel.phone?.serial {
+                    launchAppOnPhoneScreen(package: package, serial: serial)
+                }
+                continue
+            }
             openingLaunch = request
-            startMirror(target, profile: profile)
+            startMirror(target, profile: profile, openOnPhoneScreenPackage: openOnPhoneScreenPackage)
             return
         }
     }
@@ -1162,7 +1272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startMirror(.screen, profile: profile)
     }
 
-    private func startMirror(_ target: ScreenMirror.Target, profile: PhoneProfile) {
+    private func startMirror(_ target: ScreenMirror.Target, profile: PhoneProfile, openOnPhoneScreenPackage: String? = nil) {
         guard AppInstall.isInApplications, reviver.adb != nil else { pendingLaunches.removeAll(); openingLaunch = nil; showPrerequisites(); return }
         guard let scrcpy = ScreenMirror.findScrcpy() else {
             pendingLaunches.removeAll(); openingLaunch = nil
@@ -1242,6 +1352,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.launchMirror(target, phone: profile, device: device, scrcpy: scrcpy, adb: adb,
                                   appSupport: appSupport, phoneMetrics: phoneMetrics)
+                if let package = openOnPhoneScreenPackage {
+                    self.launchAppOnPhoneScreen(package: package, serial: device.serial)
+                }
+            }
+        }
+    }
+
+    private func launchAppOnPhoneScreen(package: String, serial: String) {
+        guard AndroidAppLaunch.isValidPackage(package) else { return }
+        queue.async {
+            let result = self.reviver.adbCommand(
+                ["-s", serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"],
+                timeout: 6
+            )
+            if result?.code != 0 {
+                log("Phone notifications: could not open \(package) on phone screen")
             }
         }
     }

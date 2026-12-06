@@ -294,6 +294,16 @@ struct AppShortcutsTests {
                    "Activation must leave the pre-Paneo directory and its shortcuts in place")
         try verifySignature(skipped)
         try expectVisible(first, bundle: firstApp)
+        let resolvedNotif = AppShortcuts.notificationBundleURL(profileID: first, package: package,
+                                                               directory: firstDir, launcherURL: helper)
+        try expect(resolvedNotif?.standardizedFileURL == firstApp.standardizedFileURL &&
+                   (try resolvedNotif.map(inode)) == firstInode,
+                   "Matching launcher hash should resolve standalone notification bundle")
+        let otherLauncher = root.appendingPathComponent("other-launcher")
+        try Data([0xcf, 0xfa, 0xed, 0xfe, 0x01, 0x02]).write(to: otherLauncher)
+        try expect(AppShortcuts.notificationBundleURL(profileID: first, package: package,
+                                                      directory: firstDir, launcherURL: otherLauncher) == nil,
+                   "Stale launcher hash must not be used for standalone notification delivery")
         try activate(first)
         try expectVisible(first, bundle: firstApp)
         try activate(second)

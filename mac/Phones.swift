@@ -137,6 +137,22 @@ struct AppResolution: Codable, Equatable {
 
 enum AppDisplayMode: String, Codable { case phone, flexible, tablet }
 
+struct PhoneNotificationPreferences: Codable, Equatable {
+    var enabled = false
+    var muteWhileMirroring = true
+
+    init(enabled: Bool = false, muteWhileMirroring: Bool = true) {
+        self.enabled = enabled
+        self.muteWhileMirroring = muteWhileMirroring
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        muteWhileMirroring = try values.decodeIfPresent(Bool.self, forKey: .muteWhileMirroring) ?? true
+    }
+}
+
 struct PhoneProfile: Identifiable, Codable {
     var id = UUID()
     var name: String
@@ -147,6 +163,7 @@ struct PhoneProfile: Identifiable, Codable {
     var transport: PhoneTransport = .wireless
     var usbSerial: String? = nil
     var mirror = MirrorPreferences()
+    var notifications = PhoneNotificationPreferences()
     var apps: [ProjectionApp] = []
     var appResolutions: [String: AppResolution] = [:]
     var screenWindowSize: ScreenWindowSize? = nil
@@ -176,6 +193,7 @@ extension PhoneProfile {
         transport = try values.decodeIfPresent(PhoneTransport.self, forKey: .transport) ?? .wireless
         usbSerial = try values.decodeIfPresent(String.self, forKey: .usbSerial)
         mirror = try values.decode(MirrorPreferences.self, forKey: .mirror)
+        notifications = (try? values.decode(PhoneNotificationPreferences.self, forKey: .notifications)) ?? PhoneNotificationPreferences()
         apps = try values.decode([ProjectionApp].self, forKey: .apps)
         // Missing in older profiles. Invalid size preferences must not prevent loading a phone.
         screenWindowSize = try? values.decode(ScreenWindowSize.self, forKey: .screenWindowSize)

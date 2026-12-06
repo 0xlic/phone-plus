@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import UserNotifications
 
 // Each generated .app carries its launch target in its Info.plist.
 private let hostBundleID = "io.github.0xlic.phone-plus"
@@ -20,9 +21,81 @@ private enum LaunchError: LocalizedError {
     }
 }
 
-private final class Launcher: NSObject, NSApplicationDelegate {
+private struct StandaloneNotificationPayload: Decodable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let body: String
+}
+
+private final class StandaloneNotificationRelay: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    enum Mode {
+        case post(StandaloneNotificationPayload)
+        case remove([String])
+    }
+
+    private let mode: Mode
+    private let center = UNUserNotificationCenter.current()
+
+    init(mode: Mode) {
+        self.mode = mode
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        center.delegate = self
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        switch mode {
+        case .post(let payload):
+            Task {
+                await post(payload)
+                _ = await center.deliveredNotifications()
+                await MainActor.run { NSApp.terminate(nil) }
+            }
+        case .remove(let ids):
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+            Task {
+                _ = await center.deliveredNotifications()
+                await MainActor.run { NSApp.terminate(nil) }
+            }
+        }
+    }
+
+    private func post(_ payload: StandaloneNotificationPayload) async {
+        do {
+            guard try await center.requestAuthorization(options: [.alert, .sound]) else { return }
+            let content = UNMutableNotificationContent()
+            content.title = payload.title
+            if let subtitle = payload.subtitle, !subtitle.isEmpty {
+                content.subtitle = subtitle
+            }
+            content.body = payload.body
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: payload.id, content: content, trigger: nil)
+            try await center.add(request)
+        } catch {
+            fputs("Paneo standalone notification: \(error)\n", stderr)
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
+
+private final class Launcher: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var isDeviceLauncher: Bool {
         Bundle.main.object(forInfoDictionaryKey: "PhonePlusDeviceLauncher") as? Bool == true
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = self
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -54,6 +127,12 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         } catch {
             showFailure(error)
         }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        // Opening this standalone app bundle already launches its target app in Paneo.
+        completionHandler()
     }
 
     private func hostApplication(in workspace: NSWorkspace, for url: URL) -> URL? {
@@ -132,7 +211,23 @@ private final class Launcher: NSObject, NSApplicationDelegate {
 }
 
 let app = NSApplication.shared
-private let launcher = Launcher()
-app.delegate = launcher
 app.setActivationPolicy(.accessory)
-withExtendedLifetime(launcher) { app.run() }
+let arguments = CommandLine.arguments
+if arguments.count == 2, arguments[1] == "--notify-post" {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    guard let payload = try? JSONDecoder().decode(StandaloneNotificationPayload.self, from: data),
+          !payload.id.isEmpty, !payload.title.isEmpty else { exit(64) }
+    let relay = StandaloneNotificationRelay(mode: .post(payload))
+    app.delegate = relay
+    withExtendedLifetime(relay) { app.run() }
+} else if arguments.count == 2, arguments[1] == "--notify-remove" {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    guard let ids = try? JSONDecoder().decode([String].self, from: data) else { exit(64) }
+    let relay = StandaloneNotificationRelay(mode: .remove(ids))
+    app.delegate = relay
+    withExtendedLifetime(relay) { app.run() }
+} else {
+    let launcher = Launcher()
+    app.delegate = launcher
+    withExtendedLifetime(launcher) { app.run() }
+}

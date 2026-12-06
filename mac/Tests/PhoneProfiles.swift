@@ -86,7 +86,8 @@ struct PhoneProfilesTests {
         testSharedWindowSampling()
         testCastAvailability()
         testLatencyProbe()
-        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, and menu tests passed")
+        testPhoneNotifications()
+        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, and menu tests passed")
     }
 
     private static func testVideoSettings() {
@@ -1441,6 +1442,80 @@ struct PhoneProfilesTests {
         probe.start(address: address) { _ in preconditionFailure("Closed menu received a latency result") }
         probe.cancel()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    }
+
+    private static func testPhoneNotifications() {
+        // Legacy profile JSON without `notifications` field must decode with defaults.
+        let legacyJSON = """
+        {
+          "id": "11111111-2222-3333-4444-555555555555",
+          "name": "Pixel",
+          "model": "Pixel 8",
+          "mirror": {
+            "audio": true,
+            "alwaysOnTop": false,
+            "turnScreenOff": false,
+            "record": false
+          },
+          "apps": []
+        }
+        """
+        let decoded = try! JSONDecoder().decode(PhoneProfile.self, from: Data(legacyJSON.utf8))
+        precondition(!decoded.notifications.enabled && decoded.notifications.muteWhileMirroring)
+
+        let suite = "PaneoNotifTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PhoneStore(defaults: defaults)
+        let phone = PhoneProfile(name: "TestPhone", model: "Model")
+        store.add(phone)
+        store.update(phone.id) {
+            $0.notifications.enabled = true
+            $0.notifications.muteWhileMirroring = false
+        }
+        let reloaded = PhoneStore(defaults: defaults).phone(phone.id)!
+        precondition(reloaded.notifications == PhoneNotificationPreferences(enabled: true, muteWhileMirroring: false))
+
+        // Verify streaming dumpsys stops right after `Notification List:` before large archive/channel data.
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-notif-adb-\(UUID().uuidString)")
+        try! files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let fakeADB = root.appendingPathComponent("adb")
+        let script = """
+        #!/bin/bash
+        cat <<'EOF'
+        Current Notification Manager state:
+          Notification List:
+            NotificationRecord(0x1: pkg=com.tencent.mm user=UserHandle{0} id=1 tag=null importance=4 key=0|com.tencent.mm|1|null|1000: Notification(flags=0x10))
+              postTime=1700000100000
+              extras={
+                android.title=String (Alice)
+                android.text=String (Ping)
+              }
+          mArchive:
+            NotificationRecord(0x2: pkg=com.example.old user=UserHandle{0} id=2 tag=null importance=4 key=0|com.example.old|2|null|1000: Notification(flags=0x10))
+              extras={
+                android.title=String (Old)
+                android.text=String (ShouldStopBeforeHere)
+              }
+        EOF
+        """
+        try! script.write(to: fakeADB, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeADB.path)
+
+        let target = PhoneNotificationMonitor.Target(
+            profileID: phone.id,
+            serial: "TEST123",
+            adbPath: fakeADB.path,
+            socket: "tcp:5038",
+            environment: [:]
+        )
+        let snippet = PhoneNotificationMonitor.fetchNotificationList(target: target, timeout: 5)
+        precondition(snippet != nil)
+        precondition(!(snippet?.contains("ShouldStopBeforeHere") ?? true))
+        let records = AndroidNotificationDumpParser.parse(snippet!)
+        precondition(records.count == 1 && records[0].package == "com.tencent.mm" && records[0].displayBody == "Ping")
     }
 
     private static func wait(_ message: String = "Timed out waiting for loopback latency test", _ condition: () -> Bool) {

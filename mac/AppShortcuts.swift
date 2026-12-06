@@ -196,6 +196,20 @@ enum AppShortcuts {
         } ?? nil
     }
 
+    /// Returns the installed managed `.app` bundle URL for a configured standalone app when its
+    /// embedded launcher binary matches the current Paneo helper (safe for `--notify-post`).
+    static func notificationBundleURL(profileID: UUID, package: String, directory: URL? = nil,
+                                      launcherURL: URL = defaultLauncherURL) -> URL? {
+        guard let mapping = try? Mapping(profileID, package: package),
+              let launcherData = try? Data(contentsOf: launcherURL), !launcherData.isEmpty else { return nil }
+        let expectedHash = digest(launcherData)
+        return (try? withShortcutDirectory(profileID, explicit: directory, create: false) { dir, parent -> URL? in
+            guard let installed = try existingBundle(mapping, at: parent),
+                  installed.launcherHash == expectedHash else { return nil }
+            return dir.appendingPathComponent(installed.filename, isDirectory: true)
+        }) ?? nil
+    }
+
     /// Removes only a matching managed mapping. Missing directory/shortcut is a no-op.
     @discardableResult
     static func remove(profileID: UUID, package: String, directory: URL? = nil) throws -> Bool {

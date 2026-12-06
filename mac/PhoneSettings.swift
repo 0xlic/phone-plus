@@ -39,6 +39,7 @@ final class SettingsModel: ObservableObject {
     @Published var liveTransport: PhoneTransport?
     @Published var working = false
     @Published var projectionTargets: [ScreenMirror.Target] = []
+    @Published var notificationRelayStatus: PhoneNotificationRelayStatus = .off
     @Published var connectingID: UUID?
     @Published var readingCatalog = false
     @Published var failedID: UUID?
@@ -69,6 +70,7 @@ final class SettingsModel: ObservableObject {
     var performProjectionAction: (DeviceProjectionAction, UUID) -> Void = { _, _ in }
     var launch: (UUID, String) -> Void = { _, _ in }
     var revealShortcuts: (UUID) -> Void = { _ in }
+    var testNotification: (UUID) -> Void = { _ in }
     var diagnostics: () -> Void = {}
 
     init(store: PhoneStore) { self.store = store }
@@ -175,13 +177,14 @@ struct AppearanceChoices: View {
 }
 
 private enum PhoneSettingsPage: String, Hashable {
-    case devices, mirror, apps, general, shortcuts, video, logs, about
+    case devices, mirror, apps, notifications, general, shortcuts, video, logs, about
 
     var title: String {
         switch self {
         case .devices: return L("Devices")
         case .mirror: return L("Screen mirroring")
         case .apps: return L("Projection Apps")
+        case .notifications: return L("Notifications")
         case .general: return L("General")
         case .shortcuts: return L("Keyboard Shortcuts")
         case .video: return L("Video and Recording")
@@ -195,6 +198,7 @@ private enum PhoneSettingsPage: String, Hashable {
         case .devices: return "iphone"
         case .mirror: return "rectangle.on.rectangle"
         case .apps: return "square.stack.3d.up.fill"
+        case .notifications: return "bell.badge"
         case .general: return "slider.horizontal.3"
         case .shortcuts: return "command"
         case .video: return "film"
@@ -335,6 +339,7 @@ private struct PhoneSettingsSidebar: View {
                 Section(L("This Device")) {
                     row(.mirror)
                     row(.apps)
+                    row(.notifications)
                 }
                 Section(L("Application")) {
                     row(.general)
@@ -496,6 +501,8 @@ private struct PhoneSettingsView: View {
             if let phone = selection { mirrorSection(phone) } else { noDeviceSettings }
         case .apps:
             if let phone = selection { appsSection(phone) } else { noDeviceSettings }
+        case .notifications:
+            if let phone = selection { notificationsSection(phone) } else { noDeviceSettings }
         case .general: generalPage
         case .shortcuts: ProjectionShortcutsPage()
         case .video: videoPage
@@ -1044,6 +1051,80 @@ private struct PhoneSettingsView: View {
         let id = phone.id
         return Binding(get: { (store.phones.first { $0.id == id } ?? phone).mirror[keyPath: path] },
                        set: { value in store.update(id) { $0.mirror[keyPath: path] = value } })
+    }
+
+    private func notificationBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<PhoneNotificationPreferences, Value>) -> Binding<Value> {
+        let id = phone.id
+        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).notifications[keyPath: path] },
+                       set: { value in store.update(id) { $0.notifications[keyPath: path] = value } })
+    }
+
+    private func notificationsSection(_ phone: PhoneProfile) -> some View {
+        let current = store.phone(phone.id) ?? phone
+        let connected = model.connectedID == phone.id
+        let mutedNow = current.notifications.enabled && current.notifications.muteWhileMirroring
+            && connected && model.projectionTargets.contains(.screen)
+        let statusText: String
+        let statusColor: Color
+        if !current.notifications.enabled {
+            statusText = L("Off")
+            statusColor = .secondary.opacity(0.5)
+        } else if !connected {
+            statusText = L("Waiting for phone connection")
+            statusColor = .orange
+        } else if mutedNow {
+            statusText = L("Muted while mirroring")
+            statusColor = .secondary
+        } else {
+            switch model.notificationRelayStatus {
+            case .listening:
+                statusText = L("Listening via ADB events")
+                statusColor = .green
+            case .polling:
+                statusText = L("Listening via polling fallback")
+                statusColor = .orange
+            case .waitingForDevice, .off:
+                statusText = L("Waiting for phone connection")
+                statusColor = .orange
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("Phone Notifications"))
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Receive phone notifications on this Mac"),
+                                   isOn: notificationBinding(phone, \.enabled))
+                    Divider()
+                    settingsToggle(L("Mute notifications while mirroring"),
+                                   isOn: notificationBinding(phone, \.muteWhileMirroring))
+                        .disabled(!current.notifications.enabled)
+                    Divider()
+                    HStack {
+                        Text(L("Status"))
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Text(statusText).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 9)
+                }
+                .padding(.horizontal, 14)
+            }
+            Text(L("Forwards Android notifications over USB or Wi-Fi ADB without installing an app on your phone or opening screen mirroring. Clicking a notification opens the app in Paneo."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(L("Long messages are shortened automatically. Sensitive lock-screen notifications may be hidden by Android privacy settings, and wireless ADB may pause while the phone sleeps."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button(L("Send Test Notification")) { model.testNotification(phone.id) }
+                    .disabled(!current.notifications.enabled)
+                Button(L("Diagnostics"), action: model.diagnostics)
+            }
+            .padding(.top, 4)
+        }
     }
 
     private func appsSection(_ phone: PhoneProfile) -> some View {
@@ -1783,7 +1864,7 @@ private final class PhoneSettingsSplitController: NSSplitViewController, NSToolb
         case Self.pageTitle:
             let field = NSTextField(labelWithString: navigation.location.page.title)
             field.font = .systemFont(ofSize: 15, weight: .semibold)
-            let titleWidth = [.devices, .mirror, .apps, .general, .shortcuts, .video, .logs, .about].map { (page: PhoneSettingsPage) in
+            let titleWidth = [.devices, .mirror, .apps, .notifications, .general, .shortcuts, .video, .logs, .about].map { (page: PhoneSettingsPage) in
                 (page.title as NSString).size(withAttributes: [.font: field.font as Any]).width
             }.max() ?? 0
             field.widthAnchor.constraint(equalToConstant: ceil(titleWidth) + 6).isActive = true

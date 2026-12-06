@@ -5,7 +5,10 @@ struct AndroidAppLaunch: Equatable {
     let profileID: UUID?
 
     static func parse(_ url: URL) -> Self? {
-        let prefix = "paneo://launch?package="
+        parse(url, prefix: "paneo://launch?package=")
+    }
+
+    static func parse(_ url: URL, prefix: String) -> Self? {
         let raw = url.absoluteString
         guard raw.hasPrefix(prefix) else { return nil }
         let fields = raw.dropFirst(prefix.count).components(separatedBy: "&profile=")
@@ -24,16 +27,20 @@ struct AndroidAppLaunch: Equatable {
 enum ProjectionLaunch: Equatable {
     case screen(UUID)
     case app(AndroidAppLaunch)
+    case notification(AndroidAppLaunch)
 
     var profileID: UUID? {
         switch self {
         case .screen(let id): return id
-        case .app(let app): return app.profileID
+        case .app(let app), .notification(let app): return app.profileID
         }
     }
 
     static func parse(_ url: URL) -> Self? {
         if let app = AndroidAppLaunch.parse(url) { return .app(app) }
+        if let notified = AndroidAppLaunch.parse(url, prefix: "paneo://notification?package=") {
+            return .notification(notified)
+        }
         let prefix = "paneo://mirror?profile="
         let raw = url.absoluteString
         guard raw.hasPrefix(prefix) else { return nil }
