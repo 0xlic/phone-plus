@@ -54,14 +54,71 @@ private enum AppAlert {
 /// 회색 = 연결됨, 빨강 = 끊김, 주황 = 다시 붙이는 중.
 enum LinkState { case connected, disconnected, working }
 
-/// 모양 마스크 (assets/make_icons.sh → 앱 Resources)
-let statusMasks = (body: Bundle.main.image(forResource: "status-body"), dot: Bundle.main.image(forResource: "status-dot"))
+enum MenuBarPreferences {
+    static let showBatteryKey = "menuBar.showBattery"
 
-/// 그림은 16pt, 좌우 4pt·위아래 1pt를 비운다 — 다른 메뉴 막대 아이콘들과 높이·앞뒤 간격(약 22pt)을 맞춤 (2026-10-28)
-func statusImage(_ state: LinkState) -> NSImage {
-    let img = NSImage(size: NSSize(width: 24, height: 18), flipped: false) { bounds in
-        let rect = bounds.insetBy(dx: 4, dy: 1)
+    static func showBattery(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: showBatteryKey)
+    }
+}
+
+/// Pixel-snapped CoreGraphics vector drawing of the Paneo phone icon (11 × 15 pt bezel in an 18 pt bar)
+/// so straight edges align cleanly to integer Retina pixels with zero bitmap downsampling blur.
+private func drawStatusPhone(originX: CGFloat, ink: NSColor, accent: NSColor, in ctx: CGContext) {
+    let centerX = originX + 5.5
+    let cameraCenter = CGPoint(x: centerX, y: 13.75)
+
+    ctx.saveGState()
+    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    ctx.setFillColor(ink.cgColor)
+
+    let bezel = CGMutablePath()
+    bezel.addRoundedRect(in: CGRect(x: originX, y: 1.5, width: 11.0, height: 15.0), cornerWidth: 2.5, cornerHeight: 2.5)
+    bezel.addRoundedRect(in: CGRect(x: originX + 1.5, y: 3.0, width: 8.0, height: 12.0), cornerWidth: 1.0, cornerHeight: 1.0)
+    ctx.addPath(bezel)
+    ctx.fillPath(using: .evenOdd)
+
+    let notch = CGPath(roundedRect: CGRect(x: centerX - 2.5, y: 11.5, width: 5.0, height: 4.0),
+                       cornerWidth: 1.25, cornerHeight: 1.25, transform: nil)
+    ctx.addPath(notch)
+    ctx.fillPath()
+
+    ctx.setBlendMode(.clear)
+    let cutoutRadius: CGFloat = 1.75
+    ctx.fillEllipse(in: CGRect(x: cameraCenter.x - cutoutRadius, y: cameraCenter.y - cutoutRadius,
+                               width: cutoutRadius * 2, height: cutoutRadius * 2))
+    ctx.endTransparencyLayer()
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.setFillColor(accent.cgColor)
+    let dotRadius: CGFloat = 1.25
+    ctx.fillEllipse(in: CGRect(x: cameraCenter.x - dotRadius, y: cameraCenter.y - dotRadius,
+                               width: dotRadius * 2, height: dotRadius * 2))
+    ctx.restoreGState()
+}
+
+/// 그림은 11×15pt 벡터(높이 18pt). 시스템 메뉴 막대 자체가 좌우 여백을 주므로 내부 여백을 최소화한다.
+func statusImage(_ state: LinkState, battery: AndroidBattery? = nil) -> NSImage {
+    let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+    let label = battery.map { "\($0.level)%" }
+    let textSize = label.map { ($0 as NSString).size(withAttributes: [.font: font]) } ?? .zero
+    let showsBolt = battery?.isCharging == true
+    let boltBaseConfig = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .semibold)
+    let boltMetricsSymbol = showsBolt
+        ? NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(boltBaseConfig)
+        : nil
+    let boltSize = boltMetricsSymbol?.size ?? .zero
+    let originX: CGFloat = battery == nil ? 1.5 : 0.5
+    let contentStartX: CGFloat = 14.0 // Bezel spans 0.5...11.5; 2.5pt gap, aligned to integer pixels.
+    let boltGap: CGFloat = boltMetricsSymbol != nil ? 1 : 0
+    let textStartX = contentStartX + boltSize.width + boltGap
+    let totalWidth: CGFloat = battery == nil ? 14 : ceil(textStartX + textSize.width + 0.5)
+
+    let img = NSImage(size: NSSize(width: totalWidth, height: 18), flipped: false) { bounds in
         let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let ink: NSColor = dark ? .white : .black
         let accent: NSColor
         switch state {
         case .connected:
@@ -72,21 +129,48 @@ func statusImage(_ state: LinkState) -> NSImage {
             accent = dark ? NSColor(srgbRed: 1, green: 0.72, blue: 0.23, alpha: 1)
                           : NSColor(srgbRed: 0.73, green: 0.36, blue: 0.02, alpha: 1)
         }
-        // 마스크를 그린 자리만 색으로 칠한다
-        func paint(_ mask: NSImage?, _ color: NSColor) {
-            guard let mask, let ctx = NSGraphicsContext.current?.cgContext else { return }
-            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-            mask.draw(in: rect)
-            color.setFill()
-            rect.fill(using: .sourceAtop)
-            ctx.endTransparencyLayer()
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            drawStatusPhone(originX: originX, ink: ink, accent: accent, in: ctx)
         }
-        paint(statusMasks.body, dark ? .white : .black)
-        paint(statusMasks.dot, accent)
+
+        if let battery, let label {
+            if showsBolt {
+                let boltColor = dark
+                    ? NSColor(srgbRed: 0.28, green: 0.88, blue: 0.46, alpha: 1)
+                    : NSColor(srgbRed: 0.10, green: 0.62, blue: 0.25, alpha: 1)
+                let tintedBolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(boltBaseConfig.applying(.init(paletteColors: [boltColor])))
+                if let tintedBolt {
+                    let boltRect = NSRect(
+                        x: contentStartX,
+                        y: round((bounds.height - boltSize.height) / 2),
+                        width: boltSize.width,
+                        height: boltSize.height
+                    )
+                    tintedBolt.draw(in: boltRect)
+                }
+            }
+            let textColor: NSColor
+            if battery.isLow {
+                textColor = dark
+                    ? NSColor(srgbRed: 1, green: 0.36, blue: 0.34, alpha: 1)
+                    : NSColor(srgbRed: 0.82, green: 0.12, blue: 0.14, alpha: 1)
+            } else {
+                textColor = ink
+            }
+            let textOrigin = NSPoint(
+                x: textStartX,
+                y: round((bounds.height - textSize.height) / 2)
+            )
+            (label as NSString).draw(at: textOrigin, withAttributes: [
+                .font: font,
+                .foregroundColor: textColor,
+            ])
+        }
         return true
     }
     img.isTemplate = false
-    img.accessibilityDescription = appName
+    img.accessibilityDescription = battery.map { "\(appName), \($0.accessibilityDescription)" } ?? appName
     return img
 }
 
@@ -195,6 +279,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var lastPoll = 0
     private var pollInFlight = false
+    private var lastBatteryFetch = Date.distantPast
+    private var batteryFetchInFlight = false
+    private let batteryPollInterval: TimeInterval = 30
     private var retryAfter = Date.distantPast
     private var autoRetry = true
 
@@ -212,7 +299,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         panelModel.act = { [weak self] in self?.panelAction($0) }
         panel = MenuPanel(model: panelModel)
-        panel.didOpen = { [weak self] in self?.measureMenuLatency() }
+        panel.didOpen = { [weak self] in
+            self?.measureMenuLatency()
+            self?.refreshBatteryIfNeeded(minAge: 5)
+        }
         panel.didClose = { [weak self] in self?.clearMenuLatency() }
         storeObserver = store.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async {
@@ -240,6 +330,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsModel.testNotification = { [weak self] id in self?.sendTestPhoneNotification(for: id) }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
+        settingsModel.refreshBattery = { [weak self] in self?.refreshBatteryIfNeeded(minAge: 5) }
+        settingsModel.onMenuBarDisplayChanged = { [weak self] in
+            guard let self else { return }
+            self.updateStatusItem()
+            if MenuBarPreferences.showBattery(), self.panelModel.battery == nil {
+                self.refreshBatteryIfNeeded(minAge: 0)
+            }
+        }
         notificationMonitor.onStatusChange = { [weak self] status in
             self?.settingsModel.notificationRelayStatus = status
         }
@@ -462,11 +560,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var menuBarBattery: AndroidBattery? {
+        guard MenuBarPreferences.showBattery(), settingsModel.connectedID != nil else { return nil }
+        return panelModel.battery
+    }
+
+    private func updateStatusItem() {
+        let state = panelModel.link
+        let title = panelModel.status
+        item.button?.image = statusImage(state, battery: menuBarBattery)
+        if settingsModel.connectedID != nil, let battery = panelModel.battery {
+            item.button?.toolTip = "\(appName) — \(title) · \(battery.statusDescription)"
+        } else {
+            item.button?.toolTip = "\(appName) — \(title)"
+        }
+    }
+
+    private func setBattery(_ battery: AndroidBattery?) {
+        let changed = panelModel.battery != battery || settingsModel.liveBattery != battery
+        panelModel.battery = battery
+        settingsModel.liveBattery = battery
+        if changed { updateStatusItem() }
+    }
+
     private func show(_ state: LinkState, _ title: String) {
-        item.button?.image = statusImage(state)
-        item.button?.toolTip = "\(appName) — \(title)"
         panelModel.link = state
         panelModel.status = title
+        updateStatusItem()
     }
 
     private func syncProjectionState() {
@@ -490,17 +610,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncProjectionState()
     }
 
-    private func setConnected(_ id: UUID?, info: PhoneInfo? = nil) {
-        if settingsModel.connectedID != id || panelModel.phone?.serial != info?.serial {
+    private func setConnected(_ id: UUID?, info: PhoneInfo? = nil, battery: AndroidBattery? = nil) {
+        let deviceChanged = settingsModel.connectedID != id || panelModel.phone?.serial != info?.serial
+        if deviceChanged {
             catalogResult = nil
             needsCatalogRefresh = id != nil
             pendingIconPackages = Set(store.phone(id)?.apps.map(\.package) ?? [])
+            lastBatteryFetch = .distantPast
         }
         if settingsModel.connectedID != id || panelModel.phone?.addr != info?.addr { clearMenuLatency() }
         settingsModel.connectedID = id
         settingsModel.liveAddress = id == nil ? nil : info?.addr
         settingsModel.liveTransport = id == nil ? nil : info?.transport
         panelModel.phone = info
+        if id == nil {
+            setBattery(nil)
+        } else if let battery {
+            lastBatteryFetch = Date()
+            setBattery(battery)
+        } else if deviceChanged {
+            setBattery(nil)
+        }
         syncNotificationMonitor()
         syncCallMonitor()
     }
@@ -659,6 +789,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panelModel.latency != .hidden { panelModel.latency = .hidden }
     }
 
+    private func refreshBatteryIfNeeded(minAge: TimeInterval) {
+        guard !busy, !store.paused, !batteryFetchInFlight,
+              let id = settingsModel.connectedID,
+              let serial = panelModel.phone?.serial,
+              panelModel.battery == nil || Date().timeIntervalSince(lastBatteryFetch) >= minAge else { return }
+        let generation = settingsModel.connectionGeneration
+        batteryFetchInFlight = true
+        queue.async {
+            let device = self.reviver.connected()
+            let battery: AndroidBattery? = (device?.serial == serial) ? device.flatMap { self.reviver.battery($0) } : nil
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) {
+                self.batteryFetchInFlight = false
+                guard self.settingsModel.connectedID == id,
+                      self.settingsModel.connectionGeneration == generation,
+                      self.panelModel.phone?.serial == serial,
+                      let battery else { return }
+                self.lastBatteryFetch = Date()
+                self.setBattery(battery)
+            }
+        }
+    }
+
     private func clearFailure() {
         settingsModel.failedID = nil
         settingsModel.previousID = nil
@@ -719,14 +871,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         readShortcutIconsIfNeeded()
     }
 
-    private func phoneDetails(_ device: Device) -> (info: PhoneInfo, hardware: String?, service: String?) {
+    private func phoneDetails(_ device: Device) -> (info: PhoneInfo, hardware: String?, service: String?, battery: AndroidBattery?) {
         let p = reviver.phoneInfo(device)
         return (PhoneInfo(serial: device.serial, name: p.name, android: p.android, addr: p.addr, since: Date(),
                           transport: device.transport),
-                reviver.hardwareSerial(device), reviver.serviceName(for: device))
+                reviver.hardwareSerial(device), reviver.serviceName(for: device), reviver.battery(device))
     }
 
-    private func adopt(_ profile: PhoneProfile, device: Device, details: (info: PhoneInfo, hardware: String?, service: String?)) {
+    private func adopt(_ profile: PhoneProfile, device: Device, details: (info: PhoneInfo, hardware: String?, service: String?, battery: AndroidBattery?)) {
         store.update(profile.id) {
             if device.isUSB {
                 $0.usbSerial = device.serial
@@ -739,7 +891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         var info = details.info
         info.name = store.phone(profile.id)?.name ?? profile.name
-        setConnected(profile.id, info: info)
+        setConnected(profile.id, info: info, battery: details.battery)
         clearFailure()
         panelModel.needsPermission = false
         if device.isWireless { LocalNetwork.last = .allowed }
@@ -1008,9 +1160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pollInFlight = true
         lastPoll += 1
         let token = lastPoll
+        let shouldFetchBattery = panelModel.battery == nil || Date().timeIntervalSince(lastBatteryFetch) >= batteryPollInterval
         queue.async {
             let devices = self.reviver.devices()
             let device = self.reviver.connected(in: devices)
+            let battery: AndroidBattery? = shouldFetchBattery ? device.flatMap { self.reviver.battery($0) } : nil
             let usbMatch: Reviver.USBMatch
             if let device, device.isWireless {
                 usbMatch = self.reviver.matchingUSBDevice(for: profile, in: devices)
@@ -1024,6 +1178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.setConnected(nil)
                     self.connect(id, automatic: true)
                     return
+                }
+                if let battery {
+                    self.lastBatteryFetch = Date()
+                    self.setBattery(battery)
                 }
                 switch usbMatch {
                 case .ready(let usbDevice):
@@ -1192,7 +1350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if self.store.phone(profile.id) == nil { self.store.add(profile) }
                     if let service { self.store.update(profile.id) { $0.service = service } }
                     self.store.select(profile.id)
-                    self.adopt(profile, device: device, details: (details.info, details.hardware, service))
+                    self.adopt(profile, device: device, details: (details.info, details.hardware, service, details.battery))
                     self.settingsModel.requestedSelection = profile.id
                     self.finishPairingWindow()
                 }

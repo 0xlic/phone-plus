@@ -971,3 +971,13 @@
 "Silence ringer" = "靜音鈴聲";
 "Hide banner without ending the call" = "隱藏橫幅（不掛斷通話）";
 "Hide" = "隱藏";
+"Battery" = "電池電量";
+"{0}%" = "{0}%";
+"Charging" = "充電中";
+"Fully charged" = "已充滿";
+"Not charging" = "未在充電";
+"Battery {0}%" = "電量 {0}%";
+"Battery {0}% · {1}" = "電量 {0}% · {1}";
+"Menu Bar" = "選單列";
+"Show phone battery next to menu bar icon" = "在選單列圖示右側顯示手機電量";
+"Display the connected phone’s battery percentage to the right of the Paneo icon in the menu bar." = "在選單列 Paneo 圖示右側顯示已連線手機的電量百分比。";

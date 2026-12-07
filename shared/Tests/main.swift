@@ -306,4 +306,53 @@ precondition(AndroidCallNotificationInfo.shouldSuppressForwardedNotification(pac
 precondition(!AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.google.android.dialer", category: nil, callActive: false))
 precondition(!AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.tencent.mm", category: nil, callActive: true))
 
-print("Shared ADB listing, projection URL, Android notification, and call tests passed.")
+// Android battery dumpsys parsing
+let fullPluggedDump = """
+Current Battery Service state:
+  AC powered: true
+  USB powered: false
+  Wireless powered: false
+  Dock powered: false
+  status: 5
+  health: 2
+  present: true
+  level: 100
+  scale: 100
+"""
+let fullPlugged = AndroidBattery.parse(fullPluggedDump)
+precondition(fullPlugged == AndroidBattery(level: 100, state: .full, isPlugged: true))
+precondition(fullPlugged?.symbolName == "battery.100.bolt" && fullPlugged?.isLow == false)
+
+let chargingDump = """
+Current Battery Service state:
+  AC powered: false
+  USB powered: true
+  status: 2
+  present: true
+  level: 42
+  scale: 100
+"""
+let charging = AndroidBattery.parse(chargingDump)
+precondition(charging == AndroidBattery(level: 42, state: .charging, isPlugged: true))
+precondition(charging?.isCharging == true && charging?.symbolName == "battery.100.bolt")
+
+let lowDischargingDump = """
+Current Battery Service state:
+  AC powered: false
+  USB powered: false
+  status: 3
+  present: true
+  level: 15
+  scale: 100
+"""
+let lowDischarging = AndroidBattery.parse(lowDischargingDump)
+precondition(lowDischarging == AndroidBattery(level: 15, state: .discharging, isPlugged: false))
+precondition(lowDischarging?.isLow == true && lowDischarging?.symbolName == "battery.25")
+
+let scaledDump = "  level: 3\n  scale: 4\n  status: 3\n"
+precondition(AndroidBattery.parse(scaledDump) == AndroidBattery(level: 75, state: .discharging, isPlugged: false))
+precondition(AndroidBattery.parse("  present: false\n  level: 50\n  scale: 100\n") == nil)
+precondition(AndroidBattery.parse("  level: -1\n  scale: 100\n") == nil)
+precondition(AndroidBattery.parse("Current Battery Service state:\n") == nil)
+
+print("Shared ADB listing, projection URL, Android notification, call, and battery tests passed.")

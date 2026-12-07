@@ -37,6 +37,7 @@ final class SettingsModel: ObservableObject {
     private(set) var connectionGeneration = UUID()
     @Published var liveAddress: String?
     @Published var liveTransport: PhoneTransport?
+    @Published var liveBattery: AndroidBattery?
     @Published var working = false
     @Published var projectionTargets: [ScreenMirror.Target] = []
     @Published var notificationRelayStatus: PhoneNotificationRelayStatus = .off
@@ -73,6 +74,8 @@ final class SettingsModel: ObservableObject {
     var revealShortcuts: (UUID) -> Void = { _ in }
     var testNotification: (UUID) -> Void = { _ in }
     var diagnostics: () -> Void = {}
+    var refreshBattery: () -> Void = {}
+    var onMenuBarDisplayChanged: () -> Void = {}
 
     init(store: PhoneStore) { self.store = store }
 }
@@ -434,6 +437,7 @@ private struct PhoneSettingsView: View {
     @State private var sheet: PhoneSettingsSheet?
     @State private var removal: PhoneProfile?
     @AppStorage("mirrorOnStartup") private var mirrorOnStartup = false
+    @AppStorage(MenuBarPreferences.showBatteryKey) private var showMenuBarBattery = false
     @State private var launchAtLogin = AppInstall.loginItemEnabled
     @State private var query = ""
     @State private var probe = MenuLatencyProbe()
@@ -474,13 +478,18 @@ private struct PhoneSettingsView: View {
         .onAppear {
             takeRequestedSelection()
             measureLatency(for: latencyTarget)
+            if page == .devices { model.refreshBattery() }
         }
         .onDisappear { probe.cancel(); measurement = nil }
+        .onChange(of: page) { next in
+            if next == .devices { model.refreshBattery() }
+        }
         .onChange(of: latencyTarget, perform: measureLatency)
         .onChange(of: store.phones.map(\.id)) { _ in takeRequestedSelection() }
         .onChange(of: model.requestedSelection) { _ in takeRequestedSelection() }
         .onChange(of: model.devicesRequest) { _ in navigation.show(.devices, phoneID: selection?.id) }
         .onChange(of: appearance) { _ in PaneoAppearance.applySaved() }
+        .onChange(of: showMenuBarBattery) { _ in model.onMenuBarDisplayChanged() }
         .sheet(item: $sheet, content: sheetContent)
         .alert(L("Remove this phone?"), isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -546,6 +555,7 @@ private struct PhoneSettingsView: View {
     private func deviceCard(_ phone: PhoneProfile?) -> some View {
         let endpoint = latencyTarget.flatMap { MenuLatencyProbe.endpoint($0.address) }
         let latency = measurement.flatMap { $0.target == latencyTarget ? $0.ms : nil }
+        let battery = (phone != nil && model.connectedID == phone?.id) ? model.liveBattery : nil
         return settingsCard {
             VStack(spacing: 12) {
                 if let phone {
@@ -572,6 +582,8 @@ private struct PhoneSettingsView: View {
                     metric(L("Network Latency"),
                            value: latency.map { L("{0} ms", $0) })
                     .help(L("TCP connection time to the current Wi-Fi debugging port."))
+                    Divider().frame(height: 25)
+                    batteryMetric(battery)
                 }
             }
             .padding(14)
@@ -623,6 +635,36 @@ private struct PhoneSettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private func batteryMetric(_ battery: AndroidBattery?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L("Battery")).font(.caption).foregroundStyle(.secondary)
+            if let battery {
+                HStack(spacing: 5) {
+                    Image(systemName: battery.symbolName)
+                        .foregroundStyle(battery.tintColor)
+                        .accessibilityHidden(true)
+                    Text(battery.percentageText)
+                        .font(.body.monospacedDigit())
+                        .textSelection(.enabled)
+                    if let stateLabel = battery.stateLabel {
+                        Text(stateLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .lineLimit(1)
+                .help(battery.statusDescription)
+            } else {
+                Text("—").font(.body.monospacedDigit())
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(battery.map { Text($0.accessibilityDescription) } ?? Text(L("Battery")))
     }
 
     private var savedDevices: some View {
@@ -740,6 +782,17 @@ private struct PhoneSettingsView: View {
             }
             .onAppear { launchAtLogin = AppInstall.loginItemEnabled }
             Text(L("On the next Paneo launch, connect to the last used device and open its screen mirror unless auto-reconnect is paused."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            sectionTitle(L("Menu Bar")).padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Show phone battery next to menu bar icon"), isOn: $showMenuBarBattery)
+                }
+                .padding(.horizontal, 14)
+            }
+            Text(L("Display the connected phone’s battery percentage to the right of the Paneo icon in the menu bar."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }

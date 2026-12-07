@@ -95,6 +95,10 @@ final class Reviver {
         return nil
     }
 
+    func battery(_ device: Device) -> AndroidBattery? {
+        shell(device, ["dumpsys", "battery"]).flatMap(AndroidBattery.parse)
+    }
+
     private func shell(_ device: Device, _ args: [String]) -> String? {
         let target = device.isUSB ? device.transportID.map { ["-t", $0] } : nil
         guard let r = adbCommand((target ?? ["-s", device.serial]) + ["shell"] + args, timeout: 4),
@@ -118,8 +122,13 @@ final class Reviver {
         }
         connectedDevice = nil
         refreshAdb()
-        // Never replace an unrelated server listening on the reserved port.
-        guard let adb, !portOpen() else { return false }
+        guard let adb else { return false }
+        if portOpen() {
+            // Reclaim a stale adb daemon left on Paneo's reserved port (e.g. after a quit race or crash).
+            // `adb kill-server` only speaks the ADB host:kill protocol, so non-ADB listeners stay untouched.
+            _ = run(adb, ["-L", Self.socket, "kill-server"], env: Self.clientEnvironment, timeout: 3)
+            guard waitUntil(3, { !portOpen() }) else { return false }
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: adb)
         p.arguments = ["-L", Self.socket, "nodaemon", "server"]

@@ -231,7 +231,10 @@ final class PairModel: ObservableObject {
                 self.isPairing = false
                 self.serverReady = ready
                 guard ready else {
-                    self.set(L("adb not found. Install it from Settings."), .error)
+                    let message = self.reviver.adb == nil
+                        ? L("adb not found. Install it from Settings.")
+                        : L("Couldn’t start the managed ADB server.")
+                    self.set(message, .error)
                     return
                 }
                 if usb {
@@ -1321,7 +1324,8 @@ func saveSnapshots(to dir: URL) {
         NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
             bg.setFill(); NSRect(x: 0, y: 0, width: 96, height: 24).fill()
             for (i, s) in [LinkState.connected, .disconnected, .working].enumerated() {
-                statusImage(s).draw(in: NSRect(x: 6 + i * 30, y: 3, width: 24, height: 18))
+                let icon = statusImage(s)
+                icon.draw(in: NSRect(x: 6 + i * 30 + Int((24 - icon.size.width) / 2), y: 3, width: Int(icon.size.width), height: Int(icon.size.height)))
             }
         }
         NSGraphicsContext.restoreGraphicsState()

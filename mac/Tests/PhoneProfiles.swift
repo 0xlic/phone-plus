@@ -87,7 +87,8 @@ struct PhoneProfilesTests {
         testCastAvailability()
         testLatencyProbe()
         testPhoneNotifications()
-        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, and menu tests passed")
+        testMenuBarBattery()
+        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, battery, and menu tests passed")
     }
 
     private static func testVideoSettings() {
@@ -1516,6 +1517,28 @@ struct PhoneProfilesTests {
         precondition(!(snippet?.contains("ShouldStopBeforeHere") ?? true))
         let records = AndroidNotificationDumpParser.parse(snippet!)
         precondition(records.count == 1 && records[0].package == "com.tencent.mm" && records[0].displayBody == "Ping")
+    }
+
+    private static func testMenuBarBattery() {
+        let suite = "PaneoMenuBarBatteryTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        precondition(!MenuBarPreferences.showBattery(defaults), "Menu bar battery should default to off")
+        defaults.set(true, forKey: MenuBarPreferences.showBatteryKey)
+        precondition(MenuBarPreferences.showBattery(defaults))
+
+        let plain = statusImage(.connected)
+        precondition(plain.size == NSSize(width: 14, height: 18))
+
+        let discharging = AndroidBattery(level: 85, state: .discharging, isPlugged: false)
+        let withBattery = statusImage(.connected, battery: discharging)
+        precondition(withBattery.size.height == 18 && withBattery.size.width > plain.size.width)
+        precondition(withBattery.accessibilityDescription?.contains("85%") == true)
+
+        let charging = AndroidBattery(level: 60, state: .charging, isPlugged: true)
+        let withCharging = statusImage(.connected, battery: charging)
+        precondition(withCharging.size.height == 18 && withCharging.size.width > withBattery.size.width)
     }
 
     private static func wait(_ message: String = "Timed out waiting for loopback latency test", _ condition: () -> Bool) {

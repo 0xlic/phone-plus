@@ -68,10 +68,43 @@ enum PanelLatency: Equatable {
     case hidden, measuring, measured(Int), unavailable
 }
 
+extension AndroidBattery {
+    var tintColor: Color {
+        if isCharging || (state == .full && isPlugged) { return .green }
+        if isLow { return level <= 10 ? .red : .orange }
+        return .secondary
+    }
+
+    var percentageText: String {
+        L("{0}%", level)
+    }
+
+    var stateLabel: String? {
+        switch state {
+        case .charging: return L("Charging")
+        case .full: return isPlugged ? L("Fully charged") : nil
+        case .notCharging: return isPlugged ? L("Not charging") : nil
+        case .discharging: return nil
+        }
+    }
+
+    var statusDescription: String {
+        if let stateLabel {
+            return L("Battery {0}% · {1}", level, stateLabel)
+        }
+        return L("Battery {0}%", level)
+    }
+
+    var accessibilityDescription: String {
+        statusDescription
+    }
+}
+
 final class PanelModel: ObservableObject {
     @Published var link: LinkState = .working
     @Published var status = ""
     @Published var phone: PhoneInfo?
+    @Published var battery: AndroidBattery?
     @Published var lastName: String?
     @Published var phones: [PhoneProfile] = []
     @Published var activeID: UUID?
@@ -337,7 +370,15 @@ struct PanelView: View {
 
             Button { m.act(.switchPhone(phone.id)) } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(phone.name).font(.system(size: 13, weight: selected ? .semibold : .medium)).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(phone.name)
+                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                            .lineLimit(1)
+                        if linked, let battery = m.battery {
+                            Spacer(minLength: 4)
+                            batteryBadge(battery)
+                        }
+                    }
                     if selected {
                         Text(connectionDetail(phone, linked: linked))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -401,6 +442,22 @@ struct PanelView: View {
         .disabled(working)
         .help(label)
         .accessibilityLabel(Text(label))
+    }
+
+    private func batteryBadge(_ battery: AndroidBattery) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: battery.symbolName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(battery.tintColor)
+                .accessibilityHidden(true)
+            Text(battery.percentageText)
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize()
+        .help(battery.statusDescription)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(battery.accessibilityDescription))
     }
 
     private func connectionDetail(_ phone: PhoneProfile, linked: Bool) -> String {
