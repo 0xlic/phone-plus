@@ -178,4 +178,132 @@ precondition(mijiaRecords[0].displayBody == "【小米智能门锁-玄关-理想
 precondition(mijiaRecords[1].displayBody == "公式如下 a=1 b=2",
              "Unexpected multiline body: \(mijiaRecords[1].displayBody ?? "nil")")
 
-print("Shared ADB listing, projection URL, and Android notification tests passed.")
+// Android CallBridge wire events
+precondition(AndroidCallBridgeEvent.parse("READY\tpush") == .ready(push: true))
+precondition(AndroidCallBridgeEvent.parse("READY\tcontrol") == .ready(push: false))
+precondition(AndroidCallBridgeEvent.parse("STATE\t1\t+8613800138000") == .state(rawState: 1, number: "+8613800138000"))
+precondition(AndroidCallBridgeEvent.parse("STATE\t0\t") == .state(rawState: 0, number: nil))
+precondition(AndroidCallBridgeEvent.parse("STATE\t1\t*****") == .state(rawState: 1, number: nil))
+precondition(AndroidCallBridgeEvent.parse("RESULT\t42\tok\taccepted") == .result(id: "42", ok: true, detail: "accepted"))
+precondition(AndroidCallBridgeEvent.parse("RESULT\t43\terr\tSecurityException") == .result(id: "43", ok: false, detail: "SecurityException"))
+
+// Dual-SIM dumpsys telephony.registry parsing
+let dualSimRinging = """
+  Phone Id=0
+    mCallState=0
+    mRingingCallState=0
+    mForegroundCallState=0
+    mBackgroundCallState=0
+    mCallIncomingNumber=
+  Phone Id=1
+    mCallState=1
+    mRingingCallState=5
+    mForegroundCallState=0
+    mBackgroundCallState=0
+    mCallIncomingNumber=13800138000
+"""
+let regRinging = AndroidTelephonyRegistrySnapshot.parse(dualSimRinging)
+precondition(regRinging.slots.count == 2)
+precondition(regRinging.phase == .incoming)
+precondition(regRinging.number == "13800138000")
+
+let dualSimDialing = """
+  Phone Id=0
+    mCallState=2
+    mRingingCallState=0
+    mForegroundCallState=3
+    mBackgroundCallState=0
+    mCallIncomingNumber=
+  Phone Id=1
+    mCallState=0
+    mRingingCallState=0
+    mForegroundCallState=0
+    mBackgroundCallState=0
+    mCallIncomingNumber=
+"""
+let regDialing = AndroidTelephonyRegistrySnapshot.parse(dualSimDialing)
+precondition(regDialing.phase == .dialing)
+
+let dualSimActive = """
+  Phone Id=0
+    mCallState=2
+    mRingingCallState=0
+    mForegroundCallState=1
+    mBackgroundCallState=0
+    mCallIncomingNumber=
+"""
+precondition(AndroidTelephonyRegistrySnapshot.parse(dualSimActive).phase == .active)
+
+// dumpsys telecom parsing
+let telecomRingingDump = """
+CallsManager:
+  mCalls:
+    [Call id=TC@1, state=RINGING, tpac=ComponentInfo{com.android.phone/com.android.services.telephony.TelephonyConnectionService}, handle=tel:*****]
+  mCallAudioManager:
+    All calls:
+"""
+let telecomRinging = AndroidTelecomSnapshot.parse(telecomRingingDump)
+precondition(telecomRinging.phase == .incoming && telecomRinging.number == nil && telecomRinging.hasCalls)
+
+let telecomDialingDump = """
+CallsManager:
+  mCalls:
+    [Call id=TC@2, state=DIALING, handle=tel:10086]
+  mCallAudioManager:
+"""
+let telecomDialing = AndroidTelecomSnapshot.parse(telecomDialingDump)
+precondition(telecomDialing.phase == .dialing && telecomDialing.number == "10086")
+
+// Call notification extraction (must keep ongoing category=call notifications)
+let callNotifDump = """
+  Notification List:
+    NotificationRecord(0x8888: pkg=com.android.incallui user=UserHandle{0} id=1 tag=null importance=4 key=0|com.android.incallui|1|null|1000: Notification(channel=call category=call flags=0x2))
+      postTime=1700000500000
+      extras={
+        android.title=String (李四)
+        android.text=String (上海 联通 · 来电)
+      }
+"""
+let callNotifRecords = AndroidNotificationDumpParser.parse(callNotifDump)
+precondition(callNotifRecords.count == 1 && callNotifRecords[0].isCallCategory)
+let callNotifInfo = AndroidCallNotificationInfo.extract(from: callNotifRecords)
+precondition(callNotifInfo == .init(package: "com.android.incallui", title: "李四", subtitle: "上海 联通 · 来电"))
+
+// Call state machine lifecycle: incoming -> active (keeps caller & number) -> idle
+let sm = AndroidCallStateMachine()
+let t0 = Date(timeIntervalSince1970: 1000)
+let t1 = Date(timeIntervalSince1970: 1005)
+let t2 = Date(timeIntervalSince1970: 1020)
+
+let sIncoming = sm.applyBridgeState(rawState: 1, number: "13800138000", now: t0)
+precondition(sIncoming?.phase == .incoming && sIncoming?.displayName == "13800138000" && sIncoming?.connectedAt == nil)
+
+let sEnriched = sm.applyDetailedSnapshot(registry: regRinging, telecom: telecomRinging, notification: callNotifInfo, now: t0)
+precondition(sEnriched?.phase == .incoming && sEnriched?.displayName == "李四" && sEnriched?.subtitle == "上海 联通 · 来电" && sEnriched?.number == "13800138000")
+
+let sAnswered = sm.applyBridgeState(rawState: 2, number: nil, now: t1)
+precondition(sAnswered?.phase == .active && sAnswered?.displayName == "李四" && sAnswered?.number == "13800138000" && sAnswered?.connectedAt == t1)
+
+let sStillActive = sm.applyDetailedSnapshot(registry: AndroidTelephonyRegistrySnapshot.parse(dualSimActive), telecom: nil, notification: nil, now: t2)
+precondition(sStillActive?.phase == .active && sStillActive?.connectedAt == t1 && sStillActive?.displayName == "李四")
+
+let sEnded = sm.applyBridgeState(rawState: 0, number: nil, now: t2)
+precondition(sEnded == nil && sm.snapshot == nil)
+
+// Outgoing call lifecycle: idle -> dialing -> active -> idle
+let sDialing = sm.applyBridgeState(rawState: 2, number: nil, now: t0)
+precondition(sDialing?.phase == .dialing && sDialing?.connectedAt == nil)
+let sDialingDetail = sm.applyDetailedSnapshot(registry: regDialing, telecom: telecomDialing, notification: nil, now: t0)
+precondition(sDialingDetail?.phase == .dialing && sDialingDetail?.displayName == "10086" && sDialingDetail?.connectedAt == nil)
+let sOutgoingActive = sm.applyDetailedSnapshot(registry: AndroidTelephonyRegistrySnapshot.parse(dualSimActive), telecom: nil, notification: nil, now: t1)
+precondition(sOutgoingActive?.phase == .active && sOutgoingActive?.connectedAt == t1 && sOutgoingActive?.displayName == "10086")
+precondition(sm.applyDetailedSnapshot(registry: .init(slots: []), telecom: .empty, notification: nil, now: t2) == nil)
+precondition(AndroidCallFormatting.formatDuration(65) == "01:05")
+precondition(AndroidCallFormatting.formatDuration(3661) == "1:01:01")
+precondition(AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.android.incallui", category: nil, callActive: false))
+precondition(AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.samsung.android.incallui", category: nil, callActive: true))
+precondition(AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.google.android.dialer", category: nil, callActive: true))
+precondition(!AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.google.android.dialer", category: nil, callActive: false))
+precondition(!AndroidCallNotificationInfo.shouldSuppressForwardedNotification(package: "com.tencent.mm", category: nil, callActive: true))
+
+print("Shared ADB listing, projection URL, Android notification, and call tests passed.")

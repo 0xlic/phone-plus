@@ -158,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let menuLatencyProbe = MenuLatencyProbe()
     private let notificationMonitor = PhoneNotificationMonitor()
     private let notificationDeliverer = PhoneNotificationDeliverer()
+    private let callMonitor = PhoneCallMonitor()
+    private let callHUD = CallHUD()
     private var usbMonitor: USBDeviceMonitor?
     private var attachedUSBSerials: Set<String> = []
     private var dismissedUSBUpgradeSerials: Set<String> = []
@@ -247,6 +249,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notificationMonitor.onRemove = { [weak self] ids in
             self?.notificationDeliverer.remove(identifiers: ids)
         }
+        callMonitor.onStatusChange = { [weak self] status in
+            self?.settingsModel.callMonitorStatus = status
+        }
+        callMonitor.onSnapshotChange = { [weak self] profileID, snapshot in
+            self?.handlePhoneCallSnapshot(profileID: profileID, snapshot: snapshot)
+        }
+        callHUD.onAnswer = { [weak self] in self?.performPhoneCallAction(.accept) }
+        callHUD.onEnd = { [weak self] in self?.performPhoneCallAction(.end) }
+        callHUD.onSilence = { [weak self] in self?.performPhoneCallAction(.silence) }
+        callHUD.onMirror = { [weak self] in self?.openOrFocusPhoneScreen() }
         mirror.onScreenOffFailed = {
             AppAlert.show(title: L("Couldn’t turn off the phone screen"), body: L("Check the connection and mirroring log."))
         }
@@ -311,6 +323,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ n: Notification) {
         notificationMonitor.stop()
+        callMonitor.stop()
+        callHUD.dismiss(animated: false)
         usbMonitor?.stop()
         capturePreviewHUD.dismiss(animated: false)
         endAppStartupFeedback()
@@ -328,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panelModel.phone = info
         }
         syncNotificationMonitor()
+        syncCallMonitor()
     }
 
     private func syncShortcuts() {
@@ -487,6 +502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.liveTransport = id == nil ? nil : info?.transport
         panelModel.phone = info
         syncNotificationMonitor()
+        syncCallMonitor()
     }
 
     private func syncNotificationMonitor() {
@@ -508,10 +524,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
     }
 
+    private func syncCallMonitor() {
+        guard !store.paused,
+              let id = settingsModel.connectedID,
+              let profile = store.phone(id),
+              profile.calls.enabled,
+              let serial = panelModel.phone?.serial,
+              let adb = reviver.adb else {
+            callMonitor.stop()
+            panelModel.activeCall = nil
+            callHUD.dismiss(animated: true)
+            return
+        }
+        callMonitor.start(PhoneCallMonitor.Target(
+            profileID: id,
+            serial: serial,
+            adbPath: adb,
+            socket: Reviver.socket,
+            environment: Reviver.clientEnvironment,
+            helperURL: Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")
+        ))
+        if let activeCall = panelModel.activeCall {
+            callHUD.update(snapshot: activeCall, phoneName: profile.name, showActiveBar: profile.calls.showActiveCallBar)
+        }
+    }
+
+    private func handlePhoneCallSnapshot(profileID: UUID, snapshot: AndroidCallSnapshot?) {
+        guard settingsModel.connectedID == profileID,
+              let profile = store.phone(profileID),
+              profile.calls.enabled else {
+            panelModel.activeCall = nil
+            callHUD.dismiss(animated: true)
+            return
+        }
+        panelModel.activeCall = snapshot
+        callHUD.update(snapshot: snapshot, phoneName: profile.name, showActiveBar: profile.calls.showActiveCallBar)
+    }
+
+    private func performPhoneCallAction(_ action: PhoneCallControlAction) {
+        callHUD.setPendingAction(action)
+        callMonitor.performAction(action) { [weak self] _ in
+            self?.callHUD.setPendingAction(nil)
+        }
+    }
+
+    private func openOrFocusPhoneScreen() {
+        if mirror.focus(.screen) { return }
+        guard !mirror.isRunning, panelModel.canCast,
+              let id = settingsModel.connectedID,
+              let profile = store.phone(id) else { return }
+        startMirror(.screen, profile: profile)
+    }
+
     private func deliverPhoneNotification(profileID: UUID, item: AndroidNotificationTracker.DeliveredNotification) {
         guard settingsModel.connectedID == profileID,
               let phone = store.phone(profileID),
               phone.notifications.enabled else { return }
+        // Incoming/active call banners (including OEM incallui alerts without category=call)
+        // are handled by CallHUD when phone call controls are enabled.
+        if phone.calls.enabled && AndroidCallNotificationInfo.shouldSuppressForwardedNotification(
+            package: item.package,
+            category: item.category,
+            callActive: panelModel.activeCall?.isActiveSession == true
+        ) {
+            return
+        }
         if phone.notifications.muteWhileMirroring {
             let targets = mirror.activeTargets
             if targets.contains(.screen) || targets.contains(.app(item.package)) {
@@ -1595,6 +1672,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .permission: panel.dismiss { self.openNetworkSettings() }
         case .settings: panel.dismiss { self.showPhoneSettings() }
         case .quit: panel.dismiss { NSApp.terminate(nil) }
+        case .answerCall: panel.dismiss { self.performPhoneCallAction(.accept) }
+        case .endCall: panel.dismiss { self.performPhoneCallAction(.end) }
+        case .showCallHUD: panel.dismiss { self.callHUD.revealCurrentCall() }
         }
     }
 

@@ -61,6 +61,7 @@ enum PanelAction {
     case openLog(PhoneLog)
     case switchPhone(UUID), launchApp(String), retryPrevious(UUID)
     case toggleLink(UUID), deviceSettings(UUID), moreDevices
+    case answerCall, endCall, showCallHUD
 }
 
 enum PanelLatency: Equatable {
@@ -84,6 +85,7 @@ final class PanelModel: ObservableObject {
     @Published var needsPermission = false
     @Published var now = Date()
     @Published var adbVersion: String?
+    @Published var activeCall: AndroidCallSnapshot?
 
     var working: Bool { busy || (!paused && link == .working) }
     var canCast: Bool { mirroring || (!working && !paused && link == .connected) }
@@ -187,6 +189,10 @@ struct PanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let call = m.activeCall, call.isActiveSession {
+                activeCallBanner(call)
+                PanelDivider()
+            }
             mirrorRow
             PanelDivider()
             ForEach(visiblePhones) { phone in deviceRow(phone) }
@@ -205,6 +211,66 @@ struct PanelView: View {
     }
 
     private var showsPowerControls: Bool { m.mirroring || m.hasAppProjection }
+
+    private func activeCallBanner(_ call: AndroidCallSnapshot) -> some View {
+        let isIncoming = call.phase == .incoming
+        let isDialing = call.phase == .dialing
+        let tint: Color = isDialing ? .orange : .green
+        let title = call.displayName ?? (isIncoming ? L("Unknown caller") : L("Phone Call"))
+
+        return HStack(spacing: 8) {
+            Button { m.act(.showCallHUD) } label: {
+                HStack(spacing: 10) {
+                    IconDisk(tint: tint, size: 26) {
+                        Image(systemName: isDialing ? "phone.arrow.up.right.fill" : "phone.fill")
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        if let connectedAt = call.connectedAt, call.phase == .active {
+                            TimelineView(.periodic(from: connectedAt, by: 1.0)) { context in
+                                Text(AndroidCallFormatting.formatDuration(context.date.timeIntervalSince(connectedAt)))
+                                    .font(.system(size: 11).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text(isIncoming ? L("Incoming call") : L("Calling…"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 6), fillsWidth: true))
+
+            if isIncoming {
+                Button { m.act(.answerCall) } label: {
+                    Image(systemName: "phone.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.green))
+                }
+                .buttonStyle(.plain)
+                .help(L("Answer"))
+                .accessibilityLabel(Text(L("Answer")))
+            }
+
+            Button { m.act(.endCall) } label: {
+                Image(systemName: "phone.down.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.red))
+            }
+            .buttonStyle(.plain)
+            .help(isIncoming ? L("Decline") : L("End call"))
+            .accessibilityLabel(Text(isIncoming ? L("Decline") : L("End call")))
+        }
+        .padding(.trailing, 8)
+    }
 
     private var mirrorRow: some View {
         let tint: Color = m.canCast ? .primary : .secondary

@@ -40,6 +40,7 @@ final class SettingsModel: ObservableObject {
     @Published var working = false
     @Published var projectionTargets: [ScreenMirror.Target] = []
     @Published var notificationRelayStatus: PhoneNotificationRelayStatus = .off
+    @Published var callMonitorStatus: PhoneCallMonitorStatus = .off
     @Published var connectingID: UUID?
     @Published var readingCatalog = false
     @Published var failedID: UUID?
@@ -1059,6 +1060,12 @@ private struct PhoneSettingsView: View {
                        set: { value in store.update(id) { $0.notifications[keyPath: path] = value } })
     }
 
+    private func callBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<PhoneCallPreferences, Value>) -> Binding<Value> {
+        let id = phone.id
+        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).calls[keyPath: path] },
+                       set: { value in store.update(id) { $0.calls[keyPath: path] = value } })
+    }
+
     private func notificationsSection(_ phone: PhoneProfile) -> some View {
         let current = store.phone(phone.id) ?? phone
         let connected = model.connectedID == phone.id
@@ -1124,6 +1131,61 @@ private struct PhoneSettingsView: View {
                 Button(L("Diagnostics"), action: model.diagnostics)
             }
             .padding(.top, 4)
+
+            callsSection(current, connected: connected)
+                .padding(.top, 14)
+        }
+    }
+
+    private func callsSection(_ current: PhoneProfile, connected: Bool) -> some View {
+        let statusText: String
+        let statusColor: Color
+        if !current.calls.enabled {
+            statusText = L("Off")
+            statusColor = .secondary.opacity(0.5)
+        } else if !connected {
+            statusText = L("Waiting for phone connection")
+            statusColor = .orange
+        } else {
+            switch model.callMonitorStatus {
+            case .listening:
+                statusText = L("Listening via Android Telecom")
+                statusColor = .green
+            case .polling:
+                statusText = L("Listening via polling fallback")
+                statusColor = .orange
+            case .waitingForDevice, .off:
+                statusText = L("Waiting for phone connection")
+                statusColor = .orange
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("Phone Calls"))
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Answer or decline phone calls on this Mac"),
+                                   isOn: callBinding(current, \.enabled))
+                    Divider()
+                    settingsToggle(L("Show floating bar while calling or in a call"),
+                                   isOn: callBinding(current, \.showActiveCallBar))
+                        .disabled(!current.calls.enabled)
+                    Divider()
+                    HStack {
+                        Text(L("Status"))
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Text(statusText).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 9)
+                }
+                .padding(.horizontal, 14)
+            }
+            Text(L("Detects incoming, outgoing, and active calls over ADB without installing an app on your phone. Voice audio stays on the phone or your Bluetooth headset."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 

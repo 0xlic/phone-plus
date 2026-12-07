@@ -77,6 +77,7 @@ struct AndroidNotificationRecord: Equatable {
     var isOngoing: Bool { (flags & AndroidNotificationEvent.ongoingFlagMask) != 0 }
     var isGroupSummary: Bool { (flags & AndroidNotificationEvent.groupSummaryFlag) != 0 }
     var isLowImportance: Bool { importance.map { $0 <= 2 } ?? false }
+    var isCallCategory: Bool { category?.lowercased() == "call" }
 
     var displayTitle: String? {
         let base = Self.cleanInline(title)
@@ -593,10 +594,13 @@ final class AndroidNotificationTracker {
         let identifier: String
         let key: String
         let package: String
+        let category: String?
         let title: String?
         let body: String?
         let isRedacted: Bool
         let postTime: Int64?
+
+        var isCallCategory: Bool { category?.lowercased() == "call" }
     }
 
     struct Diff: Equatable {
@@ -665,6 +669,7 @@ final class AndroidNotificationTracker {
                     identifier: identifier,
                     key: record.key,
                     package: record.package,
+                    category: record.category,
                     title: record.displayTitle,
                     body: record.displayBody,
                     isRedacted: record.isRedacted && record.displayTitle == nil && record.displayBody == nil,
