@@ -42,6 +42,7 @@ final class SettingsModel: ObservableObject {
     @Published var projectionTargets: [ScreenMirror.Target] = []
     @Published var notificationRelayStatus: PhoneNotificationRelayStatus = .off
     @Published var callMonitorStatus: PhoneCallMonitorStatus = .off
+    @Published var smsMonitorStatus: PhoneSmsMonitorStatus = .off
     @Published var connectingID: UUID?
     @Published var readingCatalog = false
     @Published var failedID: UUID?
@@ -73,6 +74,7 @@ final class SettingsModel: ObservableObject {
     var launch: (UUID, String) -> Void = { _, _ in }
     var revealShortcuts: (UUID) -> Void = { _ in }
     var testNotification: (UUID) -> Void = { _ in }
+    var testSms: (UUID) -> Void = { _ in }
     var diagnostics: () -> Void = {}
     var refreshBattery: () -> Void = {}
     var onMenuBarDisplayChanged: () -> Void = {}
@@ -1119,6 +1121,12 @@ private struct PhoneSettingsView: View {
                        set: { value in store.update(id) { $0.calls[keyPath: path] = value } })
     }
 
+    private func smsBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<PhoneSmsPreferences, Value>) -> Binding<Value> {
+        let id = phone.id
+        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).sms[keyPath: path] },
+                       set: { value in store.update(id) { $0.sms[keyPath: path] = value } })
+    }
+
     private func notificationsSection(_ phone: PhoneProfile) -> some View {
         let current = store.phone(phone.id) ?? phone
         let connected = model.connectedID == phone.id
@@ -1187,6 +1195,9 @@ private struct PhoneSettingsView: View {
 
             callsSection(current, connected: connected)
                 .padding(.top, 14)
+
+            smsSection(current, connected: connected)
+                .padding(.top, 14)
         }
     }
 
@@ -1239,6 +1250,69 @@ private struct PhoneSettingsView: View {
             Text(L("Detects incoming, outgoing, and active calls over ADB without installing an app on your phone. Voice audio stays on the phone or your Bluetooth headset."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private func smsSection(_ current: PhoneProfile, connected: Bool) -> some View {
+        let statusText: String
+        let statusColor: Color
+        if !current.sms.enabled {
+            statusText = L("Off")
+            statusColor = .secondary.opacity(0.5)
+        } else if !connected {
+            statusText = L("Waiting for phone connection")
+            statusColor = .orange
+        } else {
+            switch model.smsMonitorStatus {
+            case .listening:
+                statusText = L("Listening via SMS observer")
+                statusColor = .green
+            case .polling:
+                statusText = L("Listening via polling fallback")
+                statusColor = .orange
+            case .notificationFallback:
+                statusText = L("Listening via SMS notifications")
+                statusColor = .orange
+            case .waitingForDevice, .off:
+                statusText = L("Waiting for phone connection")
+                statusColor = .orange
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("SMS Verification Codes"))
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Extract SMS verification codes on this Mac"),
+                                   isOn: smsBinding(current, \.enabled))
+                    Divider()
+                    settingsToggle(L("Copy code or SMS text to clipboard automatically"),
+                                   isOn: smsBinding(current, \.autoCopy))
+                        .disabled(!current.sms.enabled)
+                    Divider()
+                    HStack {
+                        Text(L("Status"))
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Text(statusText).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 9)
+                }
+                .padding(.horizontal, 14)
+            }
+            Text(L("Reads incoming SMS locally over ADB without cloud services or installing a phone app. Extracted verification codes appear in a floating capsule and are copied to the clipboard; if no code is detected, the full SMS text is copied instead."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(L("On Android 9 or devices where direct SMS reading is restricted, Paneo automatically falls back to SMS notifications."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button(L("Preview SMS Capsule")) { model.testSms(current.id) }
+                    .disabled(!current.sms.enabled)
+            }
+            .padding(.top, 4)
         }
     }
 

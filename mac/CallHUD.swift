@@ -361,6 +361,11 @@ final class CallHUD {
         present()
     }
 
+    var visibleFrame: NSRect? {
+        guard let panel, panel.isVisible, panel.alphaValue > 0.05 else { return nil }
+        return panel.frame
+    }
+
     func revealCurrentCall() {
         dismissedCallStartedAt = nil
         guard let snapshot = model.snapshot, snapshot.isActiveSession else { return }

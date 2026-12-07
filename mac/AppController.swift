@@ -244,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notificationDeliverer = PhoneNotificationDeliverer()
     private let callMonitor = PhoneCallMonitor()
     private let callHUD = CallHUD()
+    private let smsMonitor = PhoneSmsMonitor()
+    private let smsHUD = SmsHUD()
+    private var smsPreviewToggle = false
     private var usbMonitor: USBDeviceMonitor?
     private var attachedUSBSerials: Set<String> = []
     private var dismissedUSBUpgradeSerials: Set<String> = []
@@ -329,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsModel.testNotification = { [weak self] id in self?.sendTestPhoneNotification(for: id) }
+        settingsModel.testSms = { [weak self] id in self?.previewSmsHUD(for: id) }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
         settingsModel.refreshBattery = { [weak self] in self?.refreshBatteryIfNeeded(minAge: 5) }
         settingsModel.onMenuBarDisplayChanged = { [weak self] in
@@ -357,6 +361,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         callHUD.onEnd = { [weak self] in self?.performPhoneCallAction(.end) }
         callHUD.onSilence = { [weak self] in self?.performPhoneCallAction(.silence) }
         callHUD.onMirror = { [weak self] in self?.openOrFocusPhoneScreen() }
+        smsMonitor.onStatusChange = { [weak self] status in
+            self?.settingsModel.smsMonitorStatus = status
+        }
+        smsMonitor.onSmsReceived = { [weak self] profileID, message in
+            self?.handleIncomingSms(profileID: profileID, message: message)
+        }
         mirror.onScreenOffFailed = {
             AppAlert.show(title: L("Couldn’t turn off the phone screen"), body: L("Check the connection and mirroring log."))
         }
@@ -423,6 +433,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notificationMonitor.stop()
         callMonitor.stop()
         callHUD.dismiss(animated: false)
+        smsMonitor.stop()
+        smsHUD.dismiss(animated: false)
         usbMonitor?.stop()
         capturePreviewHUD.dismiss(animated: false)
         endAppStartupFeedback()
@@ -441,6 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         syncNotificationMonitor()
         syncCallMonitor()
+        syncSmsMonitor()
     }
 
     private func syncShortcuts() {
@@ -633,6 +646,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         syncNotificationMonitor()
         syncCallMonitor()
+        syncSmsMonitor()
     }
 
     private func syncNotificationMonitor() {
@@ -679,6 +693,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func syncSmsMonitor() {
+        guard !store.paused,
+              let id = settingsModel.connectedID,
+              let profile = store.phone(id),
+              profile.sms.enabled,
+              let serial = panelModel.phone?.serial,
+              let adb = reviver.adb else {
+            smsMonitor.stop()
+            smsHUD.dismiss(animated: true)
+            return
+        }
+        smsMonitor.start(PhoneSmsMonitor.Target(
+            profileID: id,
+            serial: serial,
+            adbPath: adb,
+            socket: Reviver.socket,
+            environment: Reviver.clientEnvironment,
+            helperURL: Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")
+        ))
+    }
+
+    private func handleIncomingSms(profileID: UUID, message: AndroidSmsMessage) {
+        guard settingsModel.connectedID == profileID,
+              let profile = store.phone(profileID),
+              profile.sms.enabled else { return }
+        let capture = AndroidSmsCodeExtractor.extract(from: message)
+        if profile.sms.autoCopy {
+            SmsClipboard.copy(capture.copiedText)
+        }
+        if let code = capture.code {
+            log("Phone SMS: extracted code (\(code.count) chars) from \(capture.displaySender ?? "unknown"), autoCopy=\(profile.sms.autoCopy)")
+        } else {
+            log("Phone SMS: code extraction failed for \(capture.displaySender ?? "unknown"); copied full SMS=\(profile.sms.autoCopy)")
+        }
+        smsHUD.show(
+            capture,
+            phoneName: profile.name,
+            autoCopied: profile.sms.autoCopy,
+            avoidingTopFrame: callHUD.visibleFrame
+        )
+    }
+
+    private func previewSmsHUD(for profileID: UUID) {
+        guard let profile = store.phone(profileID) else { return }
+        smsPreviewToggle.toggle()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let sampleBody: String
+        if smsPreviewToggle {
+            sampleBody = L("[Paneo] Your verification code is 482910. Valid for 5 minutes.")
+        } else {
+            sampleBody = L("[Paneo] Your package has arrived at the front desk. Please pick it up at your convenience.")
+        }
+        let message = AndroidSmsMessage(
+            id: nil,
+            address: "10690000",
+            dateMs: nowMs,
+            body: sampleBody,
+            source: .inbox
+        )
+        let capture = AndroidSmsCodeExtractor.extract(from: message)
+        if profile.sms.autoCopy {
+            SmsClipboard.copy(capture.copiedText)
+        }
+        smsHUD.show(
+            capture,
+            phoneName: profile.name,
+            autoCopied: profile.sms.autoCopy,
+            avoidingTopFrame: callHUD.visibleFrame
+        )
+    }
+
     private func handlePhoneCallSnapshot(profileID: UUID, snapshot: AndroidCallSnapshot?) {
         guard settingsModel.connectedID == profileID,
               let profile = store.phone(profileID),
@@ -718,6 +803,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             callActive: panelModel.activeCall?.isActiveSession == true
         ) {
             return
+        }
+        if phone.sms.enabled && AndroidSmsNotificationExtractor.isSmsPackage(item.package) {
+            smsMonitor.nudgeForPossibleSms()
         }
         if phone.notifications.muteWhileMirroring {
             let targets = mirror.activeTargets

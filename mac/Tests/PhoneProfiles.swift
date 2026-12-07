@@ -87,8 +87,9 @@ struct PhoneProfilesTests {
         testCastAvailability()
         testLatencyProbe()
         testPhoneNotifications()
+        testPhoneSms()
         testMenuBarBattery()
-        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, battery, and menu tests passed")
+        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, SMS, battery, and menu tests passed")
     }
 
     private static func testVideoSettings() {
@@ -1517,6 +1518,96 @@ struct PhoneProfilesTests {
         precondition(!(snippet?.contains("ShouldStopBeforeHere") ?? true))
         let records = AndroidNotificationDumpParser.parse(snippet!)
         precondition(records.count == 1 && records[0].package == "com.tencent.mm" && records[0].displayBody == "Ping")
+    }
+
+    private static func testPhoneSms() {
+        // Legacy profile JSON without `sms` field must decode with defaults (enabled + autoCopy).
+        let legacyJSON = """
+        {
+          "id": "11111111-2222-3333-4444-555555555555",
+          "name": "Pixel",
+          "model": "Pixel 8",
+          "mirror": {
+            "audio": true,
+            "alwaysOnTop": false,
+            "turnScreenOff": false,
+            "record": false
+          },
+          "apps": []
+        }
+        """
+        let decoded = try! JSONDecoder().decode(PhoneProfile.self, from: Data(legacyJSON.utf8))
+        precondition(decoded.sms.enabled && decoded.sms.autoCopy)
+
+        let suite = "PaneoSmsTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PhoneStore(defaults: defaults)
+        let phone = PhoneProfile(name: "SmsPhone", model: "Model")
+        store.add(phone)
+        store.update(phone.id) {
+            $0.sms.enabled = false
+            $0.sms.autoCopy = false
+        }
+        let reloaded = PhoneStore(defaults: defaults).phone(phone.id)!
+        precondition(reloaded.sms == PhoneSmsPreferences(enabled: false, autoCopy: false))
+
+        // Verify PhoneSmsMonitor query helpers with a fake adb script (both inbox and READ_SMS denial).
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-sms-adb-\(UUID().uuidString)")
+        try! files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+
+        let inboxADB = root.appendingPathComponent("adb-inbox")
+        let inboxScript = """
+        #!/bin/bash
+        cat <<'EOF'
+        PANEO_NOW=1700000500000
+        Row: 0 _id=77, address=10690000, date=1700000499000, body=【阿里云】您的验证码为：246810，5分钟内有效。
+        EOF
+        """
+        try! inboxScript.write(to: inboxADB, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inboxADB.path)
+
+        let inboxTarget = PhoneSmsMonitor.Target(
+            profileID: phone.id,
+            serial: "SMS123",
+            adbPath: inboxADB.path,
+            socket: "tcp:5038",
+            environment: [:],
+            helperURL: nil
+        )
+        let queryResult = PhoneSmsMonitor.queryInbox(target: inboxTarget, sinceMs: 1700000490000, timeout: 5)
+        guard case .messages(let nowMs, let msgs) = queryResult else {
+            preconditionFailure("Expected inbox SMS messages, got \(queryResult)")
+        }
+        precondition(nowMs == 1700000500000 && msgs.count == 1)
+        let capture = AndroidSmsCodeExtractor.extract(from: msgs[0])
+        precondition(capture.code == "246810" && capture.copiedText == "246810")
+
+        let deniedADB = root.appendingPathComponent("adb-denied")
+        let deniedScript = """
+        #!/bin/bash
+        echo "PANEO_NOW=1700000500000"
+        echo "Error while accessing provider:sms" >&2
+        echo "java.lang.SecurityException: Permission Denial: reading SmsProvider requires android.permission.READ_SMS" >&2
+        exit 1
+        """
+        try! deniedScript.write(to: deniedADB, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: deniedADB.path)
+
+        let deniedTarget = PhoneSmsMonitor.Target(
+            profileID: phone.id,
+            serial: "SMSOLD",
+            adbPath: deniedADB.path,
+            socket: "tcp:5038",
+            environment: [:],
+            helperURL: nil
+        )
+        let deniedResult = PhoneSmsMonitor.queryInboxBaseline(target: deniedTarget, timeout: 5)
+        guard case .permissionDenied = deniedResult else {
+            preconditionFailure("Expected permissionDenied on Android <= 9 mock, got \(deniedResult)")
+        }
     }
 
     private static func testMenuBarBattery() {

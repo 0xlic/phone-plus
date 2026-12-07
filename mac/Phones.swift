@@ -169,6 +169,22 @@ struct PhoneCallPreferences: Codable, Equatable {
     }
 }
 
+struct PhoneSmsPreferences: Codable, Equatable {
+    var enabled = true
+    var autoCopy = true
+
+    init(enabled: Bool = true, autoCopy: Bool = true) {
+        self.enabled = enabled
+        self.autoCopy = autoCopy
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        autoCopy = try values.decodeIfPresent(Bool.self, forKey: .autoCopy) ?? true
+    }
+}
+
 struct PhoneProfile: Identifiable, Codable {
     var id = UUID()
     var name: String
@@ -181,6 +197,7 @@ struct PhoneProfile: Identifiable, Codable {
     var mirror = MirrorPreferences()
     var notifications = PhoneNotificationPreferences()
     var calls = PhoneCallPreferences()
+    var sms = PhoneSmsPreferences()
     var apps: [ProjectionApp] = []
     var appResolutions: [String: AppResolution] = [:]
     var screenWindowSize: ScreenWindowSize? = nil
@@ -212,6 +229,7 @@ extension PhoneProfile {
         mirror = try values.decode(MirrorPreferences.self, forKey: .mirror)
         notifications = (try? values.decode(PhoneNotificationPreferences.self, forKey: .notifications)) ?? PhoneNotificationPreferences()
         calls = (try? values.decode(PhoneCallPreferences.self, forKey: .calls)) ?? PhoneCallPreferences()
+        sms = (try? values.decode(PhoneSmsPreferences.self, forKey: .sms)) ?? PhoneSmsPreferences()
         apps = try values.decode([ProjectionApp].self, forKey: .apps)
         // Missing in older profiles. Invalid size preferences must not prevent loading a phone.
         screenWindowSize = try? values.decode(ScreenWindowSize.self, forKey: .screenWindowSize)
