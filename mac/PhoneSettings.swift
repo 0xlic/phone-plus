@@ -59,6 +59,25 @@ struct SettingsInfoButton: View {
     }
 }
 
+struct SettingsResetButton: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.uturn.backward.circle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(hovered ? Color.primary : Color.secondary)
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(L("Restore Default"))
+        .accessibilityLabel(L("Restore Default"))
+    }
+}
+
 final class SettingsModel: ObservableObject {
     let store: PhoneStore
     @Published var connectedID: UUID? {
@@ -826,7 +845,12 @@ private struct PhoneSettingsView: View {
 
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("Appearance"))
+            HStack(spacing: 6) {
+                sectionTitle(L("Appearance"))
+                if appearance != .system {
+                    SettingsResetButton { appearance = .system }
+                }
+            }
             settingsCard { AppearanceChoices(selection: $appearance).padding(14) }
             sectionHeader(
                 L("Startup"),
@@ -895,24 +919,34 @@ private struct PhoneSettingsView: View {
             .padding(.top, 12)
             settingsCard {
                 VStack(spacing: 0) {
-                    videoPicker(L("Quality"), selection: $videoQuality) {
+                    videoPicker(L("Quality"), selection: $videoQuality, defaultValue: .normal) {
                         ForEach(MirrorQuality.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(useCustomBitRate)
                     Divider()
-                    settingsToggle(L("Use custom video bitrate"), isOn: $useCustomBitRate)
-                    if useCustomBitRate {
-                        Divider()
-                        Stepper(L("Video bitrate: {0} Mbps", String(videoBitRate)), value: $videoBitRate,
-                                in: VideoSettings.bitRateRange)
-                            .padding(.vertical, 7)
+                    HStack(spacing: 12) {
+                        HStack(spacing: 6) {
+                            Text(L("Use custom video bitrate"))
+                            if useCustomBitRate && videoBitRate != VideoSettings.defaultBitRate {
+                                SettingsResetButton { videoBitRate = VideoSettings.defaultBitRate }
+                            }
+                        }
+                        Spacer()
+                        if useCustomBitRate {
+                            BitRateInputField(value: $videoBitRate, range: VideoSettings.bitRateRange)
+                        }
+                        Toggle(L("Use custom video bitrate"), isOn: $useCustomBitRate)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
                     }
+                    .padding(.vertical, 7)
                     Divider()
-                    videoPicker(L("Frame rate limit"), selection: $videoFrameRate) {
+                    videoPicker(L("Frame rate limit"), selection: $videoFrameRate, defaultValue: .device) {
                         ForEach(VideoFrameRate.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     Divider()
-                    videoPicker(L("Maximum resolution"), selection: $videoResolution) {
+                    videoPicker(L("Maximum resolution"), selection: $videoResolution, defaultValue: .original) {
                         ForEach(VideoResolution.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 }
@@ -1015,8 +1049,11 @@ private struct PhoneSettingsView: View {
                 VStack(spacing: 0) {
                     settingsToggle(L("Show floating capsule when battery is low"), isOn: $lowBatteryEnabled)
                     Divider()
-                    HStack {
+                    HStack(spacing: 6) {
                         Text(L("Low battery threshold"))
+                        if thresholdBinding.wrappedValue != AlertSettings.defaultLowBatteryThreshold {
+                            SettingsResetButton { lowBatteryThreshold = AlertSettings.defaultLowBatteryThreshold }
+                        }
                         Spacer()
                         Stepper(value: thresholdBinding,
                                 in: AlertSettings.lowBatteryThresholdRange,
@@ -1139,10 +1176,16 @@ private struct PhoneSettingsView: View {
     }
 
     private func videoPicker<Value: Hashable, Content: View>(
-        _ title: String, selection: Binding<Value>, @ViewBuilder content: () -> Content
+        _ title: String,
+        selection: Binding<Value>,
+        defaultValue: Value? = nil,
+        @ViewBuilder content: () -> Content
     ) -> some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(title)
+            if let defaultValue, selection.wrappedValue != defaultValue {
+                SettingsResetButton { selection.wrappedValue = defaultValue }
+            }
             Spacer()
             Picker(title, selection: selection, content: content).labelsHidden().fixedSize()
         }
@@ -1515,6 +1558,82 @@ private struct PhoneSettingsView: View {
         return L("Connect")
     }
 
+}
+
+private struct BitRateInputField: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(value: Binding<Int>, range: ClosedRange<Int>) {
+        _value = value
+        self.range = range
+        let initial = min(max(value.wrappedValue, range.lowerBound), range.upperBound)
+        _text = State(initialValue: String(initial))
+    }
+
+    private func clamp(_ v: Int) -> Int {
+        min(max(v, range.lowerBound), range.upperBound)
+    }
+
+    private func commit() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = Int(trimmed).map(clamp) ?? clamp(value)
+        if value != target { value = target }
+        let formatted = String(target)
+        if text != formatted { text = formatted }
+    }
+
+    var body: some View {
+        let clampedBinding = Binding<Int>(
+            get: { clamp(value) },
+            set: { newValue in
+                let clamped = clamp(newValue)
+                value = clamped
+                text = String(clamped)
+            }
+        )
+        HStack(spacing: 4) {
+            TextField("", text: $text)
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 48)
+                .focused($focused)
+                .onSubmit(commit)
+                .onChange(of: text) { newText in
+                    let digits = newText.filter(\.isNumber)
+                    if digits != newText {
+                        text = digits
+                        return
+                    }
+                    if let parsed = Int(digits), range.contains(parsed) {
+                        if value != parsed { value = parsed }
+                    }
+                }
+                .onChange(of: focused) { isFocused in
+                    if !isFocused { commit() }
+                }
+                .onChange(of: value) { newValue in
+                    let clamped = clamp(newValue)
+                    if Int(text) != clamped {
+                        text = String(clamped)
+                    }
+                }
+                .onDisappear(perform: commit)
+            Text("Mbps")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Stepper("", value: clampedBinding, in: range)
+                .labelsHidden()
+                .controlSize(.small)
+        }
+        .fixedSize()
+    }
 }
 
 private struct SettingsDeviceSearch: NSViewRepresentable {
