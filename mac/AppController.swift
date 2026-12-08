@@ -244,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notificationDeliverer = PhoneNotificationDeliverer()
     private let callMonitor = PhoneCallMonitor()
     private let callHUD = CallHUD()
+    private var callPreviewToggle = false
     private let smsMonitor = PhoneSmsMonitor()
     private let smsHUD = SmsHUD()
     private var smsPreviewToggle = false
@@ -335,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsModel.testNotification = { [weak self] in self?.sendTestPhoneNotification() }
+        settingsModel.testCall = { [weak self] in self?.previewCallHUD() }
         settingsModel.testSms = { [weak self] in self?.previewSmsHUD() }
         settingsModel.testLowBattery = { [weak self] in self?.previewLowBatteryHUD() }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
@@ -662,7 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             batteryHUD.show(
                 level: level,
                 phoneName: phoneName,
-                avoidingTopFrame: smsHUD.visibleFrame ?? callHUD.visibleFrame
+                avoidingFrames: [callHUD.visibleFrame, smsHUD.visibleFrame].compactMap { $0 }
             )
         }
     }
@@ -674,7 +676,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         batteryHUD.show(
             level: alerts.lowBatteryThreshold,
             phoneName: phoneName,
-            avoidingTopFrame: smsHUD.visibleFrame ?? callHUD.visibleFrame
+            avoidingFrames: [callHUD.visibleFrame, smsHUD.visibleFrame].compactMap { $0 }
         )
     }
 
@@ -774,7 +776,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             helperURL: Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")
         ))
         if let activeCall = panelModel.activeCall {
-            callHUD.update(snapshot: activeCall, phoneName: profile.name, showActiveBar: alerts.showActiveCallBar)
+            callHUD.update(
+                snapshot: activeCall,
+                phoneName: profile.name,
+                showActiveBar: alerts.showActiveCallBar,
+                avoidingFrames: [smsHUD.visibleFrame, batteryHUD.visibleFrame].compactMap { $0 }
+            )
         }
     }
 
@@ -818,7 +825,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             capture,
             phoneName: profile.name,
             autoCopied: alerts.smsAutoCopy,
-            avoidingTopFrame: callHUD.visibleFrame ?? batteryHUD.visibleFrame
+            avoidingFrames: [callHUD.visibleFrame, batteryHUD.visibleFrame].compactMap { $0 }
+        )
+    }
+
+    private func previewCallHUD() {
+        if panelModel.activeCall?.isActiveSession == true {
+            callHUD.revealCurrentCall(
+                avoidingFrames: [smsHUD.visibleFrame, batteryHUD.visibleFrame].compactMap { $0 }
+            )
+            return
+        }
+        let alerts = AlertSettings.load()
+        let phoneName = store.phone(settingsModel.connectedID ?? store.activeID)?.name
+            ?? store.phones.first?.name ?? L("Phone")
+        if alerts.showActiveCallBar {
+            callPreviewToggle.toggle()
+        } else {
+            callPreviewToggle = true
+        }
+        let now = Date()
+        let sampleNumber = L("+1 (555) 019-2834")
+        let snapshot: AndroidCallSnapshot
+        if callPreviewToggle {
+            snapshot = AndroidCallSnapshot(
+                phase: .incoming,
+                displayName: L("Sample Caller"),
+                subtitle: sampleNumber,
+                number: sampleNumber,
+                startedAt: now,
+                connectedAt: nil
+            )
+        } else {
+            snapshot = AndroidCallSnapshot(
+                phase: .active,
+                displayName: L("Sample Caller"),
+                subtitle: sampleNumber,
+                number: sampleNumber,
+                startedAt: now.addingTimeInterval(-45),
+                connectedAt: now.addingTimeInterval(-42)
+            )
+        }
+        callHUD.showPreview(
+            snapshot,
+            phoneName: phoneName,
+            avoidingFrames: [smsHUD.visibleFrame, batteryHUD.visibleFrame].compactMap { $0 }
         )
     }
 
@@ -849,7 +900,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             capture,
             phoneName: phoneName,
             autoCopied: alerts.smsAutoCopy,
-            avoidingTopFrame: callHUD.visibleFrame ?? batteryHUD.visibleFrame
+            avoidingFrames: [callHUD.visibleFrame, batteryHUD.visibleFrame].compactMap { $0 }
         )
     }
 
@@ -863,7 +914,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         panelModel.activeCall = snapshot
-        callHUD.update(snapshot: snapshot, phoneName: profile.name, showActiveBar: alerts.showActiveCallBar)
+        callHUD.update(
+            snapshot: snapshot,
+            phoneName: profile.name,
+            showActiveBar: alerts.showActiveCallBar,
+            avoidingFrames: [smsHUD.visibleFrame, batteryHUD.visibleFrame].compactMap { $0 }
+        )
     }
 
     private func performPhoneCallAction(_ action: PhoneCallControlAction) {

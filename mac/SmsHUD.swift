@@ -28,44 +28,6 @@ private final class SmsHUDModel: ObservableObject {
     var onHoverChanged: (Bool) -> Void = { _ in }
 }
 
-private struct SmsBackdropView: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
-private struct SmsActionCircleButton: View {
-    let title: String
-    let symbol: String
-    var tint: Color = .primary
-    let action: () -> Void
-
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-                .background(
-                    Circle().fill(Color.primary.opacity(hovered ? 0.14 : 0.08))
-                )
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(Text(title))
-        .onHover { hovered = $0 }
-    }
-}
-
 private struct SmsCardView: View {
     @ObservedObject var model: SmsHUDModel
 
@@ -90,16 +52,8 @@ private struct SmsCardView: View {
         let copiedText = model.copyFeedback == .fullText ? L("Full SMS copied") : L("Copied")
         let pillTint: Color = model.copyFeedback == .fullText ? .blue : .green
 
-        return HStack(spacing: 11) {
-            ZStack {
-                Circle()
-                    .fill(Color.green.opacity(0.16))
-                    .frame(width: 34, height: 34)
-                Image(systemName: "message.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.green)
-            }
-            .accessibilityHidden(true)
+        return HStack(spacing: CapsuleHUDStyle.contentSpacing) {
+            CapsuleHUDIconBadge(symbol: "message.fill", tint: .green)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 7) {
@@ -114,17 +68,7 @@ private struct SmsCardView: View {
                     .help(L("Copy verification code"))
 
                     if showCopiedPill || model.copyFeedback == .fullText {
-                        HStack(spacing: 3) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .bold))
-                            Text(copiedText)
-                                .font(.system(size: 10.5, weight: .semibold))
-                        }
-                        .foregroundStyle(pillTint)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(pillTint.opacity(0.14)))
-                        .lineLimit(1)
+                        CapsuleHUDStatusPill(text: copiedText, symbol: "checkmark", tint: pillTint)
                     }
                 }
 
@@ -137,64 +81,41 @@ private struct SmsCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 6) {
-                SmsActionCircleButton(
+                CapsuleHUDActionCircleButton(
                     title: L("Copy verification code"),
                     symbol: model.copyFeedback == .code ? "checkmark" : "doc.on.doc",
                     tint: model.copyFeedback == .code ? .green : .primary,
                     action: model.onCopyCode
                 )
 
-                SmsActionCircleButton(
+                CapsuleHUDActionCircleButton(
                     title: L("Copy full SMS"),
                     symbol: model.copyFeedback == .fullText ? "checkmark" : "doc.plaintext",
                     tint: model.copyFeedback == .fullText ? .blue : .primary,
                     action: model.onCopyFullText
                 )
 
-                dismissButton
+                CapsuleHUDDismissButton(action: model.onDismiss)
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
-        .frame(width: 376)
-        .background(
-            SmsBackdropView()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-        )
+        .capsuleHUDSurface(width: 376)
     }
 
     private func fallbackCapsule(capture: AndroidSmsCapture) -> some View {
         let isCopied = model.autoCopied || model.copyFeedback == .fullText
         let headline = isCopied ? L("SMS text copied") : L("SMS received")
 
-        return HStack(alignment: .center, spacing: 11) {
-            ZStack {
-                Circle()
-                    .fill(Color.orange.opacity(0.16))
-                    .frame(width: 34, height: 34)
-                Image(systemName: "message.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.orange)
-            }
-            .accessibilityHidden(true)
+        return HStack(alignment: .center, spacing: CapsuleHUDStyle.contentSpacing) {
+            CapsuleHUDIconBadge(symbol: "message.fill", tint: .orange)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 7) {
                     Text(headline)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
-                    Text(L("Code not recognized"))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.orange.opacity(0.14)))
-                        .lineLimit(1)
+                    CapsuleHUDStatusPill(text: L("Code not recognized"), tint: .orange)
                 }
 
                 Text(fallbackPreview(capture))
@@ -207,41 +128,17 @@ private struct SmsCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 6) {
-                SmsActionCircleButton(
+                CapsuleHUDActionCircleButton(
                     title: L("Copy full SMS"),
                     symbol: model.copyFeedback == .fullText ? "checkmark" : "doc.on.doc",
                     tint: model.copyFeedback == .fullText ? .green : .primary,
                     action: model.onCopyFullText
                 )
 
-                dismissButton
+                CapsuleHUDDismissButton(action: model.onDismiss)
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
-        .frame(width: 384)
-        .background(
-            SmsBackdropView()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-        )
-    }
-
-    private var dismissButton: some View {
-        Button(action: model.onDismiss) {
-            Image(systemName: "xmark")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 20, height: 20)
-                .background(Circle().fill(Color.primary.opacity(0.07)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(L("Dismiss"))
-        .accessibilityLabel(Text(L("Dismiss")))
+        .capsuleHUDSurface(width: 376)
     }
 
     private func codeSubtitle(_ capture: AndroidSmsCapture) -> String {
@@ -270,16 +167,11 @@ private struct SmsCardView: View {
     }
 }
 
-private final class SmsFloatingPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
-/// Non-activating top-center floating capsule (matching `CallHUD`) that displays extracted
-/// SMS verification codes or fallback notifications when full SMS text is copied.
+/// Non-activating top-center floating capsule (matching `CallHUD` and `BatteryHUD`) that displays
+/// extracted SMS verification codes or fallback notifications when full SMS text is copied.
 final class SmsHUD {
     private let model = SmsHUDModel()
-    private var panel: SmsFloatingPanel?
+    private var panel: CapsuleFloatingPanel?
     private var host: NSHostingView<SmsCardView>?
     private var dismissTimer: Timer?
     private var feedbackToken = 0
@@ -300,7 +192,7 @@ final class SmsHUD {
         _ capture: AndroidSmsCapture,
         phoneName: String,
         autoCopied: Bool,
-        avoidingTopFrame: NSRect? = nil
+        avoidingFrames: [NSRect] = []
     ) {
         dismissTimer?.invalidate()
         dismissTimer = nil
@@ -310,7 +202,7 @@ final class SmsHUD {
         model.copyFeedback = .none
         model.capture = capture
 
-        present(avoidingTopFrame: avoidingTopFrame)
+        present(avoidingFrames: avoidingFrames)
         scheduleAutoDismiss(after: capture.hasCode ? 9.0 : 8.0)
     }
 
@@ -321,107 +213,34 @@ final class SmsHUD {
             model.capture = nil
             return
         }
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animated && !reduceMotion {
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.16
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-                panel.animator().alphaValue = 0
-            }, completionHandler: { [weak self, weak panel] in
-                guard let panel, panel.alphaValue <= 0.01 else { return }
-                panel.orderOut(nil)
-                self?.model.capture = nil
-            })
-        } else {
-            panel.orderOut(nil)
-            model.capture = nil
+        CapsuleHUDLayout.dismiss(panel: panel, animated: animated) { [weak self] in
+            self?.model.capture = nil
         }
     }
 
-    private func present(avoidingTopFrame: NSRect?) {
+    private func present(avoidingFrames: [NSRect]) {
         let panel = ensurePanel()
         guard let host else { return }
         host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        let width = max(340, ceil(size.width))
-        let height = max(56, ceil(size.height))
-
+        let fitting = host.fittingSize
+        let size = NSSize(width: max(376, ceil(fitting.width)), height: max(56, ceil(fitting.height)))
         let wasVisible = panel.isVisible && panel.alphaValue > 0.05
-        let origin: NSPoint
-        if wasVisible {
-            let current = panel.frame
-            origin = NSPoint(
-                x: floor(current.midX - width / 2),
-                y: floor(current.maxY - height)
-            )
-        } else {
-            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-                ?? NSScreen.main ?? NSScreen.screens.first
-            let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-            var y = floor(visible.maxY - height - 10)
-            if let avoiding = avoidingTopFrame, visible.intersects(avoiding) {
-                let candidateY = floor(avoiding.minY - height - 10)
-                if candidateY >= visible.minY + 16 {
-                    y = candidateY
-                }
-            }
-            origin = NSPoint(
-                x: floor(visible.midX - width / 2),
-                y: y
-            )
-        }
-        let frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
-
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if wasVisible {
-            if reduceMotion {
-                panel.setFrame(frame, display: true)
-            } else {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    panel.animator().setFrame(frame, display: true)
-                }
-            }
-            panel.orderFrontRegardless()
-        } else if !reduceMotion {
-            let startFrame = frame.offsetBy(dx: 0, dy: 10)
-            panel.setFrame(startFrame, display: false)
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else {
-            panel.setFrame(frame, display: true)
-            panel.alphaValue = 1
-            panel.orderFrontRegardless()
-        }
+        let frame = CapsuleHUDLayout.targetFrame(
+            size: size,
+            wasVisible: wasVisible,
+            currentFrame: panel.frame,
+            avoidingFrames: avoidingFrames
+        )
+        CapsuleHUDLayout.present(panel: panel, frame: frame, wasVisible: wasVisible)
     }
 
-    private func ensurePanel() -> SmsFloatingPanel {
+    private func ensurePanel() -> CapsuleFloatingPanel {
         if let panel { return panel }
         let view = NSHostingView(rootView: SmsCardView(model: model))
-        let panel = SmsFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 376, height: 64),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+        let panel = CapsuleFloatingPanel.make(
+            contentRect: NSRect(x: 0, y: 0, width: 376, height: 60),
+            contentView: view
         )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary]
-        panel.isExcludedFromWindowsMenu = true
-        panel.hidesOnDeactivate = false
-        panel.isFloatingPanel = true
-        panel.isMovable = true
-        panel.isMovableByWindowBackground = true
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.contentView = view
         self.host = view
         self.panel = panel
         return panel

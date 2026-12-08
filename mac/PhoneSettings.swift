@@ -101,6 +101,7 @@ final class SettingsModel: ObservableObject {
     var launch: (UUID, String) -> Void = { _, _ in }
     var revealShortcuts: (UUID) -> Void = { _ in }
     var testNotification: () -> Void = {}
+    var testCall: () -> Void = {}
     var testSms: () -> Void = {}
     var testLowBattery: () -> Void = {}
     var diagnostics: () -> Void = {}
@@ -970,6 +971,14 @@ private struct PhoneSettingsView: View {
                     Divider()
                     settingsToggle(L("Show floating bar while calling or in a call"), isOn: $showActiveCallBar)
                         .disabled(!callsEnabled)
+                    Divider()
+                    HStack {
+                        Spacer()
+                        Button(L("Preview Call Capsule"), action: model.testCall)
+                            .disabled(!callsEnabled)
+                    }
+                    .controlSize(.small)
+                    .padding(.vertical, 8)
                 }
                 .padding(.horizontal, 14)
             }
