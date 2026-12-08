@@ -89,7 +89,10 @@ struct PhoneProfilesTests {
         testPhoneNotifications()
         testPhoneSms()
         testMenuBarBattery()
-        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, SMS, battery, and menu tests passed")
+        testGlobalSettingsAndMigration()
+        testNotificationAppManagement()
+        testLowBatteryReminder()
+        print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, SMS, battery, global settings, and menu tests passed")
     }
 
     private static func testVideoSettings() {
@@ -1630,6 +1633,132 @@ struct PhoneProfilesTests {
         let charging = AndroidBattery(level: 60, state: .charging, isPlugged: true)
         let withCharging = statusImage(.connected, battery: charging)
         precondition(withCharging.size.height == 18 && withCharging.size.width > withBattery.size.width)
+    }
+
+    private static func testGlobalSettingsAndMigration() {
+        let suite = "PaneoGlobalMigrationTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let initialAlerts = AlertSettings.load(defaults)
+        precondition(!initialAlerts.notificationsEnabled)
+        precondition(initialAlerts.muteNotificationsWhileMirroring)
+        precondition(initialAlerts.callsEnabled && initialAlerts.showActiveCallBar)
+        precondition(initialAlerts.smsEnabled && initialAlerts.smsAutoCopy)
+        precondition(initialAlerts.lowBatteryEnabled && initialAlerts.lowBatteryThreshold == 20)
+        precondition(AlertSettings.clampedThreshold(0) == 5)
+        precondition(AlertSettings.clampedThreshold(23) == 25)
+        precondition(AlertSettings.clampedThreshold(88) == 50)
+
+        let initialMirror = MirrorPreferences.loadGlobal(defaults)
+        precondition(initialMirror.audio && !initialMirror.alwaysOnTop && !initialMirror.turnScreenOff && !initialMirror.preventAutoLock && !initialMirror.record)
+
+        let store = PhoneStore(defaults: defaults)
+        var legacy = PhoneProfile(name: "Main", model: "Pixel")
+        legacy.mirror = MirrorPreferences(
+            quality: .high, audio: false, alwaysOnTop: true, turnScreenOff: true,
+            record: true, preventAutoLock: true, frameRate: .fps60, resolution: .fullHD
+        )
+        legacy.notifications = PhoneNotificationPreferences(enabled: true, muteWhileMirroring: false)
+        legacy.calls = PhoneCallPreferences(enabled: false, showActiveCallBar: false)
+        legacy.sms = PhoneSmsPreferences(enabled: false, autoCopy: false)
+        store.add(legacy)
+        store.select(legacy.id)
+
+        GlobalSettingsMigration.migrateIfNeeded(store: store, defaults: defaults)
+        let migratedMirror = MirrorPreferences.loadGlobal(defaults)
+        precondition(!migratedMirror.audio && migratedMirror.alwaysOnTop && migratedMirror.turnScreenOff && migratedMirror.preventAutoLock)
+        precondition(!migratedMirror.record, "Deprecated auto-record must never be migrated to active global mirroring")
+        let migratedVideo = VideoSettings.load(defaults)
+        precondition(migratedVideo.quality == .high && migratedVideo.frameRate == .fps60 && migratedVideo.resolution == .fullHD)
+        let migratedAlerts = AlertSettings.load(defaults)
+        precondition(migratedAlerts.notificationsEnabled && !migratedAlerts.muteNotificationsWhileMirroring)
+        precondition(!migratedAlerts.callsEnabled && !migratedAlerts.showActiveCallBar)
+        precondition(!migratedAlerts.smsEnabled && !migratedAlerts.smsAutoCopy)
+        precondition(migratedAlerts.lowBatteryEnabled && migratedAlerts.lowBatteryThreshold == 20)
+
+        // Ensure migration runs only once and does not clobber subsequent global edits.
+        defaults.set(true, forKey: MirrorPreferences.audioKey)
+        GlobalSettingsMigration.migrateIfNeeded(store: store, defaults: defaults)
+        precondition(MirrorPreferences.loadGlobal(defaults).audio)
+    }
+
+    private static func testNotificationAppManagement() {
+        let suite = "PaneoNotifAppsTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = PhoneStore(defaults: defaults)
+        let phone = PhoneProfile(name: "V2339A", model: "V2339A")
+        store.add(phone)
+
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_100)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_200)
+        store.recordNotificationApp(profileID: phone.id, package: "com.taobao.taobao", name: "淘宝", at: t1)
+        store.recordNotificationApp(profileID: phone.id, package: "com.tencent.mm", name: "微信", at: t2)
+        store.recordNotificationApp(profileID: phone.id, package: "com.ss.android.lark", name: "飞书", at: t3)
+        store.recordNotificationApp(profileID: phone.id, package: "invalid;pkg", name: "Bad", at: t3)
+
+        precondition(store.phone(phone.id)?.notificationApps.count == 3)
+        precondition(store.isNotificationAppEnabled(profileID: phone.id, package: "com.tencent.mm"))
+        precondition(store.isNotificationAppEnabled(profileID: phone.id, package: "com.unseen.app"))
+
+        // Mute the most recent app (飞书) and verify muted apps always sort below enabled apps.
+        store.setNotificationAppEnabled(false, profileID: phone.id, package: "com.ss.android.lark")
+        precondition(!store.isNotificationAppEnabled(profileID: phone.id, package: "com.ss.android.lark"))
+
+        // Receiving another notification from a muted app updates timestamp without re-enabling it.
+        let t4 = Date(timeIntervalSince1970: 1_700_000_500)
+        store.recordNotificationApp(profileID: phone.id, package: "com.ss.android.lark", name: "飞书", at: t4)
+        precondition(!store.isNotificationAppEnabled(profileID: phone.id, package: "com.ss.android.lark"))
+
+        let sorted = NotificationAppRecord.sortedForDisplay(store.phone(phone.id)!.notificationApps)
+        precondition(sorted.map(\.package) == ["com.tencent.mm", "com.taobao.taobao", "com.ss.android.lark"])
+        precondition(sorted.last?.lastNotifiedAt == t4)
+
+        // Verify persistence across reload.
+        let reopened = PhoneStore(defaults: defaults)
+        let reloaded = NotificationAppRecord.sortedForDisplay(reopened.phone(phone.id)!.notificationApps)
+        precondition(reloaded.map(\.package) == ["com.tencent.mm", "com.taobao.taobao", "com.ss.android.lark"])
+        precondition(!reopened.isNotificationAppEnabled(profileID: phone.id, package: "com.ss.android.lark"))
+    }
+
+    private static func testLowBatteryReminder() {
+        var tracker = LowBatteryAlertTracker()
+        let phoneA = UUID()
+        let phoneB = UUID()
+
+        // Above threshold -> no alert.
+        let healthy = AndroidBattery(level: 35, state: .discharging, isPlugged: false)
+        precondition(tracker.evaluate(profileID: phoneA, battery: healthy, enabled: true, threshold: 20) == .none)
+
+        // Drops to threshold while unplugged -> triggers once.
+        let low20 = AndroidBattery(level: 20, state: .discharging, isPlugged: false)
+        precondition(tracker.evaluate(profileID: phoneA, battery: low20, enabled: true, threshold: 20) == .show(level: 20))
+
+        // Repeated poll at same/lower level in same discharge cycle -> suppressed.
+        let low18 = AndroidBattery(level: 18, state: .discharging, isPlugged: false)
+        precondition(tracker.evaluate(profileID: phoneA, battery: low18, enabled: true, threshold: 20) == .none)
+
+        // Plugged in -> dismisses active alert and resets latch.
+        let charging18 = AndroidBattery(level: 18, state: .charging, isPlugged: true)
+        precondition(tracker.evaluate(profileID: phoneA, battery: charging18, enabled: true, threshold: 20) == .dismiss)
+        precondition(tracker.evaluate(profileID: phoneA, battery: charging18, enabled: true, threshold: 20) == .none)
+
+        // Unplugged again while still <= threshold -> triggers on new discharge cycle.
+        precondition(tracker.evaluate(profileID: phoneA, battery: low18, enabled: true, threshold: 20) == .show(level: 18))
+
+        // Disabled -> dismisses and does not trigger.
+        precondition(tracker.evaluate(profileID: phoneA, battery: low18, enabled: false, threshold: 20) == .dismiss)
+        precondition(tracker.evaluate(profileID: phoneA, battery: low18, enabled: false, threshold: 20) == .none)
+
+        // Custom higher threshold triggers at 30%.
+        let level30 = AndroidBattery(level: 30, state: .discharging, isPlugged: false)
+        precondition(tracker.evaluate(profileID: phoneA, battery: level30, enabled: true, threshold: 30) == .show(level: 30))
+
+        // Switching to another phone resets cycle state.
+        precondition(tracker.evaluate(profileID: phoneB, battery: low20, enabled: true, threshold: 20) == .show(level: 20))
     }
 
     private static func wait(_ message: String = "Timed out waiting for loopback latency test", _ condition: () -> Bool) {

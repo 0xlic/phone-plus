@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="3.5 5 57 57">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#a9cce8"/><stop offset="1" stop-color="#536fa9"/>
+    </linearGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#f9fcff"/><stop offset="1" stop-color="#ccd9ee"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="7" width="54" height="54" rx="13" fill="#222" opacity=".12"/>
+  <rect x="5" y="5.75" width="54" height="54" rx="13" fill="url(#tile)" stroke="#4e6594" stroke-opacity=".5"/>
+  <rect x="6" y="6.75" width="52" height="52" rx="12" fill="none" stroke="#fff" stroke-opacity=".3"/>
+  <g fill="none" stroke="#2e4773" stroke-width="2.2" stroke-linecap="round" opacity=".3" transform="translate(0 1.5)">
+    <path d="M14 24q-6 8 0 16 M50 24q6 8 0 16"/>
+  </g>
+  <path d="M14 24q-6 8 0 16 M50 24q6 8 0 16" fill="none" stroke="url(#bell)" stroke-width="2.2" stroke-linecap="round"/>
+  <g fill="#2e4773" opacity=".3" transform="translate(0 1.5)">
+    <circle cx="32" cy="47" r="3.5"/>
+    <path d="M29 19a3 3 0 0 1 6 0v3h-6z M22 31c0-7 3-12 10-12s10 5 10 12v5c0 3 1 5 3 7H19c2-2 3-4 3-7z"/>
+  </g>
+  <circle cx="32" cy="47" r="3.5" fill="url(#bell)"/>
+  <path d="M29 19a3 3 0 0 1 6 0v3h-6z" fill="url(#bell)"/>
+  <path d="M22 31c0-7 3-12 10-12s10 5 10 12v5c0 3 1 5 3 7H19c2-2 3-4 3-7z" fill="url(#bell)" stroke="#f4f9ff" stroke-width=".7"/>
+  <path d="M26 32v-2c0-4 1-6 3-8" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

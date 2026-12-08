@@ -152,15 +152,14 @@ struct ProjectionShortcutsPage: View {
         ScreenMirror.findScrcpy().flatMap { ScreenMirror.scrcpyMetadata(for: $0)?.shortcutMapping } == true
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 6) {
                 Text(L("Common Shortcuts")).font(.headline).accessibilityAddTraits(.isHeader)
+                SettingsInfoButton(text: L("MOD means left Command (⌘) or left Option (⌥). Shortcuts work while a projection window is focused. Click a shortcut to customize it and reopen projection windows to apply changes.\n\nMouse: right-click to go back, middle-click for Home, button 4 for recent apps, button 5 for notifications. Control-drag pinches/rotates; Shift-drag tilts; Control-Shift-drag tilts horizontally. Double-click a black border to resize."))
                 Spacer()
                 Button(L("Restore All Defaults")) { store.reset(); recording = nil; error = nil }
                     .disabled(store.overrides.isEmpty)
             }
-            Text(L("MOD means left Command (⌘) or left Option (⌥). Shortcuts work while a projection window is focused."))
-                .foregroundStyle(.secondary)
             if !supportsMapping {
                 Label(L("Custom shortcuts require Paneo’s bundled projection engine. The current engine uses official defaults."), systemImage: "info.circle")
                     .foregroundStyle(.orange)
@@ -168,21 +167,12 @@ struct ProjectionShortcutsPage: View {
             if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("shortcut-error") }
             shortcutCard(ProjectionShortcut.ordered(ProjectionShortcut.commonIDs))
             DisclosureGroup(isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 14) {
-                    shortcutCard(ProjectionShortcut.ordered(ProjectionShortcut.moreIDs))
-                    Text(L("Custom shortcuts replace the action’s default keyboard shortcuts. Mouse shortcuts stay unchanged. Reopen projection windows to apply changes."))
-                        .font(.callout).foregroundStyle(.secondary)
-                    Text(L("Copy and paste require Android 7 or later and support from the active app. Home and recent apps may behave differently in app projection windows."))
-                        .font(.callout).foregroundStyle(.secondary)
-                    Text(L("Mouse: right-click to go back, middle-click for Home, button 4 for recent apps, button 5 for notifications. Control-drag pinches/rotates; Shift-drag tilts; Control-Shift-drag tilts horizontally. Double-click a black border to resize."))
-                        .font(.callout).foregroundStyle(.secondary)
-                }.padding(.top, 10)
+                shortcutCard(ProjectionShortcut.ordered(ProjectionShortcut.moreIDs))
+                    .padding(.top, 10)
             } label: {
                 Text(L("More Shortcuts") + " · \(ProjectionShortcut.moreIDs.count)").font(.headline)
             }
             .accessibilityIdentifier("more-projection-shortcuts")
-            Text(L("Click a shortcut to customize it. Reopen projection windows to apply changes."))
-                .font(.caption).foregroundStyle(.secondary)
         }
         .sheet(isPresented: Binding(get: { recording != nil }, set: { if !$0 { recording = nil } })) {
             VStack(alignment: .leading, spacing: 16) {

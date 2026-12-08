@@ -99,7 +99,7 @@ private func drawStatusPhone(originX: CGFloat, ink: NSColor, accent: NSColor, in
 }
 
 /// 그림은 11×15pt 벡터(높이 18pt). 시스템 메뉴 막대 자체가 좌우 여백을 주므로 내부 여백을 최소화한다.
-func statusImage(_ state: LinkState, battery: AndroidBattery? = nil) -> NSImage {
+func statusImage(_ state: LinkState, battery: AndroidBattery? = nil, lowBatteryThreshold: Int = AlertSettings.defaultLowBatteryThreshold) -> NSImage {
     let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
     let label = battery.map { "\($0.level)%" }
     let textSize = label.map { ($0 as NSString).size(withAttributes: [.font: font]) } ?? .zero
@@ -151,7 +151,7 @@ func statusImage(_ state: LinkState, battery: AndroidBattery? = nil) -> NSImage 
                 }
             }
             let textColor: NSColor
-            if battery.isLow {
+            if battery.isLow(threshold: lowBatteryThreshold) {
                 textColor = dark
                     ? NSColor(srgbRed: 1, green: 0.36, blue: 0.34, alpha: 1)
                     : NSColor(srgbRed: 0.82, green: 0.12, blue: 0.14, alpha: 1)
@@ -247,6 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let smsMonitor = PhoneSmsMonitor()
     private let smsHUD = SmsHUD()
     private var smsPreviewToggle = false
+    private let batteryHUD = BatteryHUD()
+    private var lowBatteryTracker = LowBatteryAlertTracker()
     private var usbMonitor: USBDeviceMonitor?
     private var attachedUSBSerials: Set<String> = []
     private var dismissedUSBUpgradeSerials: Set<String> = []
@@ -296,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         PaneoAppearance.applySaved()
+        GlobalSettingsMigration.migrateIfNeeded(store: store)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(statusClicked(_:))
@@ -331,8 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { NSWorkspace.shared.open(AppShortcuts.directory(for: id)) }
             }
         }
-        settingsModel.testNotification = { [weak self] id in self?.sendTestPhoneNotification(for: id) }
-        settingsModel.testSms = { [weak self] id in self?.previewSmsHUD(for: id) }
+        settingsModel.testNotification = { [weak self] in self?.sendTestPhoneNotification() }
+        settingsModel.testSms = { [weak self] in self?.previewSmsHUD() }
+        settingsModel.testLowBattery = { [weak self] in self?.previewLowBatteryHUD() }
         settingsModel.diagnostics = { [weak self] in self?.openLog() }
         settingsModel.refreshBattery = { [weak self] in self?.refreshBatteryIfNeeded(minAge: 5) }
         settingsModel.onMenuBarDisplayChanged = { [weak self] in
@@ -342,17 +346,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.refreshBatteryIfNeeded(minAge: 0)
             }
         }
-        notificationMonitor.onStatusChange = { [weak self] status in
-            self?.settingsModel.notificationRelayStatus = status
+        settingsModel.onAlertSettingsChanged = { [weak self] in
+            self?.handleAlertSettingsChanged()
+        }
+        settingsModel.loadNotificationAppIcons = { [weak self] id in
+            self?.loadNotificationAppIcons(for: id)
         }
         notificationMonitor.onDeliver = { [weak self] profileID, item in
             self?.deliverPhoneNotification(profileID: profileID, item: item)
         }
         notificationMonitor.onRemove = { [weak self] ids in
             self?.notificationDeliverer.remove(identifiers: ids)
-        }
-        callMonitor.onStatusChange = { [weak self] status in
-            self?.settingsModel.callMonitorStatus = status
         }
         callMonitor.onSnapshotChange = { [weak self] profileID, snapshot in
             self?.handlePhoneCallSnapshot(profileID: profileID, snapshot: snapshot)
@@ -361,9 +365,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         callHUD.onEnd = { [weak self] in self?.performPhoneCallAction(.end) }
         callHUD.onSilence = { [weak self] in self?.performPhoneCallAction(.silence) }
         callHUD.onMirror = { [weak self] in self?.openOrFocusPhoneScreen() }
-        smsMonitor.onStatusChange = { [weak self] status in
-            self?.settingsModel.smsMonitorStatus = status
-        }
         smsMonitor.onSmsReceived = { [weak self] profileID, message in
             self?.handleIncomingSms(profileID: profileID, message: message)
         }
@@ -435,6 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         callHUD.dismiss(animated: false)
         smsMonitor.stop()
         smsHUD.dismiss(animated: false)
+        batteryHUD.dismiss(animated: false)
         usbMonitor?.stop()
         capturePreviewHUD.dismiss(animated: false)
         endAppStartupFeedback()
@@ -454,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNotificationMonitor()
         syncCallMonitor()
         syncSmsMonitor()
+        evaluateLowBatteryReminder()
     }
 
     private func syncShortcuts() {
@@ -555,20 +558,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyShortcutIcons(_ icons: [String: Data], profileID: UUID) {
         // Use current membership and names, not the selection from before the ADB request.
         guard !icons.isEmpty, let phone = store.phone(profileID) else { return }
-        let updates = phone.apps.compactMap { app in icons[app.package].map { (app, $0) } }
-        guard !updates.isEmpty else { return }
+        let projectionByPackage = Dictionary(uniqueKeysWithValues: phone.apps.map { ($0.package, $0) })
+        let notificationPackages = Set(phone.notificationApps.map(\.package))
+        let relevant = icons.filter { projectionByPackage[$0.key] != nil || notificationPackages.contains($0.key) }
+        guard !relevant.isEmpty else { return }
         shortcutQueue.async {
-            for (app, data) in updates {
-                let key = ShortcutKey(profileID: profileID, package: app.package)
-                let target = AndroidAppIcons.cachedIcon(profileID: profileID, package: app.package)
+            for (package, data) in relevant {
+                let target = AndroidAppIcons.cachedIcon(profileID: profileID, package: package)
                 do {
                     if (try? Data(contentsOf: target)) != data {
                         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try data.write(to: target, options: .atomic)
                     }
-                    try Self.installShortcut(key, name: app.name)
-                    self.publishShortcutIcon(key)
-                } catch { log("Couldn’t update Mac app icon for \(app.package): \(error)") }
+                    if let app = projectionByPackage[package] {
+                        let key = ShortcutKey(profileID: profileID, package: app.package)
+                        try Self.installShortcut(key, name: app.name)
+                        self.publishShortcutIcon(key)
+                    } else {
+                        DispatchQueue.main.async {
+                            self.settingsModel.setAppIcon(data, profileID: profileID, package: package)
+                        }
+                    }
+                } catch { log("Couldn’t update Mac app icon for \(package): \(error)") }
+            }
+        }
+    }
+
+    private func loadNotificationAppIcons(for profileID: UUID) {
+        guard let phone = store.phone(profileID), !phone.notificationApps.isEmpty else { return }
+        let packages = phone.notificationApps.map(\.package)
+        let isConnected = settingsModel.connectedID == profileID
+        shortcutQueue.async {
+            var missing: [String] = []
+            for package in packages {
+                let cached = AndroidAppIcons.cachedIcon(profileID: profileID, package: package)
+                if let data = try? Data(contentsOf: cached), !data.isEmpty {
+                    DispatchQueue.main.async {
+                        self.settingsModel.setAppIcon(data, profileID: profileID, package: package)
+                    }
+                } else if isConnected {
+                    missing.append(package)
+                }
+            }
+            if !missing.isEmpty {
+                DispatchQueue.main.async {
+                    guard self.settingsModel.connectedID == profileID else { return }
+                    self.pendingIconPackages.formUnion(missing)
+                    self.readShortcutIconsIfNeeded()
+                }
             }
         }
     }
@@ -581,7 +618,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItem() {
         let state = panelModel.link
         let title = panelModel.status
-        item.button?.image = statusImage(state, battery: menuBarBattery)
+        let threshold = AlertSettings.load().lowBatteryThreshold
+        item.button?.image = statusImage(state, battery: menuBarBattery, lowBatteryThreshold: threshold)
         if settingsModel.connectedID != nil, let battery = panelModel.battery {
             item.button?.toolTip = "\(appName) — \(title) · \(battery.statusDescription)"
         } else {
@@ -594,6 +632,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelModel.battery = battery
         settingsModel.liveBattery = battery
         if changed { updateStatusItem() }
+        evaluateLowBatteryReminder()
+    }
+
+    private func handleAlertSettingsChanged() {
+        updateStatusItem()
+        syncNotificationMonitor()
+        syncCallMonitor()
+        syncSmsMonitor()
+        evaluateLowBatteryReminder()
+    }
+
+    private func evaluateLowBatteryReminder() {
+        let alerts = AlertSettings.load()
+        let connectedID = store.paused ? nil : settingsModel.connectedID
+        let action = lowBatteryTracker.evaluate(
+            profileID: connectedID,
+            battery: panelModel.battery,
+            enabled: alerts.lowBatteryEnabled,
+            threshold: alerts.lowBatteryThreshold
+        )
+        switch action {
+        case .none:
+            break
+        case .dismiss:
+            batteryHUD.dismiss(animated: true)
+        case .show(let level):
+            let phoneName = store.phone(connectedID)?.name ?? ""
+            batteryHUD.show(
+                level: level,
+                phoneName: phoneName,
+                avoidingTopFrame: smsHUD.visibleFrame ?? callHUD.visibleFrame
+            )
+        }
+    }
+
+    private func previewLowBatteryHUD() {
+        let alerts = AlertSettings.load()
+        let phoneName = store.phone(settingsModel.connectedID ?? store.activeID)?.name
+            ?? store.phones.first?.name ?? L("Phone")
+        batteryHUD.show(
+            level: alerts.lowBatteryThreshold,
+            phoneName: phoneName,
+            avoidingTopFrame: smsHUD.visibleFrame ?? callHUD.visibleFrame
+        )
     }
 
     private func show(_ state: LinkState, _ title: String) {
@@ -647,13 +729,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNotificationMonitor()
         syncCallMonitor()
         syncSmsMonitor()
+        evaluateLowBatteryReminder()
     }
 
     private func syncNotificationMonitor() {
+        let alerts = AlertSettings.load()
         guard !store.paused,
+              alerts.notificationsEnabled,
               let id = settingsModel.connectedID,
-              let profile = store.phone(id),
-              profile.notifications.enabled,
+              store.phone(id) != nil,
               let serial = panelModel.phone?.serial,
               let adb = reviver.adb else {
             notificationMonitor.stop()
@@ -669,10 +753,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncCallMonitor() {
+        let alerts = AlertSettings.load()
         guard !store.paused,
+              alerts.callsEnabled,
               let id = settingsModel.connectedID,
               let profile = store.phone(id),
-              profile.calls.enabled,
               let serial = panelModel.phone?.serial,
               let adb = reviver.adb else {
             callMonitor.stop()
@@ -689,15 +774,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             helperURL: Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")
         ))
         if let activeCall = panelModel.activeCall {
-            callHUD.update(snapshot: activeCall, phoneName: profile.name, showActiveBar: profile.calls.showActiveCallBar)
+            callHUD.update(snapshot: activeCall, phoneName: profile.name, showActiveBar: alerts.showActiveCallBar)
         }
     }
 
     private func syncSmsMonitor() {
+        let alerts = AlertSettings.load()
         guard !store.paused,
+              alerts.smsEnabled,
               let id = settingsModel.connectedID,
-              let profile = store.phone(id),
-              profile.sms.enabled,
+              store.phone(id) != nil,
               let serial = panelModel.phone?.serial,
               let adb = reviver.adb else {
             smsMonitor.stop()
@@ -715,28 +801,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleIncomingSms(profileID: UUID, message: AndroidSmsMessage) {
+        let alerts = AlertSettings.load()
         guard settingsModel.connectedID == profileID,
               let profile = store.phone(profileID),
-              profile.sms.enabled else { return }
+              alerts.smsEnabled else { return }
         let capture = AndroidSmsCodeExtractor.extract(from: message)
-        if profile.sms.autoCopy {
+        if alerts.smsAutoCopy {
             SmsClipboard.copy(capture.copiedText)
         }
         if let code = capture.code {
-            log("Phone SMS: extracted code (\(code.count) chars) from \(capture.displaySender ?? "unknown"), autoCopy=\(profile.sms.autoCopy)")
+            log("Phone SMS: extracted code (\(code.count) chars) from \(capture.displaySender ?? "unknown"), autoCopy=\(alerts.smsAutoCopy)")
         } else {
-            log("Phone SMS: code extraction failed for \(capture.displaySender ?? "unknown"); copied full SMS=\(profile.sms.autoCopy)")
+            log("Phone SMS: code extraction failed for \(capture.displaySender ?? "unknown"); copied full SMS=\(alerts.smsAutoCopy)")
         }
         smsHUD.show(
             capture,
             phoneName: profile.name,
-            autoCopied: profile.sms.autoCopy,
-            avoidingTopFrame: callHUD.visibleFrame
+            autoCopied: alerts.smsAutoCopy,
+            avoidingTopFrame: callHUD.visibleFrame ?? batteryHUD.visibleFrame
         )
     }
 
-    private func previewSmsHUD(for profileID: UUID) {
-        guard let profile = store.phone(profileID) else { return }
+    private func previewSmsHUD() {
+        let alerts = AlertSettings.load()
+        let phoneName = store.phone(settingsModel.connectedID ?? store.activeID)?.name
+            ?? store.phones.first?.name ?? L("Phone")
         smsPreviewToggle.toggle()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let sampleBody: String
@@ -753,27 +842,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source: .inbox
         )
         let capture = AndroidSmsCodeExtractor.extract(from: message)
-        if profile.sms.autoCopy {
+        if alerts.smsAutoCopy {
             SmsClipboard.copy(capture.copiedText)
         }
         smsHUD.show(
             capture,
-            phoneName: profile.name,
-            autoCopied: profile.sms.autoCopy,
-            avoidingTopFrame: callHUD.visibleFrame
+            phoneName: phoneName,
+            autoCopied: alerts.smsAutoCopy,
+            avoidingTopFrame: callHUD.visibleFrame ?? batteryHUD.visibleFrame
         )
     }
 
     private func handlePhoneCallSnapshot(profileID: UUID, snapshot: AndroidCallSnapshot?) {
+        let alerts = AlertSettings.load()
         guard settingsModel.connectedID == profileID,
               let profile = store.phone(profileID),
-              profile.calls.enabled else {
+              alerts.callsEnabled else {
             panelModel.activeCall = nil
             callHUD.dismiss(animated: true)
             return
         }
         panelModel.activeCall = snapshot
-        callHUD.update(snapshot: snapshot, phoneName: profile.name, showActiveBar: profile.calls.showActiveCallBar)
+        callHUD.update(snapshot: snapshot, phoneName: profile.name, showActiveBar: alerts.showActiveCallBar)
     }
 
     private func performPhoneCallAction(_ action: PhoneCallControlAction) {
@@ -792,29 +882,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func deliverPhoneNotification(profileID: UUID, item: AndroidNotificationTracker.DeliveredNotification) {
+        let alerts = AlertSettings.load()
         guard settingsModel.connectedID == profileID,
               let phone = store.phone(profileID),
-              phone.notifications.enabled else { return }
+              alerts.notificationsEnabled else { return }
         // Incoming/active call banners (including OEM incallui alerts without category=call)
         // are handled by CallHUD when phone call controls are enabled.
-        if phone.calls.enabled && AndroidCallNotificationInfo.shouldSuppressForwardedNotification(
+        if alerts.callsEnabled && AndroidCallNotificationInfo.shouldSuppressForwardedNotification(
             package: item.package,
             category: item.category,
             callActive: panelModel.activeCall?.isActiveSession == true
         ) {
             return
         }
-        if phone.sms.enabled && AndroidSmsNotificationExtractor.isSmsPackage(item.package) {
+        if alerts.smsEnabled && AndroidSmsNotificationExtractor.isSmsPackage(item.package) {
             smsMonitor.nudgeForPossibleSms()
         }
-        if phone.notifications.muteWhileMirroring {
+
+        let displayApp = resolvedAppName(for: item.package, phone: phone)
+        store.recordNotificationApp(profileID: profileID, package: item.package, name: displayApp)
+        if settingsModel.appIcons[profileID]?[item.package] == nil {
+            pendingIconPackages.insert(item.package)
+            readShortcutIconsIfNeeded()
+        }
+
+        guard store.isNotificationAppEnabled(profileID: profileID, package: item.package) else {
+            return
+        }
+
+        if alerts.muteNotificationsWhileMirroring {
             let targets = mirror.activeTargets
             if targets.contains(.screen) || targets.contains(.app(item.package)) {
                 return
             }
         }
 
-        let displayApp = resolvedAppName(for: item.package, phone: phone)
         let title: String
         let subtitle: String?
         if let rawTitle = item.title, !rawTitle.isEmpty, rawTitle.caseInsensitiveCompare(displayApp) != .orderedSame {
@@ -837,9 +939,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func sendTestPhoneNotification(for profileID: UUID) {
-        guard let phone = store.phone(profileID) else { return }
-        let launchURL = "paneo://mirror?profile=\(profileID.uuidString.lowercased())"
+    private func sendTestPhoneNotification() {
+        let targetID = settingsModel.connectedID ?? store.activeID ?? store.phones.first?.id
+        guard let targetID, let phone = store.phone(targetID) else { return }
+        let launchURL = "paneo://mirror?profile=\(targetID.uuidString.lowercased())"
         notificationDeliverer.post(
             id: "paneo-phone-test-\(UUID().uuidString.lowercased())",
             title: phone.name,
@@ -1738,7 +1841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             phoneMetrics?.defaultFlexWindow(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
         }
         let result = mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial,
-                                  title: title + " · " + appName, preferences: current.mirror, video: .load(),
+                                  title: title + " · " + appName, preferences: MirrorPreferences.loadGlobal(), video: .load(),
                                   profileID: current.id, appLaunchSupport: appSupport, appResolution: resolution,
                                   appDisplayMode: displayMode, phoneMetrics: phoneMetrics,
                                   defaultFlexWindow: defaultFlexWindow, backingScale: backingScale,

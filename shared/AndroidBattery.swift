@@ -14,7 +14,11 @@ struct AndroidBattery: Equatable {
     let isPlugged: Bool
 
     var isCharging: Bool { state == .charging }
-    var isLow: Bool { level <= 20 && !isCharging && !isPlugged }
+    var isLow: Bool { isLow(threshold: 20) }
+
+    func isLow(threshold: Int) -> Bool {
+        level <= threshold && !isCharging && !isPlugged
+    }
 
     /// SF Symbol name compatible with macOS 13 and later.
     var symbolName: String {

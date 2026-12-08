@@ -997,3 +997,36 @@
 "Code not recognized" = "未识别到验证码";
 "[Paneo] Your verification code is 482910. Valid for 5 minutes." = "【Paneo】您的验证码为 482910，5 分钟内有效，请勿泄露给他人。";
 "[Paneo] Your package has arrived at the front desk. Please pick it up at your convenience." = "【Paneo】您的包裹已送达前台，请方便时前往领取。";
+
+/* Settings reorganization, notification app management & low battery reminder */
+"More information" = "查看说明";
+"App Projection" = "应用投屏";
+"Notification Management" = "通知管理";
+"Alerts & Continuity" = "联动与提醒";
+"Recording & Screenshots" = "录制与截屏";
+"Sound and Behavior" = "声音与行为";
+"Picture Parameters" = "画面参数";
+"Options apply to the next mirroring session. Preventing auto-lock requires scrcpy 4.0 or later and applies to screen and app mirroring." = "所有镜像选项将在下次会话生效。「阻止手机自动锁屏」需要 scrcpy 4.0 或更新版本，适用于屏幕镜像与投屏应用。";
+"Applies to all new projection sessions. 720p and 1080p limit the video’s long edge to 1280 and 1920 pixels, respectively." = "全局适用于所有新建投屏与镜像会话。720p 与 1080p 分别将画面长边限制为 1280 和 1920 像素。";
+"Forwards Android notifications over USB or Wi-Fi ADB without installing an app on your phone or opening screen mirroring. Clicking a notification opens the app in Paneo.\n\nSensitive lock-screen notifications may be hidden by Android privacy settings, and wireless ADB may pause while the phone sleeps." = "通过 USB 或无线 ADB 转发 Android 通知，无需在手机安装应用或开启投屏。点击通知将在 Paneo 中打开对应应用。\n\n敏感锁屏通知可能受 Android 隐私设置隐藏，手机休眠时无线 ADB 连接也可能暂停。";
+"Manage App Notifications" = "管理应用通知 →";
+"Reads incoming SMS locally over ADB without cloud services or installing a phone app. Extracted verification codes appear in a floating capsule and are copied to the clipboard; if no code is detected, the full SMS text is copied instead.\n\nOn Android 9 or devices where direct SMS reading is restricted, Paneo automatically falls back to SMS notifications." = "通过 ADB 在本地读取新短信，无需云服务或手机端应用。识别到验证码后以悬浮胶囊显示并自动复制；未识别到验证码时自动复制短信原文。\n\n在 Android 9 或受限机型上会自动回退为通过短信通知提取。";
+"Start, pause, or stop recording directly from any projection window title bar." = "可直接在任意投屏窗口的标题栏上随时开始、暂停或停止录屏。";
+"Shortcuts are stored separately for each phone. Double-click a name to rename, or drag to reorder.\n\n" = "每部手机的投屏快捷方式单独保存。双击应用名称可重命名，拖动左侧手柄可重新排序。\n\n";
+"MOD means left Command (⌘) or left Option (⌥). Shortcuts work while a projection window is focused. Click a shortcut to customize it and reopen projection windows to apply changes.\n\nMouse: right-click to go back, middle-click for Home, button 4 for recent apps, button 5 for notifications. Control-drag pinches/rotates; Shift-drag tilts; Control-Shift-drag tilts horizontally. Double-click a black border to resize." = "MOD 表示左 Command（⌘）或左 Option（⌥），仅在投屏窗口获焦时生效。点击快捷键可自定义，重新打开投屏窗口后生效。\n\n鼠标：右键返回，中键回桌面，侧键 4 多任务，侧键 5 展开通知栏；Control 拖动缩放旋转，Shift 拖动纵向倾斜，Control+Shift 拖动横向倾斜，双击黑边适应窗口。";
+"Global phone notifications are off." = "全局「手机通知」当前已关闭。";
+"Turn On" = "前往开启";
+"Allowed Notifications" = "允许推送";
+"Muted Notifications" = "已禁用推送";
+"Apps that have sent notifications from this phone appear here automatically. Turn off an app to mute its notifications on this Mac; muted apps move to the section below." = "此手机历史上推送过通知的应用会自动出现在此处。关闭开关可屏蔽该应用推送，已禁用的应用会自动排在下方列表。";
+"Apps appear here automatically after sending a notification from this phone." = "此手机推送过通知的应用会自动显示在这里。";
+"All apps are muted." = "所有应用均已禁用推送。";
+"Low Battery Reminder" = "低电量提醒";
+"Shows a floating capsule when the connected phone is unplugged and its battery drops to or below the threshold. Reminds once per discharge cycle and resets when plugged in or charged above the threshold." = "当已连接手机未插电且电量降至设定阈值及以下时，弹出悬浮胶囊提醒。同一放电周期仅提醒一次，接通电源或电量回升高于阈值后自动重置。";
+"Show floating capsule when battery is low" = "低电量时显示悬浮胶囊提醒";
+"Low battery threshold" = "提醒电量阈值";
+"Preview Low Battery Capsule" = "预览悬浮胶囊";
+"Low Battery" = "电量偏低";
+"Critically Low" = "电量严重不足";
+"{0} · Plug in to charge" = "{0} · 请及时充电";
+"Plug in to charge" = "请及时充电";

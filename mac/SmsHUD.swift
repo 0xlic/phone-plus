@@ -284,6 +284,11 @@ final class SmsHUD {
     private var dismissTimer: Timer?
     private var feedbackToken = 0
 
+    var visibleFrame: NSRect? {
+        guard let panel, panel.isVisible, panel.alphaValue > 0.05 else { return nil }
+        return panel.frame
+    }
+
     init() {
         model.onCopyCode = { [weak self] in self?.copyCode() }
         model.onCopyFullText = { [weak self] in self?.copyFullText() }

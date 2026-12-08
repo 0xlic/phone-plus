@@ -29,6 +29,36 @@ func settingsCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some 
         .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 }
 
+struct SettingsInfoButton: View {
+    let text: String
+    @State private var showing = false
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            showing.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(showing || hovered ? Color.accentColor : Color.secondary)
+                .frame(width: 20, height: 20)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(L("More information"))
+        .accessibilityLabel(L("More information"))
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 280, alignment: .leading)
+                .padding(12)
+        }
+    }
+}
+
 final class SettingsModel: ObservableObject {
     let store: PhoneStore
     @Published var connectedID: UUID? {
@@ -40,9 +70,6 @@ final class SettingsModel: ObservableObject {
     @Published var liveBattery: AndroidBattery?
     @Published var working = false
     @Published var projectionTargets: [ScreenMirror.Target] = []
-    @Published var notificationRelayStatus: PhoneNotificationRelayStatus = .off
-    @Published var callMonitorStatus: PhoneCallMonitorStatus = .off
-    @Published var smsMonitorStatus: PhoneSmsMonitorStatus = .off
     @Published var connectingID: UUID?
     @Published var readingCatalog = false
     @Published var failedID: UUID?
@@ -73,11 +100,14 @@ final class SettingsModel: ObservableObject {
     var performProjectionAction: (DeviceProjectionAction, UUID) -> Void = { _, _ in }
     var launch: (UUID, String) -> Void = { _, _ in }
     var revealShortcuts: (UUID) -> Void = { _ in }
-    var testNotification: (UUID) -> Void = { _ in }
-    var testSms: (UUID) -> Void = { _ in }
+    var testNotification: () -> Void = {}
+    var testSms: () -> Void = {}
+    var testLowBattery: () -> Void = {}
     var diagnostics: () -> Void = {}
     var refreshBattery: () -> Void = {}
     var onMenuBarDisplayChanged: () -> Void = {}
+    var onAlertSettingsChanged: () -> Void = {}
+    var loadNotificationAppIcons: (UUID) -> Void = { _ in }
 
     init(store: PhoneStore) { self.store = store }
 }
@@ -182,18 +212,19 @@ struct AppearanceChoices: View {
     }
 }
 
-private enum PhoneSettingsPage: String, Hashable {
-    case devices, mirror, apps, notifications, general, shortcuts, video, logs, about
+private enum PhoneSettingsPage: String, Hashable, CaseIterable {
+    case devices, apps, notificationApps, general, mirror, alerts, capture, shortcuts, logs, about
 
     var title: String {
         switch self {
         case .devices: return L("Devices")
-        case .mirror: return L("Screen mirroring")
-        case .apps: return L("Projection Apps")
-        case .notifications: return L("Notifications")
+        case .apps: return L("App Projection")
+        case .notificationApps: return L("Notification Management")
         case .general: return L("General")
+        case .mirror: return L("Screen mirroring")
+        case .alerts: return L("Alerts & Continuity")
+        case .capture: return L("Recording & Screenshots")
         case .shortcuts: return L("Keyboard Shortcuts")
-        case .video: return L("Video and Recording")
         case .logs: return PhoneLog.menuTitle
         case .about: return L("About")
         }
@@ -202,14 +233,30 @@ private enum PhoneSettingsPage: String, Hashable {
     var symbol: String {
         switch self {
         case .devices: return "iphone"
-        case .mirror: return "rectangle.on.rectangle"
         case .apps: return "square.stack.3d.up.fill"
-        case .notifications: return "bell.badge"
+        case .notificationApps: return "bell.badge"
         case .general: return "slider.horizontal.3"
+        case .mirror: return "rectangle.on.rectangle"
+        case .alerts: return "bell.and.waves.left.and.right"
+        case .capture: return "film"
         case .shortcuts: return "command"
-        case .video: return "film"
         case .logs: return "text.alignleft"
         case .about: return "info.circle"
+        }
+    }
+
+    var artworkName: String? {
+        switch self {
+        case .apps: return "sidebar-apps"
+        case .notificationApps: return "sidebar-notifications"
+        case .general: return "sidebar-general"
+        case .mirror: return "sidebar-mirror"
+        case .alerts: return "sidebar-alerts"
+        case .capture: return "sidebar-video"
+        case .shortcuts: return "sidebar-shortcuts"
+        case .logs: return "sidebar-logs"
+        case .about: return "sidebar-about"
+        case .devices: return nil
         }
     }
 }
@@ -343,14 +390,15 @@ private struct PhoneSettingsSidebar: View {
 
             List(selection: listSelection) {
                 Section(L("This Device")) {
-                    row(.mirror)
                     row(.apps)
-                    row(.notifications)
+                    row(.notificationApps)
                 }
                 Section(L("Application")) {
                     row(.general)
+                    row(.mirror)
+                    row(.alerts)
+                    row(.capture)
                     row(.shortcuts)
-                    row(.video)
                     row(.logs)
                     row(.about)
                 }
@@ -366,7 +414,8 @@ private struct PhoneSettingsSidebar: View {
             Text(page.title)
         } icon: {
             Group {
-                if let artwork = Bundle.main.image(forResource: "sidebar-\(page.rawValue)") {
+                if let artworkName = page.artworkName,
+                   let artwork = Bundle.main.image(forResource: artworkName) {
                     Image(nsImage: artwork).renderingMode(.original).resizable()
                         .interpolation(.high).scaledToFit()
                 } else {
@@ -426,6 +475,10 @@ private struct PhoneSettingsView: View {
     @ObservedObject var store: PhoneStore
     @ObservedObject var navigation: PhoneSettingsNavigation
     @AppStorage(PaneoAppearance.defaultsKey) private var appearance = PaneoAppearance.system
+    @AppStorage(MirrorPreferences.audioKey) private var mirrorAudio = true
+    @AppStorage(MirrorPreferences.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
+    @AppStorage(MirrorPreferences.turnScreenOffKey) private var mirrorTurnScreenOff = false
+    @AppStorage(MirrorPreferences.preventAutoLockKey) private var mirrorPreventAutoLock = false
     @AppStorage(VideoSettings.qualityKey) private var videoQuality = MirrorQuality.normal
     @AppStorage(VideoSettings.frameRateKey) private var videoFrameRate = VideoFrameRate.device
     @AppStorage(VideoSettings.resolutionKey) private var videoResolution = VideoResolution.original
@@ -436,12 +489,21 @@ private struct PhoneSettingsView: View {
     @AppStorage(VideoSettings.revealRecordingKey) private var revealRecording = false
     @AppStorage(VideoSettings.screenshotsFolderKey) private var screenshotsFolderPath = ""
     @AppStorage(VideoSettings.copyScreenshotToClipboardKey) private var copyScreenshotToClipboard = true
+    @AppStorage(AlertSettings.notificationsEnabledKey) private var notificationsEnabled = false
+    @AppStorage(AlertSettings.notificationsMuteWhileMirroringKey) private var muteNotificationsWhileMirroring = true
+    @AppStorage(AlertSettings.callsEnabledKey) private var callsEnabled = true
+    @AppStorage(AlertSettings.callsShowActiveBarKey) private var showActiveCallBar = true
+    @AppStorage(AlertSettings.smsEnabledKey) private var smsEnabled = true
+    @AppStorage(AlertSettings.smsAutoCopyKey) private var smsAutoCopy = true
+    @AppStorage(AlertSettings.lowBatteryEnabledKey) private var lowBatteryEnabled = true
+    @AppStorage(AlertSettings.lowBatteryThresholdKey) private var lowBatteryThreshold = AlertSettings.defaultLowBatteryThreshold
     @State private var sheet: PhoneSettingsSheet?
     @State private var removal: PhoneProfile?
     @AppStorage("mirrorOnStartup") private var mirrorOnStartup = false
     @AppStorage(MenuBarPreferences.showBatteryKey) private var showMenuBarBattery = false
     @State private var launchAtLogin = AppInstall.loginItemEnabled
     @State private var query = ""
+    @State private var notificationAppQuery = ""
     @State private var probe = MenuLatencyProbe()
     @State private var measurement: (target: LatencyTarget, ms: Int)?
 
@@ -481,10 +543,12 @@ private struct PhoneSettingsView: View {
             takeRequestedSelection()
             measureLatency(for: latencyTarget)
             if page == .devices { model.refreshBattery() }
+            if page == .notificationApps, let id = selection?.id { model.loadNotificationAppIcons(id) }
         }
         .onDisappear { probe.cancel(); measurement = nil }
         .onChange(of: page) { next in
             if next == .devices { model.refreshBattery() }
+            if next == .notificationApps, let id = selection?.id { model.loadNotificationAppIcons(id) }
         }
         .onChange(of: latencyTarget, perform: measureLatency)
         .onChange(of: store.phones.map(\.id)) { _ in takeRequestedSelection() }
@@ -492,6 +556,14 @@ private struct PhoneSettingsView: View {
         .onChange(of: model.devicesRequest) { _ in navigation.show(.devices, phoneID: selection?.id) }
         .onChange(of: appearance) { _ in PaneoAppearance.applySaved() }
         .onChange(of: showMenuBarBattery) { _ in model.onMenuBarDisplayChanged() }
+        .onChange(of: notificationsEnabled) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: muteNotificationsWhileMirroring) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: callsEnabled) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: showActiveCallBar) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: smsEnabled) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: smsAutoCopy) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: lowBatteryEnabled) { _ in model.onAlertSettingsChanged() }
+        .onChange(of: lowBatteryThreshold) { _ in model.onAlertSettingsChanged() }
         .sheet(item: $sheet, content: sheetContent)
         .alert(L("Remove this phone?"), isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -509,15 +581,15 @@ private struct PhoneSettingsView: View {
     @ViewBuilder private var pageContent: some View {
         switch page {
         case .devices: devicesPage
-        case .mirror:
-            if let phone = selection { mirrorSection(phone) } else { noDeviceSettings }
         case .apps:
             if let phone = selection { appsSection(phone) } else { noDeviceSettings }
-        case .notifications:
-            if let phone = selection { notificationsSection(phone) } else { noDeviceSettings }
+        case .notificationApps:
+            if let phone = selection { notificationAppsSection(phone) } else { noDeviceSettings }
         case .general: generalPage
+        case .mirror: mirrorPage
+        case .alerts: alertsPage
+        case .capture: capturePage
         case .shortcuts: ProjectionShortcutsPage()
-        case .video: videoPage
         case .logs: logsPage
         case .about: aboutPage
         }
@@ -755,7 +827,11 @@ private struct PhoneSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle(L("Appearance"))
             settingsCard { AppearanceChoices(selection: $appearance).padding(14) }
-            sectionTitle(L("Startup")).padding(.top, 12)
+            sectionHeader(
+                L("Startup"),
+                info: L("On the next Paneo launch, connect to the last used device and open its screen mirror unless auto-reconnect is paused.")
+            )
+            .padding(.top, 12)
             settingsCard {
                 VStack(spacing: 0) {
                     HStack {
@@ -772,42 +848,53 @@ private struct PhoneSettingsView: View {
                     }
                     .padding(.vertical, 9)
                     Divider()
-                    HStack {
-                        Text(L("Automatically open screen mirroring on startup"))
-                        Spacer()
-                        Toggle(L("Automatically open screen mirroring on startup"), isOn: $mirrorOnStartup)
-                            .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    }
-                    .padding(.vertical, 9)
+                    settingsToggle(L("Automatically open screen mirroring on startup"), isOn: $mirrorOnStartup)
                 }
                 .padding(.horizontal, 14)
             }
             .onAppear { launchAtLogin = AppInstall.loginItemEnabled }
-            Text(L("On the next Paneo launch, connect to the last used device and open its screen mirror unless auto-reconnect is paused."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
 
-            sectionTitle(L("Menu Bar")).padding(.top, 12)
+            sectionHeader(
+                L("Menu Bar"),
+                info: L("Display the connected phone’s battery percentage to the right of the Paneo icon in the menu bar.")
+            )
+            .padding(.top, 12)
             settingsCard {
                 VStack(spacing: 0) {
                     settingsToggle(L("Show phone battery next to menu bar icon"), isOn: $showMenuBarBattery)
                 }
                 .padding(.horizontal, 14)
             }
-            Text(L("Display the connected phone’s battery percentage to the right of the Paneo icon in the menu bar."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
     }
 
-    private var videoPage: some View {
-        let folder = VideoSettings.recordingsFolder(for: recordingsFolderPath)
-        let screenshotsFolder = VideoSettings.screenshotsFolder(for: screenshotsFolderPath)
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("Video Defaults"))
+    private var mirrorPage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(
+                L("Sound and Behavior"),
+                info: L("Options apply to the next mirroring session. Preventing auto-lock requires scrcpy 4.0 or later and applies to screen and app mirroring.")
+            )
             settingsCard {
                 VStack(spacing: 0) {
-                    videoPicker(L("Default quality"), selection: $videoQuality) {
+                    settingsToggle(L("Forward audio"), isOn: $mirrorAudio)
+                    Divider()
+                    settingsToggle(L("Window always on top"), isOn: $mirrorAlwaysOnTop)
+                    Divider()
+                    settingsToggle(L("Turn phone screen off"), isOn: $mirrorTurnScreenOff)
+                    Divider()
+                    settingsToggle(L("Prevent phone auto-lock while mirroring"), isOn: $mirrorPreventAutoLock)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            sectionHeader(
+                L("Picture Parameters"),
+                info: L("Applies to all new projection sessions. 720p and 1080p limit the video’s long edge to 1280 and 1920 pixels, respectively.")
+            )
+            .padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
+                    videoPicker(L("Quality"), selection: $videoQuality) {
                         ForEach(MirrorQuality.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(useCustomBitRate)
@@ -830,14 +917,131 @@ private struct PhoneSettingsView: View {
                 }
                 .padding(.horizontal, 14)
             }
-            Text(L("720p and 1080p limit the video’s long edge to 1280 and 1920 pixels, respectively."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text(L("These defaults apply to new projection sessions. You can override them in each device’s Screen Mirroring settings."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        }
+    }
 
-            sectionTitle(L("Recording")).padding(.top, 12)
+    private var alertsPage: some View {
+        let thresholdBinding = Binding<Int>(
+            get: { AlertSettings.clampedThreshold(lowBatteryThreshold) },
+            set: { lowBatteryThreshold = AlertSettings.clampedThreshold($0) }
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionHeader(
+                    L("Phone Notifications"),
+                    info: L("Forwards Android notifications over USB or Wi-Fi ADB without installing an app on your phone or opening screen mirroring. Clicking a notification opens the app in Paneo.\n\nSensitive lock-screen notifications may be hidden by Android privacy settings, and wireless ADB may pause while the phone sleeps.")
+                )
+                Spacer()
+                if let phone = selection {
+                    Button(L("Manage App Notifications")) {
+                        navigation.show(.notificationApps, phoneID: phone.id)
+                    }
+                    .buttonStyle(.link)
+                    .controlSize(.small)
+                }
+            }
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Receive phone notifications on this Mac"), isOn: $notificationsEnabled)
+                    Divider()
+                    settingsToggle(L("Mute notifications while mirroring"), isOn: $muteNotificationsWhileMirroring)
+                        .disabled(!notificationsEnabled)
+                    Divider()
+                    HStack(spacing: 8) {
+                        Spacer()
+                        Button(L("Send Test Notification"), action: model.testNotification)
+                            .disabled(!notificationsEnabled || (model.connectedID == nil && selection == nil))
+                        Button(L("Diagnostics"), action: model.diagnostics)
+                    }
+                    .controlSize(.small)
+                    .padding(.vertical, 8)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            sectionHeader(
+                L("Phone Calls"),
+                info: L("Detects incoming, outgoing, and active calls over ADB without installing an app on your phone. Voice audio stays on the phone or your Bluetooth headset.")
+            )
+            .padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Answer or decline phone calls on this Mac"), isOn: $callsEnabled)
+                    Divider()
+                    settingsToggle(L("Show floating bar while calling or in a call"), isOn: $showActiveCallBar)
+                        .disabled(!callsEnabled)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            sectionHeader(
+                L("SMS Verification Codes"),
+                info: L("Reads incoming SMS locally over ADB without cloud services or installing a phone app. Extracted verification codes appear in a floating capsule and are copied to the clipboard; if no code is detected, the full SMS text is copied instead.\n\nOn Android 9 or devices where direct SMS reading is restricted, Paneo automatically falls back to SMS notifications.")
+            )
+            .padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Extract SMS verification codes on this Mac"), isOn: $smsEnabled)
+                    Divider()
+                    settingsToggle(L("Copy code or SMS text to clipboard automatically"), isOn: $smsAutoCopy)
+                        .disabled(!smsEnabled)
+                    Divider()
+                    HStack {
+                        Spacer()
+                        Button(L("Preview SMS Capsule"), action: model.testSms)
+                            .disabled(!smsEnabled)
+                    }
+                    .controlSize(.small)
+                    .padding(.vertical, 8)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            sectionHeader(
+                L("Low Battery Reminder"),
+                info: L("Shows a floating capsule when the connected phone is unplugged and its battery drops to or below the threshold. Reminds once per discharge cycle and resets when plugged in or charged above the threshold.")
+            )
+            .padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Show floating capsule when battery is low"), isOn: $lowBatteryEnabled)
+                    Divider()
+                    HStack {
+                        Text(L("Low battery threshold"))
+                        Spacer()
+                        Stepper(value: thresholdBinding,
+                                in: AlertSettings.lowBatteryThresholdRange,
+                                step: AlertSettings.lowBatteryThresholdStep) {
+                            Text(L("{0}%", thresholdBinding.wrappedValue))
+                                .font(.body.monospacedDigit().weight(.medium))
+                                .frame(minWidth: 38, alignment: .trailing)
+                        }
+                        .fixedSize()
+                    }
+                    .padding(.vertical, 7)
+                    .disabled(!lowBatteryEnabled)
+                    Divider()
+                    HStack {
+                        Spacer()
+                        Button(L("Preview Low Battery Capsule"), action: model.testLowBattery)
+                            .disabled(!lowBatteryEnabled)
+                    }
+                    .controlSize(.small)
+                    .padding(.vertical, 8)
+                }
+                .padding(.horizontal, 14)
+            }
+        }
+    }
+
+    private var capturePage: some View {
+        let folder = VideoSettings.recordingsFolder(for: recordingsFolderPath)
+        let screenshotsFolder = VideoSettings.screenshotsFolder(for: screenshotsFolderPath)
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(
+                L("Recording"),
+                info: L("Start, pause, or stop recording directly from any projection window title bar.")
+            )
             settingsCard {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -866,9 +1070,6 @@ private struct PhoneSettingsView: View {
                     settingsToggle(L("Show recording in Finder when finished"), isOn: $revealRecording)
                 }
                 .padding(.horizontal, 14)
-            }
-            if let phone = selection {
-                Button(L("Screen Recording Settings…")) { navigation.show(.mirror, phoneID: phone.id) }
             }
 
             sectionTitle(L("Screenshots")).padding(.top, 12)
@@ -1040,60 +1241,6 @@ private struct PhoneSettingsView: View {
         }
     }
 
-    private func mirrorSection(_ phone: PhoneProfile) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("Picture and Audio"))
-            settingsCard {
-                VStack(spacing: 0) {
-                    videoPicker(L("Quality"), selection: mirrorBinding(phone, \.quality)) {
-                        Text(L("Use global default")).tag(nil as MirrorQuality?)
-                        ForEach(MirrorQuality.allCases, id: \.self) {
-                            Text($0.title).tag($0 as MirrorQuality?)
-                        }
-                    }
-                    Divider()
-                    videoPicker(L("Frame rate limit"), selection: mirrorBinding(phone, \.frameRate)) {
-                        Text(L("Use global default")).tag(nil as VideoFrameRate?)
-                        ForEach(VideoFrameRate.allCases, id: \.self) { Text($0.title).tag($0 as VideoFrameRate?) }
-                    }
-                    Divider()
-                    videoPicker(L("Maximum resolution"), selection: mirrorBinding(phone, \.resolution)) {
-                        Text(L("Use global default")).tag(nil as VideoResolution?)
-                        ForEach(VideoResolution.allCases, id: \.self) { Text($0.title).tag($0 as VideoResolution?) }
-                    }
-                    Divider()
-                    mirrorToggle(L("Forward audio"), phone, \.audio)
-                }
-                .padding(.horizontal, 12)
-            }
-            sectionTitle(L("Mirroring Behavior")).padding(.top, 12)
-            settingsCard {
-                VStack(spacing: 0) {
-                    mirrorToggle(L("Window always on top"), phone, \.alwaysOnTop)
-                    Divider()
-                    mirrorToggle(L("Turn phone screen off"), phone, \.turnScreenOff)
-                    Divider()
-                    mirrorToggle(L("Prevent phone auto-lock while mirroring"), phone, \.preventAutoLock)
-                    Divider()
-                    mirrorToggle(L("Record screen mirroring"), phone, \.record)
-                }
-                .padding(.horizontal, 12)
-            }
-            Text(L("Options apply to the next mirroring session"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            if phone.mirror.preventAutoLock {
-                Text(L("Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func mirrorToggle(_ title: String, _ phone: PhoneProfile, _ path: WritableKeyPath<MirrorPreferences, Bool>) -> some View {
-        settingsToggle(title, isOn: mirrorBinding(phone, path))
-    }
-
     private func settingsToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack {
             Text(title)
@@ -1103,232 +1250,169 @@ private struct PhoneSettingsView: View {
         .padding(.vertical, 7)
     }
 
-    private func mirrorBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<MirrorPreferences, Value>) -> Binding<Value> {
-        let id = phone.id
-        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).mirror[keyPath: path] },
-                       set: { value in store.update(id) { $0.mirror[keyPath: path] = value } })
-    }
-
-    private func notificationBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<PhoneNotificationPreferences, Value>) -> Binding<Value> {
-        let id = phone.id
-        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).notifications[keyPath: path] },
-                       set: { value in store.update(id) { $0.notifications[keyPath: path] = value } })
-    }
-
-    private func callBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<PhoneCallPreferences, Value>) -> Binding<Value> {
-        let id = phone.id
-        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).calls[keyPath: path] },
-                       set: { value in store.update(id) { $0.calls[keyPath: path] = value } })
-    }
-
-    private func smsBinding<Value>(_ phone: PhoneProfile, _ path: WritableKeyPath<PhoneSmsPreferences, Value>) -> Binding<Value> {
-        let id = phone.id
-        return Binding(get: { (store.phones.first { $0.id == id } ?? phone).sms[keyPath: path] },
-                       set: { value in store.update(id) { $0.sms[keyPath: path] = value } })
-    }
-
-    private func notificationsSection(_ phone: PhoneProfile) -> some View {
+    private func notificationAppsSection(_ phone: PhoneProfile) -> some View {
         let current = store.phone(phone.id) ?? phone
-        let connected = model.connectedID == phone.id
-        let mutedNow = current.notifications.enabled && current.notifications.muteWhileMirroring
-            && connected && model.projectionTargets.contains(.screen)
-        let statusText: String
-        let statusColor: Color
-        if !current.notifications.enabled {
-            statusText = L("Off")
-            statusColor = .secondary.opacity(0.5)
-        } else if !connected {
-            statusText = L("Waiting for phone connection")
-            statusColor = .orange
-        } else if mutedNow {
-            statusText = L("Muted while mirroring")
-            statusColor = .secondary
-        } else {
-            switch model.notificationRelayStatus {
-            case .listening:
-                statusText = L("Listening via ADB events")
-                statusColor = .green
-            case .polling:
-                statusText = L("Listening via polling fallback")
-                statusColor = .orange
-            case .waitingForDevice, .off:
-                statusText = L("Waiting for phone connection")
-                statusColor = .orange
-            }
+        let sorted = NotificationAppRecord.sortedForDisplay(current.notificationApps)
+        let term = notificationAppQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = term.isEmpty ? sorted : sorted.filter {
+            $0.name.localizedStandardContains(term) || $0.package.localizedStandardContains(term)
         }
+        let enabledApps = filtered.filter(\.enabled)
+        let disabledApps = filtered.filter { !$0.enabled }
 
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("Phone Notifications"))
+        return VStack(alignment: .leading, spacing: 10) {
+            if !notificationsEnabled {
+                HStack(spacing: 10) {
+                    Image(systemName: "bell.slash")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(L("Global phone notifications are off."))
+                        .font(.callout)
+                    Spacer()
+                    Button(L("Turn On")) {
+                        navigation.show(.alerts, phoneID: phone.id)
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            HStack {
+                HStack(spacing: 6) {
+                    sectionTitle(L("Allowed Notifications"))
+                    if !enabledApps.isEmpty {
+                        Text("\(enabledApps.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    SettingsInfoButton(text: L("Apps that have sent notifications from this phone appear here automatically. Turn off an app to mute its notifications on this Mac; muted apps move to the section below."))
+                }
+                Spacer()
+                if !current.notificationApps.isEmpty {
+                    SettingsDeviceSearch(text: $notificationAppQuery, placeholder: L("Search Apps"))
+                        .frame(width: 185, height: 24)
+                }
+            }
+
             settingsCard {
-                VStack(spacing: 0) {
-                    settingsToggle(L("Receive phone notifications on this Mac"),
-                                   isOn: notificationBinding(phone, \.enabled))
-                    Divider()
-                    settingsToggle(L("Mute notifications while mirroring"),
-                                   isOn: notificationBinding(phone, \.muteWhileMirroring))
-                        .disabled(!current.notifications.enabled)
-                    Divider()
-                    HStack {
-                        Text(L("Status"))
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
-                            Text(statusText).foregroundStyle(.secondary)
+                if current.notificationApps.isEmpty {
+                    Text(L("Apps appear here automatically after sending a notification from this phone."))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                } else if filtered.isEmpty {
+                    Text(L("No matching apps."))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                } else if enabledApps.isEmpty {
+                    Text(L("All apps are muted."))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(enabledApps.enumerated()), id: \.element.package) { index, record in
+                            if index > 0 { Divider() }
+                            notificationAppRow(record, phoneID: phone.id)
                         }
                     }
-                    .padding(.vertical, 9)
+                    .padding(.horizontal, 14)
                 }
-                .padding(.horizontal, 14)
             }
-            Text(L("Forwards Android notifications over USB or Wi-Fi ADB without installing an app on your phone or opening screen mirroring. Clicking a notification opens the app in Paneo."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text(L("Long messages are shortened automatically. Sensitive lock-screen notifications may be hidden by Android privacy settings, and wireless ADB may pause while the phone sleeps."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Button(L("Send Test Notification")) { model.testNotification(phone.id) }
-                    .disabled(!current.notifications.enabled)
-                Button(L("Diagnostics"), action: model.diagnostics)
+
+            if !disabledApps.isEmpty {
+                HStack(spacing: 6) {
+                    sectionTitle(L("Muted Notifications"))
+                        .foregroundStyle(.secondary)
+                    Text("\(disabledApps.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+                settingsCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(disabledApps.enumerated()), id: \.element.package) { index, record in
+                            if index > 0 { Divider() }
+                            notificationAppRow(record, phoneID: phone.id)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                }
             }
-            .padding(.top, 4)
-
-            callsSection(current, connected: connected)
-                .padding(.top, 14)
-
-            smsSection(current, connected: connected)
-                .padding(.top, 14)
         }
     }
 
-    private func callsSection(_ current: PhoneProfile, connected: Bool) -> some View {
-        let statusText: String
-        let statusColor: Color
-        if !current.calls.enabled {
-            statusText = L("Off")
-            statusColor = .secondary.opacity(0.5)
-        } else if !connected {
-            statusText = L("Waiting for phone connection")
-            statusColor = .orange
-        } else {
-            switch model.callMonitorStatus {
-            case .listening:
-                statusText = L("Listening via Android Telecom")
-                statusColor = .green
-            case .polling:
-                statusText = L("Listening via polling fallback")
-                statusColor = .orange
-            case .waitingForDevice, .off:
-                statusText = L("Waiting for phone connection")
-                statusColor = .orange
-            }
-        }
-
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("Phone Calls"))
-            settingsCard {
-                VStack(spacing: 0) {
-                    settingsToggle(L("Answer or decline phone calls on this Mac"),
-                                   isOn: callBinding(current, \.enabled))
-                    Divider()
-                    settingsToggle(L("Show floating bar while calling or in a call"),
-                                   isOn: callBinding(current, \.showActiveCallBar))
-                        .disabled(!current.calls.enabled)
-                    Divider()
-                    HStack {
-                        Text(L("Status"))
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
-                            Text(statusText).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 9)
+    private func notificationAppRow(_ record: NotificationAppRecord, phoneID: UUID) -> some View {
+        let icon = model.appIcons[phoneID]?[record.package]
+        let binding = Binding<Bool>(
+            get: { store.isNotificationAppEnabled(profileID: phoneID, package: record.package) },
+            set: { enabled in
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    store.setNotificationAppEnabled(enabled, profileID: phoneID, package: record.package)
                 }
-                .padding(.horizontal, 14)
             }
-            Text(L("Detects incoming, outgoing, and active calls over ADB without installing an app on your phone. Voice audio stays on the phone or your Bluetooth headset."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        )
+        let subtitle: String = {
+            let relative = Self.relativeTimeFormatter.localizedString(for: record.lastNotifiedAt, relativeTo: Date())
+            if record.name != record.package {
+                return "\(record.package) · \(relative)"
+            }
+            return relative
+        }()
+
+        return HStack(spacing: 10) {
+            Group {
+                if let icon {
+                    Image(nsImage: icon).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "app.fill").font(.system(size: 21)).foregroundColor(.accentColor)
+                }
+            }
+            .frame(width: 24, height: 24)
+            .saturation(record.enabled ? 1 : 0.15)
+            .opacity(record.enabled ? 1 : 0.6)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: record.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(record.enabled ? .primary : .secondary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Toggle(record.name, isOn: binding)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
         }
+        .padding(.vertical, 8)
     }
 
-    private func smsSection(_ current: PhoneProfile, connected: Bool) -> some View {
-        let statusText: String
-        let statusColor: Color
-        if !current.sms.enabled {
-            statusText = L("Off")
-            statusColor = .secondary.opacity(0.5)
-        } else if !connected {
-            statusText = L("Waiting for phone connection")
-            statusColor = .orange
-        } else {
-            switch model.smsMonitorStatus {
-            case .listening:
-                statusText = L("Listening via SMS observer")
-                statusColor = .green
-            case .polling:
-                statusText = L("Listening via polling fallback")
-                statusColor = .orange
-            case .notificationFallback:
-                statusText = L("Listening via SMS notifications")
-                statusColor = .orange
-            case .waitingForDevice, .off:
-                statusText = L("Waiting for phone connection")
-                statusColor = .orange
-            }
-        }
-
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("SMS Verification Codes"))
-            settingsCard {
-                VStack(spacing: 0) {
-                    settingsToggle(L("Extract SMS verification codes on this Mac"),
-                                   isOn: smsBinding(current, \.enabled))
-                    Divider()
-                    settingsToggle(L("Copy code or SMS text to clipboard automatically"),
-                                   isOn: smsBinding(current, \.autoCopy))
-                        .disabled(!current.sms.enabled)
-                    Divider()
-                    HStack {
-                        Text(L("Status"))
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
-                            Text(statusText).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 9)
-                }
-                .padding(.horizontal, 14)
-            }
-            Text(L("Reads incoming SMS locally over ADB without cloud services or installing a phone app. Extracted verification codes appear in a floating capsule and are copied to the clipboard; if no code is detected, the full SMS text is copied instead."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text(L("On Android 9 or devices where direct SMS reading is restricted, Paneo automatically falls back to SMS notifications."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Button(L("Preview SMS Capsule")) { model.testSms(current.id) }
-                    .disabled(!current.sms.enabled)
-            }
-            .padding(.top, 4)
-        }
-    }
+    private static let relativeTimeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return formatter
+    }()
 
     private func appsSection(_ phone: PhoneProfile) -> some View {
         let connected = model.connectedID == phone.id
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionTitle(L("Added Apps"))
-                    .fixedSize()
+            HStack(spacing: 8) {
+                sectionHeader(
+                    L("Added Apps"),
+                    info: L("Shortcuts are stored separately for each phone. Double-click a name to rename, or drag to reorder.\n\n") + ProjectionAppRow.displayModeHint
+                )
                 Spacer()
-                if let connectedID = model.connectedID, connectedID != phone.id {
-                    Text(L("Switch to this phone to add projection apps."))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !phone.apps.isEmpty {
+                    Button(L("Show in Finder")) { model.revealShortcuts(phone.id) }
+                        .controlSize(.small)
                 }
                 Button {
                     sheet = .appPicker(phone.id)
@@ -1338,13 +1422,10 @@ private struct PhoneSettingsView: View {
                 .fixedSize()
                 .disabled(!connected || (model.working && !model.readingCatalog))
             }
-            if !phone.apps.isEmpty {
-                HStack {
-                    Text(L("Shortcuts are stored separately for each phone."))
-                        .font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L("Show in Finder")) { model.revealShortcuts(phone.id) }
-                }
+            if let connectedID = model.connectedID, connectedID != phone.id {
+                Text(L("Switch to this phone to add projection apps."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             settingsCard {
                 if phone.apps.isEmpty {
@@ -1368,11 +1449,6 @@ private struct PhoneSettingsView: View {
                     .padding(.horizontal, 12)
                 }
             }
-            if !phone.apps.isEmpty {
-                Text(ProjectionAppRow.displayModeHint)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -1383,6 +1459,13 @@ private struct PhoneSettingsView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+    }
+
+    private func sectionHeader(_ title: String, info: String) -> some View {
+        HStack(spacing: 5) {
+            sectionTitle(title)
+            SettingsInfoButton(text: info)
+        }
     }
 
     @ViewBuilder private func sheetContent(_ sheet: PhoneSettingsSheet) -> some View {
@@ -1427,11 +1510,12 @@ private struct PhoneSettingsView: View {
 
 private struct SettingsDeviceSearch: NSViewRepresentable {
     @Binding var text: String
+    var placeholder: String = L("Search Devices")
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
-        field.placeholderString = L("Search Devices")
-        field.setAccessibilityLabel(field.placeholderString)
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(placeholder)
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
         field.target = context.coordinator
@@ -1441,6 +1525,10 @@ private struct SettingsDeviceSearch: NSViewRepresentable {
 
     func updateNSView(_ field: NSSearchField, context: Context) {
         context.coordinator.text = $text
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+            field.setAccessibilityLabel(placeholder)
+        }
         if field.stringValue != text { field.stringValue = text }
     }
 
@@ -2053,7 +2141,7 @@ private final class PhoneSettingsSplitController: NSSplitViewController, NSToolb
         case Self.pageTitle:
             let field = NSTextField(labelWithString: navigation.location.page.title)
             field.font = .systemFont(ofSize: 15, weight: .semibold)
-            let titleWidth = [.devices, .mirror, .apps, .notifications, .general, .shortcuts, .video, .logs, .about].map { (page: PhoneSettingsPage) in
+            let titleWidth = PhoneSettingsPage.allCases.map { (page: PhoneSettingsPage) in
                 (page.title as NSString).size(withAttributes: [.font: field.font as Any]).width
             }.max() ?? 0
             field.widthAnchor.constraint(equalToConstant: ceil(titleWidth) + 6).isActive = true

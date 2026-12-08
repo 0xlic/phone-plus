@@ -83,6 +83,11 @@ struct VideoSettings {
 }
 
 struct MirrorPreferences: Codable, Equatable {
+    static let audioKey = "mirror.audio"
+    static let alwaysOnTopKey = "mirror.alwaysOnTop"
+    static let turnScreenOffKey = "mirror.turnScreenOff"
+    static let preventAutoLockKey = "mirror.preventAutoLock"
+
     var quality: MirrorQuality?
     var audio = true
     var alwaysOnTop = false
@@ -92,11 +97,142 @@ struct MirrorPreferences: Codable, Equatable {
     var frameRate: VideoFrameRate?
     var resolution: VideoResolution?
 
+    static func loadGlobal(_ defaults: UserDefaults = .standard) -> Self {
+        Self(
+            quality: nil,
+            audio: defaults.object(forKey: audioKey) == nil ? true : defaults.bool(forKey: audioKey),
+            alwaysOnTop: defaults.bool(forKey: alwaysOnTopKey),
+            turnScreenOff: defaults.bool(forKey: turnScreenOffKey),
+            record: false,
+            preventAutoLock: defaults.bool(forKey: preventAutoLockKey),
+            frameRate: nil,
+            resolution: nil
+        )
+    }
+
     static func legacy(_ defaults: UserDefaults) -> Self {
         Self(quality: defaults.string(forKey: "mirrorQuality").flatMap(MirrorQuality.init),
              audio: defaults.object(forKey: "mirrorAudio") == nil || defaults.bool(forKey: "mirrorAudio"),
              alwaysOnTop: defaults.bool(forKey: "mirrorOnTop"), turnScreenOff: defaults.bool(forKey: "mirrorScreenOff"),
              record: defaults.bool(forKey: "mirrorRecord"))
+    }
+}
+
+struct AlertSettings: Equatable {
+    static let notificationsEnabledKey = "alerts.notifications.enabled"
+    static let notificationsMuteWhileMirroringKey = "alerts.notifications.muteWhileMirroring"
+    static let callsEnabledKey = "alerts.calls.enabled"
+    static let callsShowActiveBarKey = "alerts.calls.showActiveCallBar"
+    static let smsEnabledKey = "alerts.sms.enabled"
+    static let smsAutoCopyKey = "alerts.sms.autoCopy"
+    static let lowBatteryEnabledKey = "alerts.lowBattery.enabled"
+    static let lowBatteryThresholdKey = "alerts.lowBattery.threshold"
+    static let lowBatteryThresholdRange = 5...50
+    static let lowBatteryThresholdStep = 5
+    static let defaultLowBatteryThreshold = 20
+
+    var notificationsEnabled = false
+    var muteNotificationsWhileMirroring = true
+    var callsEnabled = true
+    var showActiveCallBar = true
+    var smsEnabled = true
+    var smsAutoCopy = true
+    var lowBatteryEnabled = true
+    var lowBatteryThreshold = defaultLowBatteryThreshold
+
+    static func clampedThreshold(_ value: Int) -> Int {
+        let clamped = min(lowBatteryThresholdRange.upperBound, max(lowBatteryThresholdRange.lowerBound, value))
+        let snapped = Int((Double(clamped) / Double(lowBatteryThresholdStep)).rounded()) * lowBatteryThresholdStep
+        return min(lowBatteryThresholdRange.upperBound, max(lowBatteryThresholdRange.lowerBound, snapped))
+    }
+
+    static func load(_ defaults: UserDefaults = .standard) -> Self {
+        let rawThreshold = defaults.object(forKey: lowBatteryThresholdKey) == nil
+            ? defaultLowBatteryThreshold
+            : defaults.integer(forKey: lowBatteryThresholdKey)
+        return Self(
+            notificationsEnabled: defaults.bool(forKey: notificationsEnabledKey),
+            muteNotificationsWhileMirroring: defaults.object(forKey: notificationsMuteWhileMirroringKey) == nil
+                || defaults.bool(forKey: notificationsMuteWhileMirroringKey),
+            callsEnabled: defaults.object(forKey: callsEnabledKey) == nil
+                || defaults.bool(forKey: callsEnabledKey),
+            showActiveCallBar: defaults.object(forKey: callsShowActiveBarKey) == nil
+                || defaults.bool(forKey: callsShowActiveBarKey),
+            smsEnabled: defaults.object(forKey: smsEnabledKey) == nil
+                || defaults.bool(forKey: smsEnabledKey),
+            smsAutoCopy: defaults.object(forKey: smsAutoCopyKey) == nil
+                || defaults.bool(forKey: smsAutoCopyKey),
+            lowBatteryEnabled: defaults.object(forKey: lowBatteryEnabledKey) == nil
+                || defaults.bool(forKey: lowBatteryEnabledKey),
+            lowBatteryThreshold: clampedThreshold(rawThreshold)
+        )
+    }
+}
+
+enum GlobalSettingsMigration {
+    static let migratedKey = "settings.globalMigration.v1"
+
+    static func migrateIfNeeded(store: PhoneStore, defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: migratedKey) else { return }
+        defer { defaults.set(true, forKey: migratedKey) }
+        guard let source = store.phone(store.activeID) ?? store.phones.first else { return }
+
+        if defaults.object(forKey: MirrorPreferences.audioKey) == nil {
+            defaults.set(source.mirror.audio, forKey: MirrorPreferences.audioKey)
+        }
+        if defaults.object(forKey: MirrorPreferences.alwaysOnTopKey) == nil {
+            defaults.set(source.mirror.alwaysOnTop, forKey: MirrorPreferences.alwaysOnTopKey)
+        }
+        if defaults.object(forKey: MirrorPreferences.turnScreenOffKey) == nil {
+            defaults.set(source.mirror.turnScreenOff, forKey: MirrorPreferences.turnScreenOffKey)
+        }
+        if defaults.object(forKey: MirrorPreferences.preventAutoLockKey) == nil {
+            defaults.set(source.mirror.preventAutoLock, forKey: MirrorPreferences.preventAutoLockKey)
+        }
+        if let quality = source.mirror.quality, defaults.object(forKey: VideoSettings.qualityKey) == nil {
+            defaults.set(quality.rawValue, forKey: VideoSettings.qualityKey)
+        }
+        if let frameRate = source.mirror.frameRate, defaults.object(forKey: VideoSettings.frameRateKey) == nil {
+            defaults.set(frameRate.rawValue, forKey: VideoSettings.frameRateKey)
+        }
+        if let resolution = source.mirror.resolution, defaults.object(forKey: VideoSettings.resolutionKey) == nil {
+            defaults.set(resolution.rawValue, forKey: VideoSettings.resolutionKey)
+        }
+        if defaults.object(forKey: AlertSettings.notificationsEnabledKey) == nil {
+            defaults.set(source.notifications.enabled, forKey: AlertSettings.notificationsEnabledKey)
+        }
+        if defaults.object(forKey: AlertSettings.notificationsMuteWhileMirroringKey) == nil {
+            defaults.set(source.notifications.muteWhileMirroring, forKey: AlertSettings.notificationsMuteWhileMirroringKey)
+        }
+        if defaults.object(forKey: AlertSettings.callsEnabledKey) == nil {
+            defaults.set(source.calls.enabled, forKey: AlertSettings.callsEnabledKey)
+        }
+        if defaults.object(forKey: AlertSettings.callsShowActiveBarKey) == nil {
+            defaults.set(source.calls.showActiveCallBar, forKey: AlertSettings.callsShowActiveBarKey)
+        }
+        if defaults.object(forKey: AlertSettings.smsEnabledKey) == nil {
+            defaults.set(source.sms.enabled, forKey: AlertSettings.smsEnabledKey)
+        }
+        if defaults.object(forKey: AlertSettings.smsAutoCopyKey) == nil {
+            defaults.set(source.sms.autoCopy, forKey: AlertSettings.smsAutoCopyKey)
+        }
+    }
+}
+
+struct NotificationAppRecord: Identifiable, Codable, Equatable {
+    var package: String
+    var name: String
+    var lastNotifiedAt: Date
+    var enabled: Bool = true
+    var id: String { package }
+
+    static func sortedForDisplay(_ records: [NotificationAppRecord]) -> [NotificationAppRecord] {
+        records.sorted { lhs, rhs in
+            if lhs.enabled != rhs.enabled { return lhs.enabled && !rhs.enabled }
+            if lhs.lastNotifiedAt != rhs.lastNotifiedAt { return lhs.lastNotifiedAt > rhs.lastNotifiedAt }
+            let order = lhs.name.localizedStandardCompare(rhs.name)
+            return order == .orderedSame ? lhs.package < rhs.package : order == .orderedAscending
+        }
     }
 }
 
@@ -199,6 +335,7 @@ struct PhoneProfile: Identifiable, Codable {
     var calls = PhoneCallPreferences()
     var sms = PhoneSmsPreferences()
     var apps: [ProjectionApp] = []
+    var notificationApps: [NotificationAppRecord] = []
     var appResolutions: [String: AppResolution] = [:]
     var screenWindowSize: ScreenWindowSize? = nil
     var appDisplayModes: [String: AppDisplayMode] = [:]
@@ -231,6 +368,11 @@ extension PhoneProfile {
         calls = (try? values.decode(PhoneCallPreferences.self, forKey: .calls)) ?? PhoneCallPreferences()
         sms = (try? values.decode(PhoneSmsPreferences.self, forKey: .sms)) ?? PhoneSmsPreferences()
         apps = try values.decode([ProjectionApp].self, forKey: .apps)
+        let savedNotificationApps = (try? values.decode([NotificationAppRecord].self, forKey: .notificationApps)) ?? []
+        var seenNotificationPackages = Set<String>()
+        notificationApps = savedNotificationApps.filter {
+            AndroidAppLaunch.isValidPackage($0.package) && seenNotificationPackages.insert($0.package).inserted
+        }
         // Missing in older profiles. Invalid size preferences must not prevent loading a phone.
         screenWindowSize = try? values.decode(ScreenWindowSize.self, forKey: .screenWindowSize)
         struct SavedSize: Decodable {
@@ -293,6 +435,48 @@ final class PhoneStore: ObservableObject {
         guard let profile = phone(profileID), profile.apps.contains(where: { $0.package == package }),
               (profile.appDisplayModes[package] ?? .phone) != mode else { return }
         update(profileID) { $0.appDisplayModes[package] = mode == .phone ? nil : mode }
+    }
+
+    func recordNotificationApp(profileID: UUID, package: String, name: String, at date: Date = Date()) {
+        guard AndroidAppLaunch.isValidPackage(package), phone(profileID) != nil else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmed.isEmpty ? package : trimmed
+        update(profileID) { profile in
+            if let index = profile.notificationApps.firstIndex(where: { $0.package == package }) {
+                profile.notificationApps[index].lastNotifiedAt = max(profile.notificationApps[index].lastNotifiedAt, date)
+                if !trimmed.isEmpty && (trimmed != package || profile.notificationApps[index].name == package) {
+                    profile.notificationApps[index].name = displayName
+                }
+            } else {
+                profile.notificationApps.append(
+                    NotificationAppRecord(package: package, name: displayName, lastNotifiedAt: date, enabled: true)
+                )
+            }
+            // Keep all muted apps plus up to 150 most recently active enabled apps.
+            let enabledCount = profile.notificationApps.filter(\.enabled).count
+            if enabledCount > 150 {
+                let disabled = profile.notificationApps.filter { !$0.enabled }
+                let recentEnabled = profile.notificationApps
+                    .filter(\.enabled)
+                    .sorted { $0.lastNotifiedAt > $1.lastNotifiedAt }
+                    .prefix(150)
+                profile.notificationApps = Array(recentEnabled) + disabled
+            }
+        }
+    }
+
+    func setNotificationAppEnabled(_ enabled: Bool, profileID: UUID, package: String) {
+        guard let profile = phone(profileID),
+              let existing = profile.notificationApps.first(where: { $0.package == package }),
+              existing.enabled != enabled else { return }
+        update(profileID) { phone in
+            guard let index = phone.notificationApps.firstIndex(where: { $0.package == package }) else { return }
+            phone.notificationApps[index].enabled = enabled
+        }
+    }
+
+    func isNotificationAppEnabled(profileID: UUID, package: String) -> Bool {
+        phone(profileID)?.notificationApps.first(where: { $0.package == package })?.enabled ?? true
     }
 
     func add(_ phone: PhoneProfile) {
