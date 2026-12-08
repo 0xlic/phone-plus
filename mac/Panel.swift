@@ -1,9 +1,9 @@
-// 메뉴 막대 카드형 패널 (왼쪽·오른쪽·Control 클릭 공통) — 미러링 / 기기 전환 / 설정·진단
+// Menu bar card panel (left/right/Control-click) — mirroring / device switching / settings & diagnostics
 import AppKit
 import Combine
 import SwiftUI
 
-/// 패널에 보여 줄 휴대폰 정보 (연결될 때 한 번 휴대폰에 물어본다)
+/// Phone info shown in the panel (queried once upon connection)
 struct PhoneInfo: Equatable {
     var serial: String
     var name: String

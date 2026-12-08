@@ -1,764 +1,396 @@
-/* 简体中文 — 앱 문구. 키는 코드의 영어 문구 (L("한국어", "English")). 점검: python3 tools/i18n.py check */
+/* 简体中文 — 应用文案。键为代码中的英文字符串（L("English")）。检查：python3 tools/i18n.py check */
 
-/* ko: 낮음 (4M · 느린 Wi‑Fi) */
 "Low (4M · slow Wi‑Fi)" = "低 (4M · 慢速 Wi‑Fi)";
-/* ko: 보통 (8M) */
 "Normal (8M)" = "标准 (8M)";
-/* ko: 높음 (16M) */
 "High (16M)" = "高 (16M)";
-/* ko: Homebrew가 없어요. */
 "Homebrew is not installed." = "未安装 Homebrew。";
-/* ko: scrcpy 설치 시작 (brew) */
 "Installing scrcpy (brew)" = "开始安装 scrcpy (brew)";
-/* ko: scrcpy 설치 완료 */
 "scrcpy installed" = "scrcpy 安装完成";
-/* ko: scrcpy 설치 실패:  */
 "scrcpy install failed: " = "scrcpy 安装失败: ";
-/* ko: 설치하지 못했어요 (코드  */
 "Couldn't install (code " = "无法安装 (代码 ";
-/* ko: scrcpy가 설치되어 있지 않아요. 설정 창에서 '화면 미러링도 설치'를 켜 주세요. */
 "scrcpy is not installed. Turn on 'Also install screen mirroring' in Settings." = "未安装 scrcpy。请在设置中打开“同时安装屏幕镜像”。";
-/* ko: 이미 미러링 중이에요. */
 "Already mirroring." = "已在镜像中。";
-/* ko:   미러링 종료, 코드  */
 "  Mirroring ended, code " = "  镜像结束，代码 ";
-/* ko:  (사용자 중지) */
 " (stopped by user)" = " (用户停止)";
-/* ko:   scrcpy 실행 실패:  */
 "  Failed to start scrcpy: " = "  scrcpy 启动失败: ";
-/* ko: scrcpy를 실행하지 못했어요:  */
 "Couldn't start scrcpy: " = "无法启动 scrcpy: ";
-/* ko: ▶ 미러링 시작 pid  */
 "▶ Mirroring started pid " = "▶ 镜像开始 pid ";
-/* ko: 로그인 항목  */
 "Login item " = "登录项";
-/* ko: 등록 */
 "registered" = "已注册";
-/* ko: 해제 */
 "unregistered" = "已取消";
-/* ko: 로그인 항목 변경 실패:  */
 "Login item change failed: " = "更改登录项失败: ";
-/* ko: 제거 완료: 로그인 항목 해제, 설정 초기화, 휴지통으로 →  */
 "Uninstalled: login item removed, settings reset, moved to Trash → " = "已卸载: 已移除登录项、重置设置、移到废纸篓 → ";
-/* ko: 응용 프로그램 폴더로 복사:  */
 "Copied to Applications: " = "已复制到“应用程序”: ";
-/* ko: 다운로드 실패:  */
 "Download failed: " = "下载失败: ";
-/* ko: adb 설치 완료:  */
 "adb installed: " = "adb 安装完成: ";
-/* ko: adb 설치 실패:  */
 "adb install failed: " = "adb 安装失败: ";
-/* ko: 압축 풀기 실패:  */
 "Unzip failed: " = "解压失败: ";
-/* ko: adb 서버 준비 중… */
 "Preparing adb server…" = "正在准备 adb 服务器…";
-/* ko: adb를 찾을 수 없어요. 설정에서 adb를 설치해 주세요. */
 "adb not found. Install it from Settings." = "找不到 adb。请在设置中安装 adb。";
-/* ko: 휴대폰을 기다리는 중… QR을 찍으면 자동으로 연결돼요 */
 "Waiting for your phone… it connects as soon as you scan the QR" = "正在等待手机… 扫描二维码后会自动连接";
-/* ko: 이미 페어링되어 있어서 연결됐어요 */
 "Already paired — connected" = "已配对，已连接";
-/* ko: 페어링 주소 접속 안 됨 → 새 주소 기다림:  */
 "Pairing address unreachable → waiting for a new one: " = "无法连接配对地址 → 等待新地址: ";
-/* ko: 휴대폰 주소를 다시 찾는 중… (Wi‑Fi가 바뀌었을 수 있어요) */
 "Looking for the phone again… (its Wi‑Fi may have changed)" = "正在重新查找手机… (Wi‑Fi 可能已更改)";
-/* ko: 페어링 실패 — 다시 시도하는 중이에요. 휴대폰의 QR 화면을 닫지 마세요 */
 "Pairing failed — retrying. Keep the QR screen open on your phone" = "配对失败，正在重试。请不要关闭手机上的二维码界面";
-/* ko: 시간이 지났어요. 창을 닫고 다시 열어 주세요. */
 "Timed out. Close this window and open it again." = "已超时。请关闭此窗口后重新打开。";
-/* ko: IP 주소:포트와 코드를 입력해 주세요. */
 "Enter the IP address:port and the code." = "请输入 IP 地址:端口和配对码。";
-/* ko: 페어링 중…  */
 "Pairing… " = "正在配对… ";
-/* ko: 페어링  */
 "Pairing " = "配对 ";
-/* ko: 페어링 실패:  */
 "Pairing failed: " = "配对失败: ";
-/* ko: 페어링 완료! 연결하는 중… */
 "Paired! Connecting…" = "配对成功！正在连接…";
-/* ko: 연결됐어요 */
 "Connected" = "已连接";
-/* ko: 페어링은 됐지만 아직 연결되지 않았어요. 메뉴 막대에서 '기기 다시 연결하기'를 눌러 주세요. */
 "Paired, but not connected yet. Choose 'Reconnect device' in the menu bar." = "已配对，但尚未连接。请在菜单栏中选择“重新连接设备”。";
-/* ko: 터미널에서 Android Studio를 설치하고 있어요. 끝나면 Android Studio를 한 번 실행해 설정을 마친 뒤 '다시 확인'을 눌러 주세요. */
 "Installing Android Studio in Terminal. When done, open Android Studio once to finish setup, then press 'Check again'." = "正在“终端”中安装 Android Studio。完成后请运行一次 Android Studio 完成设置，然后点按“重新检查”。";
-/* ko: 다운로드 페이지를 열었어요. 설치하고 Android Studio를 한 번 실행한 뒤 '다시 확인'을 눌러 주세요. */
 "Opened the download page. Install it, open Android Studio once, then press 'Check again'." = "已打开下载页面。安装后运行一次 Android Studio，然后点按“重新检查”。";
-/* ko: adb를 받는 중이에요… */
 "Downloading adb…" = "正在下载 adb…";
-/* ko: 설치하지 못했어요:  */
 "Couldn't install: " = "无法安装: ";
-/* ko: 아직 adb를 찾지 못했어요. */
 "adb still not found." = "仍未找到 adb。";
-/* ko: scrcpy를 설치하는 중이에요… (Homebrew, 1~5분) */
 "Installing scrcpy… (Homebrew, 1–5 min)" = "正在安装 scrcpy… (Homebrew，1–5 分钟)";
-/* ko: scrcpy를 설치하지 못했어요 (앱은 계속 설치할 수 있어요):  */
 "Couldn't install scrcpy (you can still continue): " = "无法安装 scrcpy (仍可继续安装本应用): ";
-/* ko: 옮기지 못했어요:  */
 "Couldn't move the app: " = "无法移动应用: ";
-/* ko: 이전 버전을 종료하고 Finder에서 {0}을 휴지통으로 옮긴 다음 다시 시도하세요. 설정과 페어링은 유지됩니다. */
 "Quit the previous version, move {0} to the Trash in Finder, and try again. Settings and pairing are kept." = "退出旧版本，在 Finder 中将 {0} 移到废纸篓，然后重试。设置和配对授权会保留。";
-/* ko: adb 준비 */
 "Get adb" = "准备 adb";
-/* ko: 앱 설치 */
 "Install" = "安装应用";
-/* ko: 휴대폰 페어링 */
 "Pair phone" = "配对手机";
-/* ko: 완료 */
 "Done" = "完成";
-/* ko: ADB 자동 재연결 */
 "Auto-reconnect" = "ADB 自动重连";
-/* ko: 이미 있는 단계는 건너뜁니다 */
 "Steps already done are skipped" = "已完成的步骤会被跳过";
-/* ko: 건너뜀 */
 "Skipped" = "已跳过";
-/* ko: adb를 준비할게요 */
 "Let's get adb" = "先来准备 adb";
-/* ko: 이 Mac에서 adb를 찾지 못했어요. 앱에 필요한 건 adb뿐이라 가벼운 설치를 추천해요. */
 "adb wasn't found on this Mac. The app only needs adb, so the lightweight install is recommended." = "在这台 Mac 上找不到 adb。本应用只需要 adb，因此推荐轻量安装。";
-/* ko: adb만 설치 */
 "Install adb only" = "仅安装 adb";
-/* ko: Google 공식 platform-tools · 약 15MB · 1분 이내 */
 "Google's official platform-tools · ~15 MB · under a minute" = "Google 官方 platform-tools · 约 15 MB · 1 分钟内";
-/* ko: 추천 */
 "Recommended" = "推荐";
-/* ko: Android Studio 설치 */
 "Install Android Studio" = "安装 Android Studio";
-/* ko: 앱 개발도 한다면 · 1GB 이상 · 설치 후 한 번 실행해야 adb가 생겨요 */
 "If you also build apps · 1 GB+ · open it once after install to get adb" = "如果也要开发应用 · 1 GB 以上 · 安装后运行一次才会有 adb";
-/* ko: 이미 설치했어요 · 다시 확인 */
 "Already installed · Check again" = "已安装 · 重新检查";
-/* ko: 설치하고 계속 */
 "Install & continue" = "安装并继续";
-/* ko: 설치되어 있어요 */
 "Installed" = "已安装";
-/* ko: 앱을 설치할게요 */
 "Install the app" = "安装应用";
-/* ko: 자동 실행을 바꾸거나, 화면 미러링(scrcpy)을 추가로 설치할 수 있어요. */
 "Change launch at login, or add screen mirroring (scrcpy)." = "可以更改登录时自动启动，或另外安装屏幕镜像 (scrcpy)。";
-/* ko: 설치 후 메뉴 막대에서 휴대폰에 다시 연결할 수 있어요. */
 "The app stays in the menu bar, ready to reconnect your phone." = "应用常驻菜单栏，可随时重新连接手机。";
-/* ko: 설치 위치 */
 "Location" = "安装位置";
-/* ko: 응용 프로그램 폴더 · 이미 설치됨 */
 "Applications folder · already installed" = "“应用程序”文件夹 · 已安装";
-/* ko: 응용 프로그램 폴더 (지금:  */
 "Applications folder (now in: " = "“应用程序”文件夹 (当前: ";
-/* ko: 로그인할 때 자동 실행 */
 "Launch at login" = "登录时自动启动";
-/* ko: Mac을 켜면 알아서 휴대폰을 붙여요 */
 "Connects your phone automatically when you log in" = "登录 Mac 后自动连接手机";
-/* ko: 화면 미러링(scrcpy)도 설치 */
 "Also install screen mirroring (scrcpy)" = "同时安装屏幕镜像 (scrcpy)";
-/* ko: 이미 설치됨 · 메뉴 막대 패널에서 '화면 미러링' 선택 */
 "Already installed · Choose 'Cast screen' in the menu bar panel" = "已安装 · 在菜单栏卡片中选择“投屏”";
-/* ko: 휴대폰 화면을 Mac에 띄우고 조작 · Homebrew로 설치 · 1~5분 */
 "See and control your phone on the Mac · via Homebrew · 1–5 min" = "在 Mac 上显示并操作手机屏幕 · 通过 Homebrew 安装 · 1–5 分钟";
-/* ko: Homebrew(brew.sh)가 필요해요 · 설치 후 설정에서 켤 수 있어요 */
 "Needs Homebrew (brew.sh) · turn on later in Settings" = "需要 Homebrew (brew.sh) · 安装后可在设置中打开";
-/* ko: 이전 */
 "Back" = "上一步";
-/* ko: 계속 */
 "Continue" = "继续";
-/* ko: 휴대폰과 이 Mac을 **같은 Wi‑Fi**에 연결 */
 "Connect your phone and this Mac to the **same Wi‑Fi**" = "将手机和这台 Mac 连接到**同一个 Wi‑Fi**";
-/* ko: 휴대폰에서 무선 디버깅 열기 */
 "On the phone, open Wireless debugging" = "在手机上打开无线调试";
-/* ko: 설정 › 개발자 옵션 › 무선 디버깅 */
 "Settings › Developer options › Wireless debugging" = "设置 › 开发者选项 › 无线调试";
-/* ko: **QR 코드로 기기 페어링**을 눌러 왼쪽 QR 찍기 */
 "Tap **Pair device with QR code** and scan this QR" = "点按**使用二维码配对设备**，扫描左侧二维码";
 "Add Device" = "添加设备";
 "Use pairing code" = "使用配对码";
 "Tap **Pair device with pairing code**, then enter the address and code shown." = "点按**使用配对码配对设备**，然后输入手机上显示的地址和配对码。";
-/* ko: IP 주소:포트 */
 "IP address:port" = "IP 地址:端口";
-/* ko: 6자리 코드 */
 "6-digit code" = "6 位配对码";
-/* ko: 페어링 */
 "Pair" = "配对";
-/* ko: 휴대폰으로 QR을 찍어 주세요 */
 "Scan the QR with your phone" = "请用手机扫描二维码";
-/* ko: QR로 하기 */
 "Use QR code" = "使用二维码";
-/* ko: QR 대신 페어링 코드로 하기 */
 "Use a pairing code instead" = "改用配对码";
-/* ko: 이미 페어링했어요 · 건너뛰기 */
 "Already paired · Skip" = "已配对 · 跳过";
-/* ko: 준비됐어요 */
 "All set" = "一切就绪";
-/* ko: 이제 무선 연결이 끊기면 원인을 찾아 다시 붙여요. */
 "From now on, when wireless debugging drops it finds the cause and reconnects." = "今后无线调试断开时，会查找原因并重新连接。";
-/* ko: 휴대폰에서 무선 디버깅을 켜면 알아서 연결해요. */
 "Turn on Wireless debugging on your phone and it connects automatically." = "在手机上打开无线调试后会自动连接。";
-/* ko: 휴대폰 */
 "Phone" = "手机";
-/* ko: 무선 */
 "Wireless" = "无线";
-/* ko: 아직 연결 안 됨 */
 "Not connected yet" = "尚未连接";
-/* ko: 끊김 */
 "Disconnected" = "已断开";
-/* ko: 끊기면 메뉴 막대의 아이콘을 누르거나, 앱을 다시 열기만 하면 돼요. 아이콘의 플러스가 회색이면 연결, 빨강이면 끊김이에요. */
 "If it drops, click the menu bar icon or just open the app again. A gray plus means connected, red means disconnected." = "断开时，点按菜单栏图标或重新打开应用即可。图标的加号为灰色表示已连接，红色表示已断开。";
-/* ko:  메뉴 막대 패널에서 '화면 미러링'을 누르면 휴대폰 화면을 띄울 수 있어요. */
 " Click 'Cast screen' in the menu bar panel to show your phone's screen." = "点击菜单栏卡片中的“投屏”即可显示手机屏幕。";
-/* ko: 휴대폰 페어링 · 이 Mac에서 처음 한 번 */
 "Pair phone · once per Mac" = "配对手机 · 每台 Mac 仅需一次";
-/* ko: 닫기 */
 "Close" = "关闭";
-/* ko:  설정 */
 " Settings" = " 设置";
-/* ko: 연결 마법사 —  */
 "Connection Wizard — " = "连接向导 — ";
-/* ko: 휴대폰 페어링 —  */
 "Pair phone — " = "配对手机 — ";
-/* ko: 다시 시도 */
 "Try again" = "重试";
-/* ko: 진단 보기 */
 "Diagnostics" = "查看诊断";
-/* ko: 허용 */
 "allowed" = "已允许";
-/* ko: 없음 */
 "denied" = "无";
-/* ko:   mDNS 탐색 상태:  */
 "  mDNS browse state: " = "  mDNS 浏览状态: ";
-/* ko:   mDNS: 휴대폰 발견  */
 "  mDNS: found phone " = "  mDNS: 发现手机 ";
-/* ko:   휴대폰 접속 테스트 실패:  */
 "  Phone reachability test failed: " = "  手机连接测试失败: ";
-/* ko:   로컬 네트워크 권한 요청 대기 중… */
 "  Waiting for Local Network permission…" = "  正在等待本地网络权限…";
-/* ko:   휴대폰 접속 테스트 시간 초과 */
 "  Phone reachability test timed out" = "  手机连接测试超时";
-/* ko: offline 기기 재연결 */
 "Reconnect offline device" = "重新连接 offline 设备";
-/* ko: 서버 유지 + IP:포트 직접 연결 */
 "Keep server, connect to IP:port" = "保留服务器，直接连接 IP:端口";
-/* ko: 앱이 adb 서버 재시작 */
 "Restart adb server (owned by app)" = "由应用重启 adb 服务器";
-/* ko: 앱이 adb 서버 재시작 (macOS mDNS 백엔드) */
 "Restart adb server (macOS mDNS backend)" = "由应用重启 adb 服务器 (macOS mDNS 后端)";
-/* ko: adb 버전 불일치 → 다른 adb(Android Studio 등)가 서버를 띄움 */
 "adb version mismatch → another adb (Android Studio, etc.) started the server" = "adb 版本不一致 → 其他 adb (Android Studio 等) 启动了服务器";
-/* ko: launchd(데몬, 띄운 프로그램 불명) */
 "launchd (daemon, parent unknown)" = "launchd (守护进程，启动来源不明)";
-/* ko:   원인 후보:  */
 "  Possible cause: " = "  可能原因: ";
-/* ko: ===== 다시 붙이기 시작 */
 "===== Reconnect started" = "===== 开始重新连接";
-/* ko: 진단: 기기 =  */
 "Diagnosis: devices = " = "诊断: 设备 = ";
-/* ko: 이미 연결되어 있어요:  */
 "Already connected: " = "已连接: ";
-/* ko: 진단: adb 서버 소유 =  */
 "Diagnosis: adb server owner = " = "诊断: adb 服务器所有者 = ";
-/* ko: 이 앱 */
 "this app" = "本应用";
-/* ko: adb 서버를 다른 프로그램({0})이 띄움 → 그 프로그램에 로컬 네트워크 권한이 없으면 휴대폰에 못 붙음 */
 "Another program ({0}) started the adb server → it can't reach the phone without Local Network permission" = "其他程序 ({0}) 启动了 adb 服务器 → 该程序没有本地网络权限就无法连接手机";
-/* ko: 진단: adb 서버 꺼져 있음 */
 "Diagnosis: adb server not running" = "诊断: adb 服务器未运行";
-/* ko: 기기가 offline 상태로 남아 있음 */
 "Device is stuck offline" = "设备一直处于 offline 状态";
-/* ko: 휴대폰에서 디버깅 허용 필요 (unauthorized) */
 "Allow debugging on the phone (unauthorized)" = "需要在手机上允许调试 (unauthorized)";
-/* ko: 진단: 휴대폰 =  */
 "Diagnosis: phone = " = "诊断: 手机 = ";
-/* ko: 이 앱에 로컬 네트워크 권한 없음 → 시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 허용 */
 "This app has no Local Network permission → allow it in System Settings > Privacy & Security > Local Network" = "本应用没有本地网络权限 → 请在“系统设置 > 隐私与安全性 > 本地网络”中允许";
-/* ko: 휴대폰이 보이지 않음 → 무선 디버깅 꺼짐 / 화면 꺼짐·절전 / 다른 Wi‑Fi */
 "Phone not visible → wireless debugging off / screen off or power saving / different Wi‑Fi" = "看不到手机 → 无线调试已关闭 / 屏幕关闭或省电 / 不同的 Wi‑Fi";
-/* ko: 시도 순서:  */
 "Order: " = "尝试顺序: ";
-/* ko: ▶ 시도:  */
 "▶ Trying: " = "▶ 尝试: ";
-/* ko: 다시 붙었어요 —  */
 "Reconnected — " = "已重新连接 — ";
-/* ko:   실패:  */
 "  Failed: " = "  失败: ";
-/* ko: 원인을 찾지 못했어요 — 진단 보기를 확인해 주세요 */
 "Unknown cause — check Diagnostics" = "未找到原因，请查看诊断";
-/* ko: 원인 후보 전체: */
 "All possible causes:" = "全部可能原因:";
-/* ko: 결과:  */
 "Result: " = "结果: ";
-/* ko: No route to host → adb 서버를 띄운 프로그램에 로컬 네트워크 권한 없음 (또는 다른 네트워크) */
 "No route to host → the program running the adb server has no Local Network permission (or different network)" = "No route to host → 启动 adb 服务器的程序没有本地网络权限 (或不在同一网络)";
-/* ko: Connection refused → 무선 디버깅 포트가 바뀌었거나 꺼짐 */
 "Connection refused → wireless debugging port changed or turned off" = "Connection refused → 无线调试端口已变更或已关闭";
-/* ko: 인증 실패 → 이 Mac과 페어링이 안 됨. 메뉴의 '휴대폰 페어링'으로 다시 페어링하세요 */
 "Authentication failed → this Mac isn't paired. Use 'Pair phone' in the menu" = "认证失败 → 这台 Mac 尚未配对。请使用菜单中的“配对手机”重新配对";
-/* ko: 시간 초과 → 휴대폰 절전 / 다른 Wi‑Fi / VPN 경로 */
 "Timed out → phone asleep / different Wi‑Fi / VPN route" = "超时 → 手机休眠 / 不同的 Wi‑Fi / VPN 路由";
-/* ko:   서버가 안 꺼져서 강제 종료:  */
 "  Server did not stop, killing: " = "  服务器未停止，强制结束: ";
-/* ko:   (앱의 adb 서버 종료, 코드  */
 "  (app's adb server exited, code " = "  (应用的 adb 服务器已退出，代码 ";
-/* ko:   서버 실행 실패:  */
 "  Failed to start server: " = "  服务器启动失败: ";
-/* ko:   앱 소유 서버 시작 pid  */
 "  Started app-owned server pid " = "  已启动应用所有的服务器 pid ";
-/* ko: 포트 안 열림 */
 "port not open" = "端口未打开";
-/* ko: 확인 중… */
 "Checking…" = "正在检查…";
-/* ko: 로컬 네트워크 권한 열기 */
 "Open Local Network settings" = "打开本地网络权限";
-/* ko: 화면 미러링 시작하기 */
 "Start screen mirroring" = "开始屏幕镜像";
-/* ko: 휴대폰 페어링… */
 "Pair phone…" = "配对手机…";
-/* ko: 미러링 옵션 */
 "Mirroring options" = "镜像选项";
-/* ko: 설정… */
 "Settings…" = "设置…";
-/* ko: 종료 (adb 서버도 종료) */
 "Quit (stops adb server)" = "退出 (同时停止 adb 服务器)";
-/* ko: 소리도 전송 */
 "Forward audio" = "同时传输声音";
-/* ko: 창을 항상 위에 */
 "Window always on top" = "窗口始终置顶";
-/* ko: 미러링 중 폰 화면 끄기 */
 "Turn phone screen off" = "镜像时关闭手机屏幕";
 "Prevent phone auto-lock while mirroring" = "镜像时阻止手机自动锁屏";
 "Preventing auto-lock applies to screen and app mirroring with scrcpy 4.0 or later." = "阻止自动锁屏需要 scrcpy 4.0 或更新版本，适用于屏幕镜像和 APP 投屏。";
-/* ko: 동영상으로 녹화 (Movies 폴더) */
 "Record to Movies folder" = "录制为视频 (“影片”文件夹)";
 "Logs" = "日志";
 "Application log" = "应用日志";
 "ADB server log" = "ADB 服务日志";
 "Mirroring log" = "镜像日志";
 "Couldn’t open log" = "无法打开日志";
-/* ko: 옵션은 다음 미러링부터 적용돼요 */
 "Options apply to the next mirroring session" = "选项将从下次镜像开始生效";
-/* ko: scrcpy가 필요해요 */
 "scrcpy is required" = "需要 scrcpy";
-/* ko: 설정 창에서 '화면 미러링(scrcpy)도 설치'를 켜 주세요. */
 "Turn on 'Also install screen mirroring (scrcpy)' in Settings." = "请在设置中打开“同时安装屏幕镜像 (scrcpy)”。";
-/* ko: 미러링 준비 중… */
 "Preparing mirroring…" = "正在准备镜像…";
-/* ko: 미러링 전 다시 붙이기 */
 "Reconnecting before mirroring" = "镜像前重新连接";
-/* ko: 연결하지 못했어요 */
 "Couldn't reconnect" = "无法连接";
-/* ko: 미러링을 시작하지 못했어요 */
 "Couldn't start mirroring" = "无法开始镜像";
-/* ko: 미러링이 끊겼어요 */
 "Mirroring stopped" = "镜像已中断";
-/* ko: 화면 미러링 중지 */
 "Stop screen mirroring" = "停止屏幕镜像";
-/* ko: 연결하는 중… */
 "Connecting…" = "正在连接…";
-/* ko: 다시 연결됐어요 */
 "Reconnected" = "已重新连接";
-/* ko: {0}초 걸렸어요 */
 "took {0}s" = "用时 {0} 秒";
-/* ko: 연결됨 ·  */
 "Connected · " = "已连接 · ";
-/* ko:  · 미러링 중 */
 " · Mirroring" = " · 镜像中";
-/* ko: 기기 다시 연결하기 */
 "Reconnect device" = "重新连接设备";
-/* ko: 낮음 */
 "Low" = "低";
-/* ko: 보통 */
 "Normal" = "标准";
-/* ko: 높음 */
 "High" = "高";
-/* ko: 도구 */
 "Tools" = "工具";
-/* ko: QR 코드로 새 기기 추가 */
 "Add a new device with a QR code" = "用二维码添加新设备";
-/* ko: 연결 기록과 원인 */
 "Connection history and causes" = "连接记录和原因";
-/* ko: 주소 복사 */
 "Copy address" = "复制地址";
-/* ko: 무선으로 연결됨 */
 "Connected wirelessly" = "已无线连接";
-/* ko: 미러링 중지 */
 "Stop mirroring" = "停止镜像";
-/* ko: 화면 미러링 */
 "Screen mirroring" = "屏幕镜像";
-/* ko: 다시 연결 */
 "Reconnect" = "重新连接";
-/* ko: 연결된 기기 */
 "Connected device" = "已连接的设备";
-/* ko: 미러링 중 */
 "Mirroring" = "正在镜像";
-/* ko: 기기 */
 "Device" = "设备";
-/* ko: 연결 끊김 · 눌러서 다시 연결 */
 "Disconnected · click to reconnect" = "已断开 · 点按重新连接";
-/* ko: 로컬 네트워크 권한이 필요해요 */
 "Local Network permission needed" = "需要本地网络权限";
-/* ko: 시스템 설정에서 이 앱을 허용 */
 "Allow this app in System Settings" = "在系统设置中允许此应用";
-/* ko: 설정 */
 "Settings" = "设置";
-/* ko: 종료 */
 "Quit" = "退出";
-/* ko: 방금 연결됨 */
 "Connected just now" = "刚刚连接";
-/* ko: {0}분째 연결 */
 "Connected for {0} min" = "已连接 {0} 分钟";
-/* ko: {0}시간째 연결 */
 "Connected for {0} h" = "已连接 {0} 小时";
-/* ko: {0}일째 연결 */
 "Connected for {0} d" = "已连接 {0} 天";
 
-/* 로컬 네트워크 권한 (1.4.1) */
-/* ko: 로컬 네트워크를 허용해 주세요 */
+/* Local Network permission */
 "Allow Local Network access" = "请允许本地网络访问";
-/* ko: 같은 Wi‑Fi의 휴대폰을 찾는 데 필요해요 */
 "Needed to find your phone on Wi‑Fi" = "用于在 Wi‑Fi 上找到你的手机";
-/* ko: 시스템 설정 › 개인정보 보호 및 보안에서 '로컬 네트워크'를 누르세요 */
 "In System Settings › Privacy & Security, click 'Local Network'" = "在“系统设置 › 隐私与安全性”中点按“本地网络”";
-/* ko: 목록에서 이 앱의 스위치를 켜세요 */
 "Turn on the switch for this app" = "在列表中打开此 App 的开关";
-/* ko: 허용됐어요 — 다시 연결할게요 */
 "Allowed — reconnecting" = "已允许 — 正在重新连接";
-/* ko: 켜면 바로 알아채고 다시 연결해요 */
 "Reconnects as soon as you turn it on" = "打开后会立即重新连接";
-/* ko: 설정 다시 열기 */
 "Open Settings again" = "再次打开设置";
-/* ko: 로컬 네트워크 도우미 열기 */
 "Opened Local Network helper" = "已打开本地网络引导";
-/* ko: 로컬 네트워크 허용됨 */
 "Local Network allowed" = "本地网络已允许";
-/* ko: 네트워크 허용 */
 "Local Network" = "本地网络";
-/* ko: 1 / 4단계 */
 "Step 1 of 4" = "第 1 步，共 4 步";
-/* ko: 2 / 4단계 */
 "Step 2 of 4" = "第 2 步，共 4 步";
-/* ko: 3 / 4단계 */
 "Step 3 of 4" = "第 3 步，共 4 步";
-/* ko: 4 / 4단계 · 처음 한 번만 */
 "Step 4 of 4 · first time only" = "第 4 步，共 4 步 · 仅首次";
-/* ko: 같은 Wi‑Fi에 있는 휴대폰을 찾고 다시 붙이려면 macOS의 로컬 네트워크 권한이 필요해요. */
 "macOS Local Network permission is needed to find your phone on the same Wi‑Fi and reconnect it." = "需要 macOS 的本地网络权限，才能在同一 Wi‑Fi 中找到并重新连接手机。";
-/* ko: 허용되어 있어요 */
 "Allowed" = "已允许";
-/* ko: 아직 허용되지 않았어요 */
 "Not allowed yet" = "尚未允许";
-/* ko: macOS가 묻는 창이 떴다면 '허용'을 눌러 주세요. 창이 없었다면 전에 '허용 안 함'을 누른 거예요 — 시스템 설정에서 켜 주세요. */
 "If macOS asks, click 'Allow'. If nothing appeared, it was denied before — turn it on in System Settings." = "如果 macOS 弹出询问，请点按“允许”。如果没有出现，说明之前已拒绝 — 请在系统设置中打开。";
-/* ko: macOS가 묻는 창이 뜨면 '허용'을 눌러 주세요. */
 "If macOS asks, click 'Allow'." = "如果 macOS 弹出询问，请点按“允许”。";
-/* ko: 휴대폰과 주고받는 것은 adb 연결뿐이고, 같은 Wi‑Fi 밖으로는 나가지 않아요. */
 "Only the adb connection to your phone uses it, and it stays on your Wi‑Fi." = "仅用于与手机的 adb 连接，不会离开你的 Wi‑Fi。";
-/* ko: 나중에 하기 */
 "Later" = "稍后";
-/* ko: 시스템 설정에서 켜기 */
 "Turn on in System Settings" = "在系统设置中打开";
-/* ko: 휴대폰이 Wi‑Fi에 보이지만 응답하지 않음 → 휴대폰 화면을 켜거나 무선 디버깅을 껐다 켜 주세요 (VPN도 확인) */
 "Phone is visible on Wi‑Fi but not responding → wake the phone or turn wireless debugging off and on (check VPN too)" = "手机在 Wi‑Fi 上可见但没有响应 → 请唤醒手机，或关闭再打开无线调试(也请检查 VPN)";
-/* ko: 응용 프로그램 폴더 밖에서 실행 중 → 연결하지 않고 설치 단계를 엶:  */
 "Running outside Applications → not connecting, opening the install step: " = "在“应用程序”文件夹之外运行 → 不连接，打开安装步骤：";
-/* ko: 로컬 네트워크 확인:  */
 "Local Network check: " = "本地网络检查：";
-/* ko: 로컬 네트워크 허용 확인 → 권한 안내 지움 */
 "Local Network allowed → cleared the permission notice" = "已确认本地网络允许 → 已清除权限提示";
 
-/* 휴대폰 설정 및 프로젝션 앱 */
-/* ko: 휴대폰 설정 */
+/* Phone settings and projection apps */
 "Phone settings" = "手机设置";
-/* ko: 휴대폰을 삭제할까요? */
 "Remove this phone?" = "要移除此手机吗？";
-/* ko: 취소 */
 "Cancel" = "取消";
-/* ko: 휴대폰 삭제 */
 "Remove Phone" = "移除手机";
-/* ko: 이 Mac에서 ‘{0}’의 설정과 프로젝션 앱 바로가기를 삭제합니다. 휴대폰의 앱은 삭제되지 않습니다. */
 "This removes the settings and projection app shortcuts for “{0}” from this Mac. Apps on the phone are not uninstalled." = "这将从此 Mac 移除“{0}”的设置和投屏应用快捷方式，不会卸载手机上的应用。";
-/* ko: 저장된 휴대폰 */
 "Saved Phones" = "已保存的手机";
-/* ko: 휴대폰 추가… */
 "Add Phone…" = "添加手机…";
-/* ko: 저장된 휴대폰이 없어요 */
 "No Saved Phones" = "没有已保存的手机";
-/* ko: 휴대폰을 추가하면 미러링과 프로젝션 앱을 설정할 수 있어요. */
 "Add a phone to set up mirroring and projection apps." = "添加手机后，即可设置屏幕镜像和投屏应用。";
-/* ko: 휴대폰 이름 변경… */
 "Rename Phone…" = "重命名手机…";
-/* ko: 다시 페어링… */
 "Pair Again…" = "重新配对…";
-/* ko: 휴대폰 삭제… */
 "Remove Phone…" = "移除手机…";
-/* ko: 휴대폰 메뉴 */
 "Phone Actions" = "手机操作";
-/* ko: 연결 끊기 */
 "Disconnect" = "断开连接";
-/* ko: 연결하지 못했어요 */
 "Couldn’t Connect" = "无法连接";
-/* ko: 화질 */
 "Quality" = "画质";
-/* ko: 프로젝션 앱 */
 "Projection Apps" = "投屏应用";
-/* ko: 추가한 앱 */
 "Added Apps" = "已添加的应用";
-/* ko: 프로젝션 앱을 추가하려면 이 휴대폰을 연결하세요. */
 "Connect this phone to add projection apps." = "连接此手机后，即可添加投屏应用。";
-/* ko: 프로젝션 앱을 추가하려면 이 휴대폰으로 전환하세요. */
 "Switch to this phone to add projection apps." = "切换到此手机后，即可添加投屏应用。";
-/* ko: 바로가기는 휴대폰별로 따로 저장돼요. */
 "Shortcuts are stored separately for each phone." = "每部手机的投屏快捷方式单独保存。";
-/* ko: Finder에서 보기 */
 "Show in Finder" = "在 Finder 中显示";
-/* ko: Mac 앱을 업데이트하지 못했어요 */
 "Couldn’t update Mac apps" = "无法更新 Mac 应用";
-/* ko: 앱 추가… */
 "Add Apps…" = "添加应用…";
-/* ko: 설치된 앱을 보려면 이 휴대폰을 연결하세요. */
 "Connect this phone to browse its installed apps." = "连接此手机即可查看其已安装的应用。";
-/* ko: 설치된 앱을 보려면 이 휴대폰으로 전환하세요. */
 "Switch to this phone to browse its installed apps." = "切换到此手机即可查看其已安装的应用。";
-/* ko: 추가한 앱이 없어요. */
 "No apps added yet." = "尚未添加应用。";
-/* ko: ‘{0}’의 프로젝션 모드 */
 "Projection Mode for “{0}”" = "“{0}”的投屏模式";
-/* ko: 휴대폰 화면에 맞춤 (기본) */
 "Follow Phone (Default)" = "跟随手机（默认）";
-/* ko: 크기 자유 조절 */
 "Free Resize" = "自由调整大小";
-/* ko: HD 태블릿 (와이드) */
 "HD Tablet (Wide)" = "高清平板（宽屏）";
-/* ko: HD 태블릿은 넓은 가상 화면을 요청하지만, 앱은 세로로 표시될 수 있어요. 돌아가려면 ‘{0}’을 선택하세요. 변경 사항은 다음 앱 실행부터 적용돼요. */
 "HD Tablet requests a wide virtual display, but apps may stay in portrait. To switch back, choose “{0}”. Changes apply on the next app launch." = "高清平板模式会请求宽屏虚拟显示器，但应用可能仍以竖屏显示。要切换回去，请选择“{0}”。更改将在下次启动应用时生效。";
-/* ko: 열기 */
 "Open" = "打开";
-/* ko: 위로 이동 */
 "Move Up" = "上移";
-/* ko: 아래로 이동 */
 "Move Down" = "下移";
-/* ko: 목록에서 삭제 */
 "Remove from List" = "从列表中移除";
-/* ko: 드래그하여 순서 변경 */
 "Drag to Reorder" = "拖动以重新排序";
-/* ko: 두 번 클릭하여 이름 변경 */
 "Double-click to rename" = "双击以重命名";
-/* ko: 목록에서 ‘{0}’ 삭제 */
 "Remove “{0}” from List" = "从列表中移除“{0}”";
-/* ko: 휴대폰 이름 변경 */
 "Rename Phone" = "重命名手机";
-/* ko: 앱 이름 변경 */
 "Rename App" = "重命名应用";
-/* ko: 전환 */
 "Switch" = "切换";
-/* ko: 연결 */
 "Connect" = "连接";
-/* ko: 연결 실패 */
 "Connection failed" = "连接失败";
-/* ko: 이름 */
 "Name" = "名称";
-/* ko: 저장 */
 "Save" = "保存";
-/* ko: 프로젝션 앱 추가 */
 "Add Projection Apps" = "添加投屏应用";
-/* ko: 앱 검색 */
 "Search Apps" = "搜索应用";
-/* ko: 앱 새로고침 */
 "Refresh Apps" = "刷新应用";
-/* ko: 선택 상태 */
 "Selection" = "选择状态";
-/* ko: 전체 */
 "All" = "全部";
-/* ko: 선택됨 */
 "Selected" = "已选";
-/* ko: 선택 안 됨 */
 "Not Selected" = "未选";
-/* ko: 앱 유형 */
 "App Type" = "应用类型";
-/* ko: 사용자 앱 */
 "User Apps" = "用户应用";
-/* ko: 시스템 앱 */
 "System Apps" = "系统应用";
-/* ko: 선택 반전 */
 "Invert Selection" = "反选";
-/* ko: 현재 표시된 앱의 선택만 반전합니다. */
 "Invert selection only for the apps currently shown." = "仅反选当前显示的应用。";
-/* ko: 선택: {0}개 */
 "Selected: {0}" = "已选 {0} 个";
-/* ko: 변경 사항 저장 */
 "Save Changes" = "保存更改";
-/* ko: 제거 예정 */
 "Will Be Removed" = "待移除";
-/* ko: 앱을 불러오는 중… */
 "Loading apps…" = "正在加载应用…";
-/* ko: 앱을 불러오지 못했어요 */
 "Couldn’t Load Apps" = "无法加载应用";
-/* ko: 실행할 수 있는 앱이 없어요. */
 "No launchable apps found." = "未找到可启动的应用。";
-/* ko: 검색 결과가 없어요. */
 "No matching apps." = "未找到匹配的应用。";
-/* ko: 추가됨 */
 "Added" = "已添加";
 
-/* 메뉴 막대 패널 */
-/* ko: 화면 미러링 */
+/* Menu bar panel */
 "Cast screen" = "投屏";
-/* ko: 미러링 중지 */
 "Stop casting" = "断开投屏";
-/* ko: 기기 더 보기 */
 "More devices" = "更多设备";
-/* ko: 지연 시간 측정 중… */
 "Measuring latency…" = "正在测量延迟…";
-/* ko: 지연 시간: {0} ms */
 "Latency: {0} ms" = "延迟 {0} ms";
-/* ko: 지연 시간 — */
 "Latency —" = "延迟 —";
-/* ko: 지연 시간 측정 불가 */
 "Latency unavailable" = "延迟不可用";
-/* ko: {0} 설정 */
 "Settings for {0}" = "{0} 的设置";
-/* ko: {0} 연결 끊기 */
 "Disconnect from {0}" = "断开与 {0} 的连接";
-/* ko: {0} 연결 다시 시도 */
 "Retry connection to {0}" = "重试连接 {0}";
-/* ko: {0}에 연결 */
 "Connect to {0}" = "连接 {0}";
-/* ko: 자동 재연결 일시 중지됨 */
 "Auto-reconnect paused" = "自动重连已暂停";
-/* ko: 연결된 휴대폰 없음 */
 "No phone connected" = "未连接手机";
-/* ko: 앱 */
 "Apps" = "应用";
-/* ko: 실행할 수 있는 앱이 없어요 */
 "No apps available" = "没有可启动的应用";
-/* ko: 휴대폰 전환 */
 "Switch phone" = "切换手机";
-/* ko: 휴대폰 추가 */
 "Add phone" = "添加手机";
-/* ko: {0}에 다시 연결하지 못했어요 */
 "Couldn't reconnect to {0}" = "无法重新连接到 {0}";
-/* ko: 이전 휴대폰에 다시 연결하지 못했어요 */
 "Couldn't reconnect to the previous phone" = "无法重新连接上一部手机";
-/* ko: 다시 시도 */
 "Retry" = "重试";
 
-/* 설정 마법사 */
-/* ko: 페어링은 됐지만 해당 휴대폰에 연결하지 못했어요. 무선 디버깅을 켜 둔 채 다시 페어링해 주세요. */
+/* Setup wizard */
 "Paired, but couldn't connect to that phone. Keep Wireless debugging enabled and try pairing again." = "已配对，但无法连接该手机。请保持无线调试开启，然后重新配对。";
-/* ko: {0} / {1}단계 */
 "Step {0} of {1}" = "第 {0} 步，共 {1} 步";
 
-/* 연결 및 미러링 안내 */
-/* ko: {0}(으)로 돌아가기 */
+/* Connection and mirroring guidance */
 "Reconnect to {0}" = "重新连接到 {0}";
-/* ko: 이전 휴대폰으로 돌아가기 */
 "Reconnect to the previous phone" = "重新连接上一部手机";
-/* ko: 다른 미러링 창을 유지하기 위해 adb 서버를 다시 시작하지 않았어요. 창을 닫고 다시 시도해 주세요. */
 "ADB was not restarted to protect other mirroring windows. Close them and try again." = "为避免中断其他镜像窗口，未重启 ADB。请关闭这些窗口后重试。";
-/* ko: adb 서버를 시작하지 못했어요. */
 "Couldn’t start the managed ADB server." = "无法启动本应用管理的 ADB 服务器。";
-/* ko: 이전 연결을 끊지 못했어요. */
 "Couldn’t disconnect the previous phone." = "无法断开与上一部手机的连接。";
-/* ko: 로컬 네트워크 권한이 필요해요. */
 "Allow Paneo in Local Network settings." = "请在“本地网络”设置中允许 Paneo。";
-/* ko: 휴대폰을 다시 페어링해 주세요. */
 "Pair this phone again to restore authorization." = "请重新配对此手机以恢复授权。";
-/* ko: 같은 Wi-Fi에 연결하고 휴대폰의 무선 디버깅을 확인하세요. */
 "Check that the phone is on the same Wi-Fi and wireless debugging is on." = "请确认手机已连接到同一个 Wi‑Fi 网络，并已开启无线调试。";
-/* ko: 다시 연결하는 중… */
 "Reconnecting…" = "正在重新连接…";
-/* ko: 현재 미러링을 종료할까요? */
 "End the current mirroring sessions?" = "要结束当前的镜像会话吗？";
-/* ko: 미러링 창이 닫히고 현재 녹화가 저장됩니다. */
 "Mirroring windows will close and the current recording will be saved." = "镜像窗口将关闭，当前的录制内容将保存。";
-/* ko: 현재 미러링 창이 닫힙니다. */
 "The current mirroring windows will close." = "当前的镜像窗口将关闭。";
-/* ko: 연결을 끊는 중… */
 "Disconnecting…" = "正在断开连接…";
-/* ko: 페어링 준비 중… */
 "Preparing to pair…" = "正在准备配对…";
-/* ko: 다른 휴대폰이 페어링됐어요. 원래 휴대폰으로 다시 시도하세요. */
 "A different phone was paired. Try again with the original phone." = "配对的是另一部手机。请使用原来的手机重试。";
-/* ko: 앱 목록을 읽지 못했어요. 연결과 scrcpy 버전을 확인하세요. */
 "Couldn’t read apps. Check the connection and scrcpy version." = "无法读取应用列表。请检查连接状态和 scrcpy 版本。";
-/* ko: 설치 화면에서 화면 미러링을 설치하세요. */
 "Install screen mirroring from the setup window." = "请在设置窗口中安装屏幕镜像。";
-/* ko: 휴대폰 미러링에서 열까요? */
 "Open in phone mirroring?" = "要在手机镜像中打开吗？";
-/* ko: 현재 scrcpy는 독립 앱 창을 지원하지 않아요. 앱을 열면 휴대폰의 전체 화면을 미러링합니다. */
 "This version of scrcpy doesn’t support app windows. The app will open in the full phone mirror." = "此版本的 scrcpy 不支持独立的应用窗口。打开应用时将镜像整个手机屏幕。";
-/* ko: 휴대폰 미러링에서 열기 */
 "Open in Phone Mirror" = "在手机镜像中打开";
-/* ko: 앱을 시작하지 못했어요. */
 "The app could not be started on the phone." = "无法在手机上启动该应用。";
-/* ko: 이 바로가기의 휴대폰이 Paneo에서 삭제됐어요. */
 "This shortcut’s phone was removed from Paneo." = "此快捷方式对应的手机已从 Paneo 中移除。";
-/* ko: 이 바로가기의 휴대폰이나 앱이 Paneo에서 삭제됐어요. */
 "This shortcut’s phone or app was removed from Paneo." = "此快捷方式对应的手机或应用已从 Paneo 中移除。";
-/* ko: Android 앱을 열지 못했어요 */
 "Couldn't open Android app" = "无法打开 Android 应用";
-/* ko: {0} 열기 준비 중… */
 "Opening {0}…" = "正在打开 {0}…";
-/* ko: {0} 앱을 여는 데 시간이 너무 오래 걸렸어요 */
 "{0} took too long to open" = "打开 {0} 超时";
-/* ko: 휴대폰에서 영상이 들어오지 않아 앱 창 열기를 중단했어요. 휴대폰 연결을 확인하고 다시 시도하세요. */
 "No video arrived from your phone, so Paneo stopped opening the app. Check your phone’s connection and try again." = "Paneo 未收到手机的视频画面，已停止打开应用。请检查手机连接后重试。";
-/* ko: 연결 상태와 미러링 로그를 확인하세요. */
 "Check the connection and mirroring log." = "请检查连接状态和镜像日志。";
-/* ko: scrcpy가 종료됐어요. 미러링 로그를 확인해 주세요. */
 "scrcpy exited. See the mirroring log." = "scrcpy 已退出。请查看镜像日志。";
-/* ko: {0} 다시 페어링… */
 "Pair {0} again…" = "重新配对 {0}…";
 
-/* ko: 휴대폰에 앱이 없거나 실행할 수 없어요. */
 "The app is missing or cannot be launched on the phone." = "手机上没有此应用，或无法启动此应用。";
-/* ko: 가상 화면을 열지 못했어요. 미러링 로그를 확인해 주세요. */
 "The virtual display was not ready. See the mirroring log." = "无法打开虚拟显示器。请查看镜像日志。";
 
 /* Connection method and USB setup */
-/* ko: 연결 방식 */
 "Connection method" = "连接方式";
-/* ko: USB 다시 설정… */
 "Set Up USB Again…" = "重新设置 USB…";
-/* ko: 연결이 끊기면 USB 케이블을 다시 꽂으세요. 더하기 표시가 회색이면 연결됨, 빨간색이면 끊김이에요. */
 "If it disconnects, plug the USB cable back in. A gray plus means connected, red means disconnected." = "如果连接断开，请重新插上 USB 数据线。加号为灰色表示已连接，红色表示已断开。";
-/* ko: 휴대폰 연결 방식을 선택하세요 */
 "Choose how to connect your phone" = "选择手机的连接方式";
-/* ko: Wi-Fi */
 "Wi-Fi" = "Wi-Fi";
-/* ko: 같은 Wi-Fi에서 QR 코드 또는 페어링 코드로 연결하세요. */
 "Pair using a QR code or pairing code on the same Wi-Fi." = "连接同一 Wi-Fi 后，使用二维码或配对码配对。";
-/* ko: USB */
 "USB" = "USB";
-/* ko: USB 데이터 케이블로 연결하세요. Wi-Fi는 필요 없어요. */
 "Connect with a USB data cable. No Wi-Fi needed." = "使用 USB 数据线连接，无需 Wi-Fi。";
-/* ko: 휴대폰 연결 */
 "Connect phone" = "连接手机";
-/* ko: USB로 휴대폰을 연결하세요 */
 "Connect your phone via USB" = "通过 USB 连接手机";
-/* ko: USB 데이터 케이블로 휴대폰을 이 Mac에 연결하세요. */
 "Plug your phone into this Mac with a USB data cable." = "用 USB 数据线将手机连接到这台 Mac。";
-/* ko: 휴대폰의 설정 › 개발자 옵션에서 USB 디버깅을 켜세요. */
 "On the phone, enable USB debugging in Settings › Developer options." = "在手机的“设置”›“开发者选项”中开启 USB 调试。";
-/* ko: 휴대폰을 잠금 해제하고, 메시지가 표시되면 USB 디버깅을 허용하세요. */
 "Unlock the phone and allow USB debugging when asked." = "解锁手机，并在出现提示时允许 USB 调试。";
-/* ko: USB 휴대폰을 기다리는 중… */
 "Waiting for a USB phone…" = "正在等待通过 USB 连接的手机…";
-/* ko: 계속하려면 휴대폰에서 USB 디버깅을 허용하세요. */
 "Allow USB debugging on your phone to continue." = "请在手机上允许 USB 调试后继续。";
-/* ko: 연결할 휴대폰을 선택하세요. */
 "Choose a phone to connect." = "请选择要连接的手机。";
-/* ko: USB 휴대폰을 찾았어요. 연결을 눌러 계속하세요. */
 "USB phone detected. Click Connect to continue." = "已检测到通过 USB 连接的手机。点击“连接”继续。";
-/* ko: USB 디버깅을 사용할 수 없어요. 케이블과 휴대폰의 개발자 옵션을 확인하세요. */
 "USB debugging unavailable. Check the cable and the phone’s Developer options." = "USB 调试不可用。请检查数据线和手机的“开发者选项”。";
-/* ko: USB 기기 */
 "USB device" = "USB 设备";
-/* ko: 이 휴대폰은 USB로 연결되어 있어요. */
 "This phone is connected over USB." = "这部手机已通过 USB 连接。";
-/* ko: 데이터 케이블로 이 휴대폰을 연결하고 USB 디버깅을 켜 주세요. */
 "Connect this phone by USB with a data cable and turn on USB debugging." = "用 USB 数据线连接这部手机，并开启 USB 调试。";
-/* ko: 휴대폰 잠금을 해제하고 USB 디버깅을 허용해 주세요. */
 "Unlock the phone and allow USB debugging on it." = "请解锁手机，并在手机上允许 USB 调试。";
-/* ko: 관리되는 ADB 서버에서 USB 기기를 읽지 못했어요. */
 "Couldn't read USB devices from the managed ADB server." = "无法从 Paneo 管理的 ADB 服务器读取 USB 设备信息。";
 "The USB connection was lost. Reconnect the cable and try again." = "USB 连接已断开。请重新插上数据线后重试。";
-/* ko: 다른 휴대폰이 연결됐어요. 원래 휴대폰으로 다시 시도하세요. */
 "A different phone was connected. Try again with the original phone." = "连接的是另一部手机。请使用原来的手机重试。";
 
 /* Settings and device details */

@@ -2,10 +2,10 @@ import Foundation
 import Network
 
 enum PhoneResult: Equatable {
-    case found(String)          // "IP:포트", 이 앱에서 TCP 접속까지 성공
-    case unreachable(String)    // mDNS로는 보이지만 접속 실패
-    case permissionDenied       // 이 앱에 로컬 네트워크 권한 없음
-    case notFound               // 무선 디버깅을 알리는 기기가 없음
+    case found(String)          // "IP:port", TCP connection succeeded from this app
+    case unreachable(String)    // Visible via mDNS, but TCP connection failed
+    case permissionDenied       // This app lacks Local Network permission
+    case notFound               // No device advertising wireless debugging
 }
 
 func findPhone(service: String? = nil, timeout: TimeInterval = 8) -> PhoneResult {
@@ -13,9 +13,9 @@ func findPhone(service: String? = nil, timeout: TimeInterval = 8) -> PhoneResult
     let sem = DispatchSemaphore(value: 0)
     var result: PhoneResult?
     var denied = false
-    var seen: String?               // mDNS로 발견한 휴대폰 이름
+    var seen: String?               // Phone name discovered via mDNS
     var conn: NWConnection?
-    func finish(_ r: PhoneResult) { if result == nil { result = r; sem.signal() } }   // q 위에서만 호출
+    func finish(_ r: PhoneResult) { if result == nil { result = r; sem.signal() } }   // Call only on queue q
 
     let tcp = NWParameters.tcp
     if let ip = tcp.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
@@ -60,7 +60,7 @@ func findPhone(service: String? = nil, timeout: TimeInterval = 8) -> PhoneResult
     browser.start(queue: q)
 
     if sem.wait(timeout: .now() + timeout) == .timedOut, q.sync(execute: { denied }) {
-        // 첫 실행이면 권한 요청 창이 떠 있는 중 → 사용자가 누를 시간을 준다
+        // On first launch the permission prompt may be showing; give the user time to respond.
         log(L("  Waiting for Local Network permission…"))
         _ = sem.wait(timeout: .now() + 25)
     }

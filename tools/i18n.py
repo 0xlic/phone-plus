@@ -18,11 +18,11 @@ ESC = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "'": "'", "0": "\0
 
 
 def args_of(src, i):
-    """src[i]는 '(' 다음 글자. 맨 바깥 쉼표로 나눈 인자 문자열들을 돌려준다."""
+    """Given index i right after '(', return the top-level comma-separated argument strings."""
     out, cur, depth = [], "", 0
     while i < len(src):
         c = src[i]
-        if c == '"':  # 문자열 리터럴 통째로 (\(…) 보간 안의 따옴표는 Swift 리터럴에선 쓰지 않음)
+        if c == '"':  # Consume entire string literal (quotes inside \(...) interpolation aren't used in L() literals)
             j = i + 1
             while src[j] != '"':
                 j += 2 if src[j] == "\\" else 1
@@ -43,11 +43,11 @@ def args_of(src, i):
             continue
         cur += c
         i += 1
-    raise ValueError("닫는 괄호 없음")
+    raise ValueError("Unclosed parenthesis in L() call")
 
 
 def literal(a):
-    """보간·이어 붙이기 없는 문자열 리터럴이면 값, 아니면 None"""
+    """Return unescaped string value if `a` is a plain string literal without interpolation, else None."""
     m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', a)
     if not m or "\\(" in m.group(1):
         return None
@@ -61,12 +61,12 @@ def extract():
         for m in CALL.finditer(src):
             line_start = src.rfind("\n", 0, m.start()) + 1
             if re.search(r"\bfunc\s+$", src[line_start:m.start()]):
-                continue  # 정의
+                continue  # function definition
             where = f"{f.relative_to(ROOT)}:{src.count(chr(10), 0, m.start()) + 1}"
             a = args_of(src, m.end())
             en = literal(a[0])
             if en is None:
-                errors.append(f"{where}: 영어 문구가 리터럴이 아님 → {{0}} 자리표시 사용")
+                errors.append(f"{where}: English string is not a literal -> use {{0}} placeholders")
                 continue
             keys.setdefault(en, {"en": en, "where": where})
     keys.pop("", None)
@@ -95,13 +95,13 @@ def main():
         missing = [k for k in keys if k not in t]
         unused = [k for k in t if k not in keys]
         holes = [k for k in keys if k in t and sorted(re.findall(r"\{\d\}", k)) != sorted(re.findall(r"\{\d\}", t[k]))]
-        print(f"{lang}: 문구 {len(keys)}개 중 번역 {len(keys) - len(missing)}개, 빠짐 {len(missing)}, 안 씀 {len(unused)}, 자리표시 불일치 {len(holes)}")
+        print(f"{lang}: {len(keys) - len(missing)}/{len(keys)} translated, {len(missing)} missing, {len(unused)} unused, {len(holes)} placeholder mismatches")
         for k in missing:
-            print(f"  빠짐: {keys[k]['where']}: {k!r}")
+            print(f"  missing: {keys[k]['where']}: {k!r}")
         for k in unused:
-            print(f"  안 씀: {k!r}")
+            print(f"  unused: {k!r}")
         for k in holes:
-            print(f"  자리표시 불일치: {k!r}")
+            print(f"  placeholder mismatch: {k!r}")
         bad |= bool(missing or holes)
     return 1 if bad else 0
 

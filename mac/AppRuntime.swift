@@ -1,6 +1,6 @@
 import AppKit
 
-// MARK: - 경로, 로그
+// MARK: - Paths & Logging
 
 let home = FileManager.default.homeDirectoryForCurrentUser
 let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Paneo"
@@ -26,7 +26,7 @@ let logDirectoryURL = home.appendingPathComponent("Library/Logs/PhonePlus", isDi
 let logURL = logDirectoryURL.appendingPathComponent("phone-plus.log")
 let serverLogURL = logDirectoryURL.appendingPathComponent("phone-plus-server.log")
 let supportDir = home.appendingPathComponent("Library/Application Support/phone-plus")
-/// macOS 13~15는 로컬 네트워크 화면, macOS 27은 바로 가는 주소가 없어 '개인정보 보호 및 보안' 첫 화면이 열린다 (NetworkHelp가 안내)
+/// Opens the Local Network pane on macOS 13-15; on macOS 27 there is no direct URL so Privacy & Security opens instead (guided by NetworkHelp).
 let localNetworkSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
 
 func openLogForAppending(_ url: URL) -> FileHandle? {

@@ -1,10 +1,10 @@
-// 로컬 네트워크 권한 — 확인하기와 켜는 곳 안내
-// · macOS에는 상태를 묻는 API가 없어서 Bonjour 탐색으로 확인한다: 허용이면 ready, 거부(또는 허용 창이 떠 있는 중)면 kDNSServiceErr_PolicyDenied
-// · 처음이면 탐색을 시작하는 순간 macOS가 '허용 / 허용 안 함' 창을 띄운다
-// · 권한 목록은 앱 서명(번들 ID)으로 한 줄이지만, 같은 앱을 다른 위치에서 실행하면 그 위치용 줄이 따로 생긴다
-//   → 응용 프로그램 폴더에 있을 때만 로컬 네트워크를 쓴다 (AppDelegate.installedOrSetup)
-// · 로컬 네트워크 목록에는 + 버튼이 없어 아이콘을 끌어다 놓을 수 없다 → 설정을 열고 옆에 도우미 창을 띄워 켤 곳을 알려 준다
-// · macOS 27에는 로컬 네트워크 화면으로 바로 가는 주소가 없다(개인정보 보호 및 보안 첫 화면이 열림) → 도우미가 '로컬 네트워크'를 누르게 안내
+// Local Network permission — status check and guidance to enable it.
+// - macOS has no direct status API, so we probe with Bonjour browsing: ready = allowed, kDNSServiceErr_PolicyDenied = denied (or prompt still open).
+// - On first run, starting the browser triggers macOS's "Allow / Don't Allow" prompt.
+// - The permission list groups by signing identity (bundle ID), but running from another path creates a separate entry,
+//   so Local Network is only used when running from /Applications (AppDelegate.installedOrSetup).
+// - The Local Network list has no "+" button, so we open System Settings and show a floating helper window beside it.
+// - macOS 27 has no direct URL to the Local Network pane (opens Privacy & Security root), so the helper instructs clicking "Local Network".
 import AppKit
 import Network
 import SwiftUI
@@ -12,15 +12,15 @@ import SwiftUI
 enum LocalNetwork {
     enum Status { case unknown, allowed, denied }
 
-    /// 마지막으로 확인한 상태 (메인 스레드에서 읽고 쓴다)
+    /// Last observed status (read and written on the main thread).
     static var last: Status = .unknown
 
-    /// 탐색을 잠깐 열어 보고 결과를 메인 스레드로 알린다
+    /// Briefly starts browsing and delivers the result on the main thread.
     static func check(timeout: TimeInterval = 3, done: @escaping (Status) -> Void = { _ in }) {
         let q = DispatchQueue(label: "localnetwork")
         let browser = NWBrowser(for: .bonjour(type: "_adb-tls-connect._tcp", domain: "local."), using: NWParameters())
         var result: Status?
-        func finish(_ s: Status) {   // q 위에서만
+        func finish(_ s: Status) {   // Call only on queue q
             guard result == nil else { return }
             result = s
             browser.cancel()
@@ -28,7 +28,7 @@ enum LocalNetwork {
         }
         browser.stateUpdateHandler = { st in
             switch st {
-            // ready 직후에 거부가 올 수 있어 잠깐 기다렸다가 허용으로 본다
+            // A denial can arrive right after .ready, so wait briefly before treating it as allowed.
             case .ready: q.asyncAfter(deadline: .now() + 0.7) { finish(.allowed) }
             case .waiting(let e), .failed(let e):
                 if case .dns(let code) = e, code == -65570 { finish(.denied) }
@@ -42,7 +42,7 @@ enum LocalNetwork {
     static func openSettings() { NSWorkspace.shared.open(localNetworkSettings) }
 }
 
-// MARK: - 도우미 창 (시스템 설정 옆)
+// MARK: - Helper Window (beside System Settings)
 
 final class NetworkHelpModel: ObservableObject {
     @Published var allowed = false
@@ -65,7 +65,7 @@ struct NetworkHelpView: View {
             VStack(alignment: .leading, spacing: 10) {
                 step(1, L("In System Settings › Privacy & Security, click 'Local Network'"))
                 step(2, L("Turn on the switch for this app"))
-                // 켤 줄의 모양
+                // Visual preview of the toggle row to enable
                 HStack(spacing: 8) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 20, height: 20)
                     Text(appName).font(.system(size: 12))
@@ -110,7 +110,7 @@ struct NetworkHelpView: View {
     }
 }
 
-/// 시스템 설정을 열고 그 옆에 도우미 창을 띄운 뒤, 허용될 때까지 확인한다
+/// Opens System Settings with a floating helper window beside it and polls until allowed.
 final class NetworkHelp {
     static let shared = NetworkHelp()
     private var window: NSPanel?
@@ -145,7 +145,7 @@ final class NetworkHelp {
     private func openSettings() {
         LocalNetwork.openSettings()
         window?.orderFrontRegardless()
-        // 설정 창이 뜨는 동안 몇 번 자리를 맞춘다
+        // Re-align a few times while System Settings finishes opening.
         for t in [0.0, 0.6, 1.5, 3.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.place() }
         }
@@ -168,10 +168,10 @@ final class NetworkHelp {
 
     func close() { stop(); window?.orderOut(nil) }
 
-    /// 시스템 설정 창 오른쪽(자리가 없으면 왼쪽, 창을 못 찾으면 화면 오른쪽 아래)
+    /// Places the helper beside System Settings (right side, or left if no room, or bottom-right of screen if not found).
     private func place() {
         guard let w = window, let v = w.contentView else { return }
-        // 처음 만든 직후엔 창 크기가 아직 내용에 맞지 않아 자리 계산이 틀린다 → 먼저 맞춘다
+        // Right after creation the window size hasn't fit its content yet, so size it before positioning.
         v.layoutSubtreeIfNeeded()
         w.setContentSize(v.fittingSize)
         let size = w.frame.size
@@ -191,7 +191,7 @@ final class NetworkHelp {
         w.orderFrontRegardless()
     }
 
-    /// 화면에 보이는 시스템 설정 창 (창 위치는 화면 기록 권한 없이 읽을 수 있다). 좌표는 Cocoa 기준으로 바꿔 돌려준다
+    /// Finds the visible System Settings window (readable without Screen Recording permission) and converts its bounds to Cocoa coordinates.
     private func settingsWindowFrame(primaryHeight: CGFloat) -> NSRect? {
         guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]

@@ -38,8 +38,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     saveSettingsSnapshots(to: directory)
     exit(0)
 }
-// (개발용) 로컬 네트워크 권한 상태를 로그에 남기고 끝: open -n <앱> --args --check-network
-// 터미널에서 실행 파일을 바로 띄우면 터미널의 권한이 확인되므로 open으로 띄운다
+// (Dev) Log Local Network permission status and exit: open -n <app> --args --check-network
+// Launching the binary directly from Terminal checks Terminal's permission, so launch via `open`.
 if CommandLine.arguments.contains("--check-network") {
     app.setActivationPolicy(.prohibited)
     LocalNetwork.check(timeout: 5) { s in log(L("Local Network check: ") + "\(s)"); exit(0) }

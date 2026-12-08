@@ -48,10 +48,11 @@ private enum AppAlert {
     }
 }
 
-// MARK: - 메뉴 막대 UI
+// MARK: - Menu Bar UI
 
-/// 메뉴 막대 상태 아이콘: 휴대폰 윤곽과 노치 안의 상태 표시등. 윤곽은 밝은 막대에 검정, 어두운 막대에 흰색.
-/// 회색 = 연결됨, 빨강 = 끊김, 주황 = 다시 붙이는 중.
+/// Menu bar status icon: phone outline with a status indicator inside the notch.
+/// Outline is black on light menu bars and white on dark menu bars.
+/// Gray = connected, red = disconnected, orange = reconnecting.
 enum LinkState { case connected, disconnected, working }
 
 enum MenuBarPreferences {
@@ -98,7 +99,7 @@ private func drawStatusPhone(originX: CGFloat, ink: NSColor, accent: NSColor, in
     ctx.restoreGState()
 }
 
-/// 그림은 11×15pt 벡터(높이 18pt). 시스템 메뉴 막대 자체가 좌우 여백을 주므로 내부 여백을 최소화한다.
+/// Rendered as an 11x15pt vector (18pt height). System menu bar provides horizontal padding, so internal margins are minimized.
 func statusImage(_ state: LinkState, battery: AndroidBattery? = nil, lowBatteryThreshold: Int = AlertSettings.defaultLowBatteryThreshold) -> NSImage {
     let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
     let label = battery.map { "\($0.level)%" }

@@ -1,6 +1,6 @@
-// 화면 미러링 (scrcpy) — 이 앱이 소유한 adb 서버를 그대로 쓴다.
-// scrcpy를 `ADB=<앱이 찾은 adb>` 환경변수로 실행해, 다른 adb(Homebrew 등)가 버전 불일치로 서버를 죽이는 일을 막는다.
-// 기기는 앱이 알고 있는 무선 serial을 `-s`로 지정 → USB가 같이 꽂혀 있어도 무선으로 미러링.
+// Screen mirroring (scrcpy) — reuses the adb server owned by this app.
+// Launches scrcpy with `ADB=<resolved adb>` to prevent another adb (e.g. Homebrew) from killing the server due to version mismatch.
+// Targets the wireless serial known to the app via `-s` so wireless mirroring still works when USB is also plugged in.
 import AppKit
 import AVFoundation
 import Darwin
@@ -446,7 +446,7 @@ final class ScreenMirror {
         }
     }
 
-    // MARK: scrcpy 찾기
+    // MARK: Find scrcpy
 
     static func bundledScrcpyURL(in bundleURL: URL = Bundle.main.bundleURL) -> URL {
         bundleURL.appendingPathComponent("Contents/Helpers/scrcpy/scrcpy")
@@ -517,7 +517,7 @@ final class ScreenMirror {
 
     static var isInstalled: Bool { findScrcpy() != nil }
 
-    // MARK: 실행 · 중지
+    // MARK: Start & Stop
 
     struct AppLaunchSupport {
         let canLaunch: Bool
@@ -686,7 +686,7 @@ final class ScreenMirror {
         } catch { return nil }
     }
 
-    /// 무선 기기(serial)로 scrcpy를 띄운다. adb는 앱이 찾은 것을 그대로 쓴다.
+    /// Launch scrcpy for the target device serial, reusing the app's resolved adb.
     func start(_ target: Target, scrcpy: String, adb: String, serial: String, title: String,
                preferences: MirrorPreferences, video: VideoSettings = VideoSettings(),
                profileID: UUID? = nil, appLaunchSupport: AppLaunchSupport? = nil,
@@ -762,7 +762,7 @@ final class ScreenMirror {
         var recordingURL: URL?
         switch target {
         case .screen:
-            args.append("--keyboard=uhid")   // HID 키보드: 한글 입력 호환
+            args.append("--keyboard=uhid")   // HID keyboard for full IME input compatibility
             if let screenWindowSize { args += windowSizeArgs(screenWindowSize.width, screenWindowSize.height) }
             if !preventAutoLock && preferences.turnScreenOff { args.append("--turn-screen-off") }
             if keepAwakeSessions[serial]?.power.screenOff == true {
@@ -882,7 +882,7 @@ final class ScreenMirror {
         let p = session.process
         p.executableURL = URL(fileURLWithPath: scrcpy)
         p.arguments = args
-        // ADB: 앱의 adb를 쓰게 함 (서버 버전 불일치 방지). PATH/SCRCPY_SERVER_PATH: 내장 scrcpy-server 지정
+        // ADB: use the app's adb (avoid server version mismatch). PATH/SCRCPY_SERVER_PATH: point to bundled scrcpy-server.
         var env = Self.scrcpyEnvironment(for: scrcpy, adb: adb)
         if supportsLiveCapture {
             env["PANEO_CAPTURE_STDIN"] = "1"
@@ -1920,7 +1920,7 @@ final class ScreenMirror {
         try? session.controlPipe?.fileHandleForWriting.close()
         let p = session.process
         guard p.isRunning else { return }
-        p.terminate()                       // SIGTERM → scrcpy가 정상 종료 (녹화 파일도 마무리)
+        p.terminate()                       // SIGTERM so scrcpy exits cleanly and finalizes any recording file
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
     }
 

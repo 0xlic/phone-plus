@@ -1,7 +1,7 @@
-// 설치 마법사 · 휴대폰 페어링 화면 (SwiftUI)
-// 마법사: adb 준비 → 앱 설치 → 연결 방식 선택 → (Wi-Fi만) 로컬 네트워크 → 휴대폰 연결 → 완료
-// 이미 된 단계는 건너뛴다. 기기 추가·복구에서는 항상 페어링한다.
-// 페어링: QR 내용 WIFI:T:ADB;S:<이름>;P:<비밀번호>;; → 휴대폰이 그 이름으로 _adb-tls-pairing 을 알림 → adb pair
+// Setup wizard & phone pairing UI (SwiftUI)
+// Wizard flow: prepare adb -> install app -> choose connection method -> (Wi-Fi only) Local Network -> connect phone -> done.
+// Completed steps are skipped automatically; adding/recovering a device always pairs.
+// Pairing: QR payload WIFI:T:ADB;S:<name>;P:<password>;; -> phone advertises _adb-tls-pairing with that name -> adb pair.
 import AppKit
 import CoreImage
 import ServiceManagement
@@ -16,7 +16,7 @@ extension Color {
     }
 }
 
-// MARK: - 설치 동작
+// MARK: - Installation Actions
 
 enum AppInstall {
     private enum InstallError: LocalizedError {
@@ -44,7 +44,7 @@ enum AppInstall {
         if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 
-    /// 제거: 로그인 항목 해제, 설정 초기화, 앱을 휴지통으로 (설치한 adb·기록은 남김)
+    /// Uninstall: disable login item, reset preferences, move app to Trash (keeps installed adb and logs).
     static func uninstall() {
         try? SMAppService.mainApp.unregister()
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
@@ -53,7 +53,7 @@ enum AppInstall {
         log(L("Uninstalled: login item removed, settings reset, moved to Trash → ") + app.path)
     }
 
-    /// 응용 프로그램 폴더로 복사한 뒤 그쪽을 실행하고 지금 앱은 끝낸다
+    /// Copy the app to /Applications, launch that copy, and terminate the current instance.
     static func moveToApplicationsAndRelaunch() throws {
         let fm = FileManager.default
         for name in ["Phone Plus.app", "phone-plus.app"] where fm.fileExists(atPath: "/Applications/\(name)") {
@@ -62,7 +62,7 @@ enum AppInstall {
         if fm.fileExists(atPath: applicationsAppURL.path) { try fm.removeItem(at: applicationsAppURL) }
         try fm.copyItem(at: Bundle.main.bundleURL, to: applicationsAppURL)
         log(L("Copied to Applications: ") + applicationsAppURL.path)
-        // 지금 앱이 끝나야 새 앱이 adb 서버를 가질 수 있으므로, 잠시 뒤에 연다
+        // Delay launching the new copy slightly so this instance exits first and releases the adb server.
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "sleep 1; /usr/bin/open -n '\(applicationsAppURL.path)' --args --after-move"]
@@ -70,7 +70,7 @@ enum AppInstall {
         NSApp.terminate(nil)
     }
 
-    /// Google 공식 platform-tools(약 15MB)를 받아 Application Support/<앱>/platform-tools 에 푼다
+    /// Download official Google platform-tools (~15MB) and extract to Application Support/<app>/platform-tools.
     static func installPlatformTools(done: @escaping (String?) -> Void) {
         let url = URL(string: "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip")!
         URLSession.shared.downloadTask(with: url) { tmp, _, err in
@@ -87,7 +87,7 @@ enum AppInstall {
         }.resume()
     }
 
-    /// Homebrew가 있으면 터미널에서 brew로, 없으면 다운로드 페이지
+    /// Install via Homebrew in Terminal if available; otherwise open the download page.
     static func installAndroidStudio() -> Bool {
         if let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
             let script = "tell application \"Terminal\" to do script \"\(brew) install --cask android-studio\""
@@ -99,7 +99,7 @@ enum AppInstall {
     }
 }
 
-// MARK: - 페어링 (QR · 코드)
+// MARK: - Pairing (QR & Code)
 
 final class PairModel: ObservableObject {
     enum Kind { case waiting, working, success, error }
@@ -374,7 +374,7 @@ final class PairModel: ObservableObject {
     }
 }
 
-// MARK: - 마법사 상태
+// MARK: - Wizard State
 
 final class SetupModel: ObservableObject {
     enum Step: Int, CaseIterable { case adb, install, method, network, pair, done }
@@ -386,10 +386,10 @@ final class SetupModel: ObservableObject {
     @Published var message: String?
     @Published var wantLogin = true
     @Published var device: Device?
-    /// ③ 로컬 네트워크 권한 (단계에 있는 동안 2초마다 확인)
+    /// Step 3: Local Network permission (polled every 2s while on this step).
     @Published var network: LocalNetwork.Status = LocalNetwork.last
     private var networkTimer: Timer?
-    /// 완료 화면에 보여 줄 IP (스냅샷에서는 예시 주소)
+    /// IP address shown on the completion screen (example address in snapshot mode).
     var shownIP: String?
     let reviver: Reviver
     let pair: PairModel
@@ -400,7 +400,7 @@ final class SetupModel: ObservableObject {
     var close: () -> Void = {}
     private var closed = false
 
-    /// 스냅샷용 (네트워크 확인 등 실제 동작은 하지 않음)
+    /// Snapshot-only mode (skips live network checks and side effects).
     let isPreview: Bool
 
     init(reviver: Reviver, connected: Device? = nil, preview: Step? = nil, startAt: Step? = nil,
@@ -464,7 +464,7 @@ final class SetupModel: ObservableObject {
         pair.stop(whenIdle: completion)
     }
 
-    // ③ 로컬 네트워크 — 확인을 시작하면 처음엔 macOS가 '허용 / 허용 안 함' 창을 띄운다
+    // Step 3: Local Network — starting the check triggers macOS's "Allow / Don't Allow" prompt on first run.
     func watchNetwork() {
         guard networkTimer == nil else { return }
         checkNetwork()
@@ -479,7 +479,7 @@ final class SetupModel: ObservableObject {
             let became = s == .allowed && self.network != .allowed
             self.network = s
             if s == .allowed { self.stopNetwork() }
-            // 이 단계에서 허용하면 잠깐 보여 주고 넘어간다
+            // Once allowed on this step, show the confirmation briefly before advancing.
             if became, self.step == .network {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.step == .network { self.next() } }
             }
@@ -519,7 +519,7 @@ final class SetupModel: ObservableObject {
         if reviver.adb != nil { onAdbReady(); next() } else { message = L("adb still not found.") }
     }
 
-    // ② 설치 — 앱을 /Applications 로 옮기고 로그인 항목을 설정한다
+    // Step 2: Install — copy the app to /Applications and configure the login item.
     func install() {
         UserDefaults.standard.set(wantLogin, forKey: "wantLogin")
         installApp()
@@ -535,7 +535,7 @@ final class SetupModel: ObservableObject {
     }
 }
 
-// MARK: - 마법사 화면
+// MARK: - Wizard Views
 
 private enum WizardLayout {
     static let width: CGFloat = 700
@@ -1072,7 +1072,7 @@ private struct PairContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// "… **굵게** …" — 언어마다 굵은 부분의 자리가 달라서 문장 하나로 번역한다
+    /// Renders "... **bold** ..." as a single localized sentence since bold segment positions vary by language.
     private func boldText(_ s: String) -> Text {
         Text((try? AttributedString(markdown: s)) ?? AttributedString(s))
     }
@@ -1165,7 +1165,7 @@ private struct DoneStep: View {
     }
 }
 
-/// 메뉴에서 여는 페어링 창 (마법사 없이)
+/// Standalone pairing window opened from the menu (without the full wizard).
 private struct PairWindowView: View {
     @ObservedObject var pair: PairModel
     var autoStart = true
@@ -1189,7 +1189,7 @@ private struct PairWindowView: View {
     }
 }
 
-// MARK: - 창 만들기
+// MARK: - Window Creation
 
 private func hostWindow<V: View>(_ view: V, title: String, onClose: @escaping () -> Void) -> NSWindow {
     let host = NSHostingView(rootView: view)
@@ -1261,7 +1261,7 @@ func makePairWindow(reviver: Reviver, onClose: @escaping () -> Void) -> NSWindow
     return w
 }
 
-// MARK: - (개발용) 화면을 PNG로 저장: --snapshot <폴더>  — adb 서버는 건드리지 않음
+// MARK: - (Dev) Save UI snapshots as PNGs: --snapshot <dir> (does not touch adb server)
 
 func saveSnapshots(to dir: URL) {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1303,7 +1303,7 @@ func saveSnapshots(to dir: URL) {
     darkPair.pair.codeMode = true
     saveWizard(darkPair, "setup-4-code-dark.png", dark: true)
     save(PairWindowView(pair: PairModel(reviver: r), autoStart: false, close: {}).environment(\.wizardSnapshot, true), "pair-window.png")
-    // 로컬 네트워크 도우미 창 (시스템 설정 옆) — 밝게·어둡게, 기다리는 중 / 허용됨
+    // Local Network helper window (beside System Settings) — light/dark, waiting/allowed
     for dark in [false, true] {
         for allowed in [false, true] {
             let hm = NetworkHelpModel()
@@ -1313,7 +1313,7 @@ func saveSnapshots(to dir: URL) {
         }
     }
 
-    // 메뉴 막대 아이콘 (연결됨·끊김·다시 붙이는 중) — 밝은/어두운 메뉴 막대, 2배 크기
+    // Menu bar icons (connected / disconnected / reconnecting) — light/dark menu bar, 2x scale
     for (name, appearance, bg) in [("menubar-light.png", NSAppearance.Name.aqua, NSColor(white: 0.93, alpha: 1)),
                                    ("menubar-dark.png", NSAppearance.Name.darkAqua, NSColor(white: 0.17, alpha: 1))] {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 192, pixelsHigh: 48, bitsPerSample: 8, samplesPerPixel: 4,

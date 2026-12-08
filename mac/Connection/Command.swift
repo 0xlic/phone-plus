@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-// MARK: - 명령 실행 (출력은 임시 파일로 받아 데몬이 파이프를 잡고 있어도 막히지 않게)
+// MARK: - Command Execution (writes output to a temp file so a lingering daemon holding a pipe won't block)
 
 @discardableResult
 func run(_ path: String, _ args: [String], env: [String: String] = [:], timeout: TimeInterval = 15) -> (code: Int32, out: String) {
