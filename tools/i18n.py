@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LANGS = ["zh-Hans", "zh-Hant"]
+LANGS = ["zh-Hans"]
 SOURCES = sorted(p for p in (ROOT / "mac").rglob("*.swift")
                  if not {"Tests", "NativeLauncher"}.intersection(p.relative_to(ROOT).parts))
 CALL = re.compile(r"(?<![\w.])L\(")

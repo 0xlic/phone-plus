@@ -109,7 +109,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
         </dict>
     </array>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string></array>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
     <!-- 앱이 띄운 adb 서버가 같은 Wi-Fi의 휴대폰에 붙으려면 로컬 네트워크 권한이 필요 -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>Needed to find your phone on Wi-Fi and reconnect wireless debugging.</string>
@@ -126,11 +126,9 @@ EOF
 # English is the fallback. Package Chinese UI strings and permission prompts.
 mkdir -p "$APP/Contents/Resources/en.lproj"
 echo '"NSLocalNetworkUsageDescription" = "Needed to find your phone on Wi-Fi and reconnect wireless debugging.";' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
-for lang in zh-Hans zh-Hant; do
-    mkdir -p "$APP/Contents/Resources/$lang.lproj"
-    cp "$ROOT/assets/i18n/$lang.strings" "$APP/Contents/Resources/$lang.lproj/App.strings"
-    cp "$ROOT/assets/i18n/$lang.InfoPlist.strings" "$APP/Contents/Resources/$lang.lproj/InfoPlist.strings"
-done
+mkdir -p "$APP/Contents/Resources/zh-Hans.lproj"
+cp "$ROOT/assets/i18n/zh-Hans.strings" "$APP/Contents/Resources/zh-Hans.lproj/App.strings"
+cp "$ROOT/assets/i18n/zh-Hans.InfoPlist.strings" "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')}"
 if [ -n "$SIGN_ID" ]; then

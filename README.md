@@ -6,7 +6,7 @@
 
 [核心特性](#核心特性) · [快速开始](#快速开始) · [投屏与操控](#投屏与操控) · [无投屏协同](#无投屏协同) · [从源码构建](#从源码构建) · [排障指南](docs/TROUBLESHOOTING.md)
 
-Paneo 是一款仅面向 macOS（macOS 13 及以上，优先在 Apple Silicon 上验证）的菜单栏应用，内置定制版 HiDPI [scrcpy](https://github.com/Genymobile/scrcpy) 投屏引擎，开箱即用，无需手动安装外部 scrcpy。界面跟随 macOS 系统语言，支持英文、简体中文和繁体中文。
+Paneo 是一款仅面向 macOS（macOS 13 及以上，优先在 Apple Silicon 上验证）的菜单栏应用，内置定制版 HiDPI [scrcpy](https://github.com/Genymobile/scrcpy) 投屏引擎，开箱即用，无需手动安装外部 scrcpy。界面跟随 macOS 系统语言，支持英文和简体中文。
 
 ---
 

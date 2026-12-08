@@ -11,7 +11,7 @@ let paneoIconURL = (Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile")
 private let translations: [String: String] = {
     let env = ProcessInfo.processInfo.environment
     let language = env["PANEO_LANG"] ?? env["PHONE_PLUS_LANG"] ?? Bundle.main.preferredLocalizations.first
-    guard let language, ["zh-Hans", "zh-Hant"].contains(language),
+    guard let language, language == "zh-Hans",
           let path = Bundle.main.path(forResource: "App", ofType: "strings", inDirectory: nil, forLocalization: language) else { return [:] }
     return NSDictionary(contentsOfFile: path) as? [String: String] ?? [:]
 }()
