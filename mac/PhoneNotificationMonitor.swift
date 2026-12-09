@@ -29,6 +29,7 @@ final class PhoneNotificationDeliverer {
         subtitle: String?,
         body: String,
         launchURL: String?,
+        iconURL: URL? = nil,
         standaloneApp: (profileID: UUID, package: String)? = nil
     ) {
         let payload = PostPayload(
@@ -37,7 +38,7 @@ final class PhoneNotificationDeliverer {
             subtitle: subtitle,
             body: body,
             launchURL: launchURL,
-            iconPath: nil
+            iconPath: iconURL?.path
         )
         guard let encoded = try? JSONEncoder().encode(payload) else { return }
         queue.async { [weak self] in

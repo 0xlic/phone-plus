@@ -992,6 +992,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             subtitle: subtitle,
             body: body,
             launchURL: launchURL,
+            iconURL: AndroidAppIcons.cachedIcon(profileID: profileID, package: item.package),
             standaloneApp: isStandalone ? (profileID, item.package) : nil
         )
     }
