@@ -159,14 +159,16 @@ private struct RowButtonStyle: ButtonStyle {
 private struct IconDisk<Glyph: View>: View {
     var tint: Color = .primary
     var size: CGFloat = 28
+    var solid = false
     @ViewBuilder var glyph: Glyph
 
     var body: some View {
         ZStack {
-            Circle().fill(tint.opacity(0.08))
-            glyph.font(.system(size: 12, weight: .medium))
+            Circle().fill(solid ? tint : tint.opacity(0.08))
+            glyph
+                .font(.system(size: solid ? 14 : 12, weight: solid ? .semibold : .medium))
         }
-        .foregroundStyle(tint)
+        .foregroundStyle(solid ? Color.white : tint)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
@@ -415,7 +417,7 @@ struct PanelView: View {
             label = m.link == .working && !m.status.isEmpty ? m.status : L("Connecting…")
         } else if linked {
             symbol = "link"
-            tint = .green
+            tint = Color(red: 0.10, green: 0.65, blue: 0.30)
             label = L("Disconnect from {0}", phone.name)
         } else if failed {
             symbol = "arrow.clockwise"
@@ -429,7 +431,7 @@ struct PanelView: View {
         return Button {
             m.act(.toggleLink(phone.id))
         } label: {
-            IconDisk(tint: tint) {
+            IconDisk(tint: tint, solid: linked && !inProgress) {
                 if inProgress {
                     ProgressView().controlSize(.small).scaleEffect(0.7)
                 } else {
