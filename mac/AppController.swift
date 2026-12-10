@@ -248,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var callPreviewToggle = false
     private let smsMonitor = PhoneSmsMonitor()
     private let smsHUD = SmsHUD()
+    private let fileMountManager = PhoneFileMountManager()
     private var smsPreviewToggle = false
     private let batteryHUD = BatteryHUD()
     private var lowBatteryTracker = LowBatteryAlertTracker()
@@ -352,6 +353,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsModel.onAlertSettingsChanged = { [weak self] in
             self?.handleAlertSettingsChanged()
         }
+        settingsModel.onFileMountSettingsChanged = { [weak self] in
+            self?.syncFileMount()
+        }
+        fileMountManager.onStateChange = { [weak self] state in
+            self?.panelModel.filesMounted = (state.mountedURL != nil)
+        }
+        fileMountManager.cleanupOrphanMounts()
         settingsModel.loadNotificationAppIcons = { [weak self] id in
             self?.loadNotificationAppIcons(for: id)
         }
@@ -439,6 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         callHUD.dismiss(animated: false)
         smsMonitor.stop()
         smsHUD.dismiss(animated: false)
+        fileMountManager.stopSynchronously()
         batteryHUD.dismiss(animated: false)
         usbMonitor?.stop()
         capturePreviewHUD.dismiss(animated: false)
@@ -459,6 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNotificationMonitor()
         syncCallMonitor()
         syncSmsMonitor()
+        syncFileMount()
         evaluateLowBatteryReminder()
     }
 
@@ -643,6 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNotificationMonitor()
         syncCallMonitor()
         syncSmsMonitor()
+        syncFileMount()
         evaluateLowBatteryReminder()
     }
 
@@ -732,6 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNotificationMonitor()
         syncCallMonitor()
         syncSmsMonitor()
+        syncFileMount()
         evaluateLowBatteryReminder()
     }
 
@@ -806,6 +818,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             environment: Reviver.clientEnvironment,
             helperURL: Bundle.main.url(forResource: "android-icon-reader", withExtension: "jar")
         ))
+    }
+
+    private func currentFileMountTarget() -> PhoneFileMountManager.Target? {
+        guard !store.paused,
+              let id = settingsModel.connectedID,
+              let profile = store.phone(id),
+              let serial = panelModel.phone?.serial,
+              !serial.isEmpty else {
+            return nil
+        }
+        return PhoneFileMountManager.Target(
+            profileID: id,
+            serial: serial,
+            phoneName: profile.name,
+            socketSpec: Reviver.socket
+        )
+    }
+
+    private func syncFileMount() {
+        fileMountManager.sync(
+            target: currentFileMountTarget(),
+            autoMount: FileMountPreferences.autoMountEnabled()
+        )
+    }
+
+    private func openPhoneFilesInFinder() {
+        guard let target = currentFileMountTarget() else { return }
+        fileMountManager.openInFinder(target: target) { result in
+            if case .failure(let error) = result {
+                AppAlert.show(
+                    title: L("Couldn’t mount phone files in Finder"),
+                    body: error.localizedDescription
+                )
+            }
+        }
     }
 
     private func handleIncomingSms(profileID: UUID, message: AndroidSmsMessage) {
@@ -2082,6 +2129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .answerCall: panel.dismiss { self.performPhoneCallAction(.accept) }
         case .endCall: panel.dismiss { self.performPhoneCallAction(.end) }
         case .showCallHUD: panel.dismiss { self.callHUD.revealCurrentCall() }
+        case .openFiles: panel.dismiss { self.openPhoneFilesInFinder() }
         }
     }
 

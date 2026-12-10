@@ -127,6 +127,7 @@ final class SettingsModel: ObservableObject {
     var refreshBattery: () -> Void = {}
     var onMenuBarDisplayChanged: () -> Void = {}
     var onAlertSettingsChanged: () -> Void = {}
+    var onFileMountSettingsChanged: () -> Void = {}
     var loadNotificationAppIcons: (UUID) -> Void = { _ in }
 
     init(store: PhoneStore) { self.store = store }
@@ -521,6 +522,7 @@ private struct PhoneSettingsView: View {
     @State private var removal: PhoneProfile?
     @AppStorage("mirrorOnStartup") private var mirrorOnStartup = false
     @AppStorage(MenuBarPreferences.showBatteryKey) private var showMenuBarBattery = false
+    @AppStorage(FileMountPreferences.autoMountKey) private var autoMountInFinder = true
     @State private var launchAtLogin = AppInstall.loginItemEnabled
     @State private var query = ""
     @State private var notificationAppQuery = ""
@@ -576,6 +578,7 @@ private struct PhoneSettingsView: View {
         .onChange(of: model.devicesRequest) { _ in navigation.show(.devices, phoneID: selection?.id) }
         .onChange(of: appearance) { _ in PaneoAppearance.applySaved() }
         .onChange(of: showMenuBarBattery) { _ in model.onMenuBarDisplayChanged() }
+        .onChange(of: autoMountInFinder) { _ in model.onFileMountSettingsChanged() }
         .onChange(of: notificationsEnabled) { _ in model.onAlertSettingsChanged() }
         .onChange(of: muteNotificationsWhileMirroring) { _ in model.onAlertSettingsChanged() }
         .onChange(of: callsEnabled) { _ in model.onAlertSettingsChanged() }
@@ -887,6 +890,18 @@ private struct PhoneSettingsView: View {
             settingsCard {
                 VStack(spacing: 0) {
                     settingsToggle(L("Show phone battery next to menu bar icon"), isOn: $showMenuBarBattery)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            sectionHeader(
+                L("Finder"),
+                info: L("Mount the connected phone’s internal storage under Paneo in Finder’s Locations sidebar for native copy, paste, rename, move, and delete. macOS metadata files such as .DS_Store and ._* are intercepted locally and never written to your phone.")
+            )
+            .padding(.top, 12)
+            settingsCard {
+                VStack(spacing: 0) {
+                    settingsToggle(L("Automatically mount connected phone in Finder"), isOn: $autoMountInFinder)
                 }
                 .padding(.horizontal, 14)
             }

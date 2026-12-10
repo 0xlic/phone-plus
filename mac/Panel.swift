@@ -62,6 +62,7 @@ enum PanelAction {
     case switchPhone(UUID), launchApp(String), retryPrevious(UUID)
     case toggleLink(UUID), deviceSettings(UUID), moreDevices
     case answerCall, endCall, showCallHUD
+    case openFiles
 }
 
 enum PanelLatency: Equatable {
@@ -119,9 +120,11 @@ final class PanelModel: ObservableObject {
     @Published var now = Date()
     @Published var adbVersion: String?
     @Published var activeCall: AndroidCallSnapshot?
+    @Published var filesMounted = false
 
     var working: Bool { busy || (!paused && link == .working) }
     var canCast: Bool { mirroring || (!working && !paused && link == .connected) }
+    var canBrowseFiles: Bool { !working && !paused && link == .connected }
 
     // Retained for old snapshot callers; there is no longer any in-menu disclosure.
     var showOptions = false
@@ -229,6 +232,7 @@ struct PanelView: View {
                 PanelDivider()
             }
             mirrorRow
+            filesRow
             PanelDivider()
             ForEach(visiblePhones) { phone in deviceRow(phone) }
             if m.phones.count > 3 {
@@ -340,6 +344,30 @@ struct PanelView: View {
             }
         }
         .padding(.trailing, showsPowerControls || m.latency != .hidden ? 8 : 0)
+    }
+
+    private var filesRow: some View {
+        let tint: Color = m.canBrowseFiles ? .primary : .secondary
+        return Button { m.act(.openFiles) } label: {
+            HStack(spacing: 12) {
+                IconDisk(tint: tint, size: 24) { Image(systemName: "folder") }
+                Text(L("Browse files in Finder"))
+                    .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    .foregroundStyle(tint)
+                Spacer(minLength: 4)
+                if m.filesMounted && m.canBrowseFiles {
+                    Text(L("Mounted"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 2)
+            }
+        }
+        .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)))
+        .disabled(!m.canBrowseFiles)
     }
 
     private var latencyView: some View {
