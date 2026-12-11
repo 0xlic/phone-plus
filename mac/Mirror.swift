@@ -966,7 +966,7 @@ final class ScreenMirror {
                     return
                 }
                 guard self.sessions[target] === session else { return }
-                session.screenWindowTracker?.finish()
+                session.screenWindowTracker?.finish(commitPending: code == 0 || session.stopRequested)
                 self.sessions.removeValue(forKey: target)
                 if let incoming = self.replacingSessions.removeValue(forKey: target) {
                     incoming.superseded = true

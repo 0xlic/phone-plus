@@ -381,6 +381,13 @@ struct PhoneProfilesTests {
         precondition(recovered.apps == phone.apps && recovered.appResolutions == [secondApp.package: secondSize],
                      "Invalid saved dimensions or package keys must not discard the phone or its valid app size")
         precondition(recovered.screenWindowSize == nil, "Invalid saved screen dimensions must fall back to the default")
+
+        oldProfile["screenWindowSize"] = ["width": 1, "height": 2]
+        let recoveredTiny = try! JSONDecoder().decode(PhoneProfile.self, from: JSONSerialization.data(withJSONObject: oldProfile))
+        precondition(recoveredTiny.screenWindowSize == nil, "Collapsed saved screen dimensions (e.g. 1x2) must fall back to the default")
+        oldProfile["screenWindowSize"] = ["width": 23, "height": 33]
+        let recoveredCollapsed = try! JSONDecoder().decode(PhoneProfile.self, from: JSONSerialization.data(withJSONObject: oldProfile))
+        precondition(recoveredCollapsed.screenWindowSize == nil, "Unusably small saved screen dimensions must fall back to the default")
     }
 
     private static func testUSBTransport() {
@@ -1380,6 +1387,13 @@ struct PhoneProfilesTests {
                      placement?.scrcpyArguments == ["--window-x=-250", "--window-y=138"],
                      "Negative multi-monitor coordinates must be preserved for window placement")
         precondition(ScreenWindowSize(windowFrame: frame, titleBarHeight: frame.height) == nil)
+        precondition(ScreenWindowSize(width: 1, height: 2) == nil && ScreenWindowSize(width: 23, height: 33) == nil &&
+                     ScreenWindowSize(width: ScreenWindowSize.minimumDimension - 1, height: 400) == nil,
+                     "ScreenWindowSize must reject collapsed/unusable dimensions")
+        precondition(ScreenWindowSize(width: ScreenWindowSize.minimumDimension, height: ScreenWindowSize.minimumDimension) != nil,
+                     "ScreenWindowSize must accept minimumDimension")
+        precondition(ScreenWindowSize(windowFrame: CGRect(x: 959, y: 479, width: 1, height: 34), titleBarHeight: 32) == nil,
+                     "Collapsed WindowServer frames must be rejected")
         let resized = ScreenWindowSize(width: 440, height: 900)!
         let final = ScreenWindowSize(width: 430, height: 875)!
         var observation = ScreenWindowSizeObservation(settleDelay: 0.25)
@@ -1396,6 +1410,10 @@ struct PhoneProfilesTests {
         precondition(observation.observe(final, at: 5) == nil && observation.observe(nil, at: 5.1) == nil)
         precondition(observation.finish() == final && observation.finish() == nil,
                      "Closing during a resize must save the last observed content size once")
+        var midDrag = ScreenWindowSizeObservation(settleDelay: 0.25)
+        precondition(midDrag.observe(initial, at: 1) == nil)
+        precondition(midDrag.observe(resized, at: 2, isInteracting: true) == nil)
+        precondition(midDrag.finish() == nil, "Must not persist an unsettled mid-drag size on exit")
     }
 
     private static func testCastAvailability() {

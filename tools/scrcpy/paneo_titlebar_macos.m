@@ -628,6 +628,7 @@ paneo_titlebar_create(SDL_Window *window,
         if (!nsWindow || (nsWindow.styleMask & NSWindowStyleMaskTitled) == 0) {
             return NULL;
         }
+        SDL_SetWindowMinimumSize(window, PANEO_WINDOW_MIN_DIMENSION, PANEO_WINDOW_MIN_DIMENSION);
         struct paneo_titlebar *tb = calloc(1, sizeof(*tb));
         if (!tb) {
             return NULL;

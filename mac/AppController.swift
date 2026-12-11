@@ -1946,8 +1946,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title = current.apps.first { $0.package == package }?.name ?? package
             iconURL = AndroidAppIcons.cachedIcon(profileID: current.id, package: package)
         }
-        let backingScale = NSScreen.main?.backingScaleFactor ?? 2
-        let defaultFlexWindow = NSScreen.main.flatMap { screen in
+        let targetScreen = NSScreen.screens.first ?? NSScreen.main
+        let backingScale = targetScreen?.backingScaleFactor ?? 2
+        let defaultFlexWindow = targetScreen.flatMap { screen in
             phoneMetrics?.defaultFlexWindow(available: screen.visibleFrame.size, backingScale: screen.backingScaleFactor)
         }
         let result = mirror.start(target, scrcpy: scrcpy, adb: adb, serial: device.serial,

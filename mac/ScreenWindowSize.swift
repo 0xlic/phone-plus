@@ -3,12 +3,17 @@ import AppKit
 /// scrcpy's initial window size in macOS logical points, excluding the title bar.
 /// This is independent of the phone's display and of the video frame size.
 struct ScreenWindowSize: Codable, Equatable {
+    /// Reject collapsed or transient WindowServer frames (e.g. 1×2 pt) so a projection window
+    /// can never be persisted or reopened as an unusable dot.
+    static let minimumDimension = 160
+
     let width: Int
     let height: Int
 
     init?(width: Int, height: Int) {
         // scrcpy parses each window dimension as an unsigned 16-bit integer.
-        guard (1...Int(UInt16.max)).contains(width), (1...Int(UInt16.max)).contains(height) else { return nil }
+        guard (Self.minimumDimension...Int(UInt16.max)).contains(width),
+              (Self.minimumDimension...Int(UInt16.max)).contains(height) else { return nil }
         self.width = width
         self.height = height
     }
@@ -18,7 +23,8 @@ struct ScreenWindowSize: Codable, Equatable {
         let width = windowFrame.width.rounded()
         let height = (windowFrame.height - titleBarHeight).rounded()
         guard titleBarHeight.isFinite, titleBarHeight >= 0,
-              width > 0, width <= CGFloat(UInt16.max), height > 0, height <= CGFloat(UInt16.max) else { return nil }
+              width >= CGFloat(Self.minimumDimension), width <= CGFloat(UInt16.max),
+              height >= CGFloat(Self.minimumDimension), height <= CGFloat(UInt16.max) else { return nil }
         self.init(width: Int(width), height: Int(height))
     }
 
@@ -60,6 +66,7 @@ struct ScreenWindowPlacement: Equatable {
 struct ScreenWindowSizeObservation {
     let settleDelay: TimeInterval
     private var latest: ScreenWindowSize?
+    private var latestWasInteracting = false
     private var reported: ScreenWindowSize?
     private var lastChangeAt: TimeInterval = 0
 
@@ -72,6 +79,7 @@ struct ScreenWindowSizeObservation {
         guard let size else { return nil }
         // The first visible size may be scrcpy's automatic default; don't persist it as a resize.
         if reported == nil { reported = size }
+        latestWasInteracting = isInteracting
         if latest != size {
             latest = size
             lastChangeAt = time
@@ -84,7 +92,7 @@ struct ScreenWindowSizeObservation {
     }
 
     mutating func finish() -> ScreenWindowSize? {
-        guard let latest, latest != reported else { return nil }
+        guard let latest, !latestWasInteracting, latest != reported else { return nil }
         reported = latest
         return latest
     }
@@ -136,24 +144,29 @@ final class ScreenWindowSizeTracker {
         }
     }
 
-    func finish() {
+    func finish(commitPending: Bool = true) {
         guard !stopped else { return }
         stopped = true
         if let subscription { ProjectionWindowMonitor.shared.remove(subscription) }
         subscription = nil
+        guard commitPending else { return }
         // On an explicit stop the window may still be present. When the user has
         // already closed it, the last sampled geometry still includes the pending drag.
         let current = windowGeometry(in: ProjectionWindowSnapshot(windows: ProjectionWindow.read(windowID)))
         if let placement = current?.placement { latestPlacement = placement }
-        let settled = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime)
+        let interacting = NSEvent.pressedMouseButtons != 0
+        let settled = observation.observe(current?.size, at: ProcessInfo.processInfo.systemUptime,
+                                          isInteracting: interacting)
         if let size = settled ?? observation.finish() { onChange(size, latestPlacement) }
     }
 
     private func windowGeometry(in snapshot: ProjectionWindowSnapshot) -> (size: ScreenWindowSize, placement: ScreenWindowPlacement?)? {
         var largest: CGRect?
         var selectedID: CGWindowID?
-        for window in snapshot.windows where window.pid == pid && window.isOnscreen && window.isProjectionLayer {
+        let minSide = CGFloat(ScreenWindowSize.minimumDimension)
+        for window in snapshot.windows where window.pid == pid && window.isOnscreen && window.isVisible && window.isProjectionLayer {
             guard let id = window.id, windowID == nil || windowID == id, let bounds = window.bounds else { continue }
+            guard windowID != nil || (bounds.width >= minSide && bounds.height >= minSide) else { continue }
             if let largest, largest.width * largest.height >= bounds.width * bounds.height { continue }
             largest = bounds
             selectedID = id
