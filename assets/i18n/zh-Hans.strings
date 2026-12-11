@@ -667,9 +667,9 @@
 "+1 (555) 019-2834" = "138 0013 8000";
 
 /* Finder File Integration */
-"Finder" = "访达";
-"Browse files in Finder" = "在访达中浏览文件";
-"Mounted" = "已挂载";
+"File Mounting" = "文件挂载";
+"Mount files" = "文件挂载";
+"Unmount" = "取消挂载";
 "Automatically mount connected phone in Finder" = "连接手机后自动挂载到访达";
 "Mount the connected phone’s internal storage under Paneo in Finder’s Locations sidebar for native copy, paste, rename, move, and delete. macOS metadata files such as .DS_Store and ._* are intercepted locally and never written to your phone." = "将已连接手机的内部存储挂载到访达侧边栏「位置 → Paneo」下，支持原生复制、粘贴、重命名、移动和删除。macOS 生成的 .DS_Store、._* 等元数据文件会在本机拦截，绝不写入手机。";
 "Couldn’t mount phone files in Finder" = "无法在访达中挂载手机文件";

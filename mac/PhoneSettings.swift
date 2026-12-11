@@ -895,7 +895,7 @@ private struct PhoneSettingsView: View {
             }
 
             sectionHeader(
-                L("Finder"),
+                L("File Mounting"),
                 info: L("Mount the connected phone’s internal storage under Paneo in Finder’s Locations sidebar for native copy, paste, rename, move, and delete. macOS metadata files such as .DS_Store and ._* are intercepted locally and never written to your phone.")
             )
             .padding(.top, 12)

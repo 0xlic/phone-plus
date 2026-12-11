@@ -62,7 +62,7 @@ enum PanelAction {
     case switchPhone(UUID), launchApp(String), retryPrevious(UUID)
     case toggleLink(UUID), deviceSettings(UUID), moreDevices
     case answerCall, endCall, showCallHUD
-    case openFiles
+    case toggleFileMount
 }
 
 enum PanelLatency: Equatable {
@@ -121,10 +121,11 @@ final class PanelModel: ObservableObject {
     @Published var adbVersion: String?
     @Published var activeCall: AndroidCallSnapshot?
     @Published var filesMounted = false
+    @Published var filesMounting = false
 
     var working: Bool { busy || (!paused && link == .working) }
     var canCast: Bool { mirroring || (!working && !paused && link == .connected) }
-    var canBrowseFiles: Bool { !working && !paused && link == .connected }
+    var canToggleFileMount: Bool { !filesMounting && (filesMounted || (!working && !paused && link == .connected)) }
 
     // Retained for old snapshot callers; there is no longer any in-menu disclosure.
     var showOptions = false
@@ -196,7 +197,7 @@ private struct ProjectionActionButton: View {
                 if hovered {
                     Text(title)
                         .fixedSize()
-                        .padding(.trailing, 8)
+                        .padding(.trailing, 6)
                         .transition(.opacity)
                 }
             }
@@ -232,7 +233,6 @@ struct PanelView: View {
                 PanelDivider()
             }
             mirrorRow
-            filesRow
             PanelDivider()
             ForEach(visiblePhones) { phone in deviceRow(phone) }
             if m.phones.count > 3 {
@@ -312,23 +312,45 @@ struct PanelView: View {
     }
 
     private var mirrorRow: some View {
-        let tint: Color = m.canCast ? .primary : .secondary
-        return HStack(spacing: 4) {
-            Button { m.act(.projection(.mirror)) } label: {
-                HStack(spacing: 12) {
-                    IconDisk(tint: tint, size: 24) { Image(systemName: DeviceProjectionAction.mirror.symbol(mirroring: m.mirroring)) }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(DeviceProjectionAction.mirror.title(mirroring: m.mirroring))
-                            .font(.system(size: 13, weight: .medium)).lineLimit(1)
-                            .foregroundStyle(tint)
-                        if showsPowerControls { latencyView }
+        let castTint: Color = m.canCast ? .primary : .secondary
+        let mountTint: Color = m.canToggleFileMount ? .primary : .secondary
+        return HStack(spacing: 0) {
+            HStack(spacing: 2) {
+                Button { m.act(.projection(.mirror)) } label: {
+                    HStack(spacing: 6) {
+                        IconDisk(tint: castTint, size: 24) {
+                            Image(systemName: DeviceProjectionAction.mirror.symbol(mirroring: m.mirroring))
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(DeviceProjectionAction.mirror.title(mirroring: m.mirroring))
+                                .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                .foregroundStyle(castTint)
+                            if showsPowerControls { latencyView }
+                        }
                     }
                 }
-            }
-            .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10), fillsWidth: false))
-            .disabled(!m.canCast)
+                .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6), fillsWidth: false))
+                .disabled(!m.canCast)
 
-            Spacer(minLength: 0)
+                Button { m.act(.toggleFileMount) } label: {
+                    HStack(spacing: 6) {
+                        IconDisk(tint: mountTint, size: 24) {
+                            if m.filesMounting {
+                                ProgressView().controlSize(.small).scaleEffect(0.65)
+                            } else {
+                                Image(systemName: m.filesMounted ? "eject.fill" : "folder")
+                            }
+                        }
+                        Text(m.filesMounted ? L("Unmount") : L("Mount files"))
+                            .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                            .foregroundStyle(mountTint)
+                    }
+                }
+                .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6), fillsWidth: false))
+                .disabled(!m.canToggleFileMount)
+            }
+
+            Spacer(minLength: 2)
             if showsPowerControls {
                 HStack(spacing: 3) {
                     ForEach([DeviceProjectionAction.screenOff, .lockPhone], id: \.self) { action in
@@ -343,31 +365,7 @@ struct PanelView: View {
                 latencyView
             }
         }
-        .padding(.trailing, showsPowerControls || m.latency != .hidden ? 8 : 0)
-    }
-
-    private var filesRow: some View {
-        let tint: Color = m.canBrowseFiles ? .primary : .secondary
-        return Button { m.act(.openFiles) } label: {
-            HStack(spacing: 12) {
-                IconDisk(tint: tint, size: 24) { Image(systemName: "folder") }
-                Text(L("Browse files in Finder"))
-                    .font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    .foregroundStyle(tint)
-                Spacer(minLength: 4)
-                if m.filesMounted && m.canBrowseFiles {
-                    Text(L("Mounted"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 2)
-            }
-        }
-        .buttonStyle(RowButtonStyle(padding: EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)))
-        .disabled(!m.canBrowseFiles)
+        .padding(.trailing, showsPowerControls || m.latency != .hidden ? 4 : 0)
     }
 
     private var latencyView: some View {

@@ -358,6 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         fileMountManager.onStateChange = { [weak self] state in
             self?.panelModel.filesMounted = (state.mountedURL != nil)
+            self?.panelModel.filesMounting = (state == .mounting)
         }
         fileMountManager.cleanupOrphanMounts()
         settingsModel.loadNotificationAppIcons = { [weak self] id in
@@ -843,7 +844,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func openPhoneFilesInFinder() {
+    private func togglePhoneFileMount() {
+        if panelModel.filesMounted {
+            fileMountManager.unmount()
+            return
+        }
         guard let target = currentFileMountTarget() else { return }
         fileMountManager.openInFinder(target: target) { result in
             if case .failure(let error) = result {
@@ -2129,7 +2134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .answerCall: panel.dismiss { self.performPhoneCallAction(.accept) }
         case .endCall: panel.dismiss { self.performPhoneCallAction(.end) }
         case .showCallHUD: panel.dismiss { self.callHUD.revealCurrentCall() }
-        case .openFiles: panel.dismiss { self.openPhoneFilesInFinder() }
+        case .toggleFileMount: panel.dismiss { self.togglePhoneFileMount() }
         }
     }
 
