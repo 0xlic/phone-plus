@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Live state of background ADB SMS monitoring for the active device.
 enum PhoneSmsMonitorStatus: Equatable {
@@ -46,7 +47,7 @@ final class PhoneSmsMonitor {
     // SmsBridge push process
     private var bridgeProcess: Process?
     private var bridgeStdin: Pipe?
-    private var bridgeStdout: Pipe?
+    private var bridgeReadSource: DispatchSourceRead?
     private var bridgeBuffer = Data()
     private var bridgeStartedAt = Date.distantPast
     private var remoteJarPath: String?
@@ -54,7 +55,7 @@ final class PhoneSmsMonitor {
 
     // logcat -b events process (used for notification fallback or SMS wake-ups during inbox polling)
     private var logcatProcess: Process?
-    private var logcatStdout: Pipe?
+    private var logcatReadSource: DispatchSourceRead?
     private var logcatBuffer = Data()
     private var logcatStartedAt = Date.distantPast
     private var consecutiveLogcatFastFailures = 0
@@ -156,27 +157,38 @@ final class PhoneSmsMonitor {
         pollTimer = nil
     }
 
+    private func cancelBridgeReadSourceLocked() {
+        let source = bridgeReadSource
+        bridgeReadSource = nil
+        source?.cancel()
+    }
+
+    private func cancelLogcatReadSourceLocked() {
+        let source = logcatReadSource
+        logcatReadSource = nil
+        source?.cancel()
+    }
+
     private func terminateBridgeLocked() {
-        bridgeStdout?.fileHandleForReading.readabilityHandler = nil
-        try? bridgeStdout?.fileHandleForReading.close()
-        bridgeStdout = nil
+        cancelBridgeReadSourceLocked()
+        let proc = bridgeProcess
+        bridgeProcess = nil
+        proc?.terminationHandler = nil
         if let stdin = bridgeStdin?.fileHandleForWriting {
-            try? stdin.write(contentsOf: Data("QUIT\n".utf8))
+            if proc?.isRunning == true {
+                try? stdin.write(contentsOf: Data("QUIT\n".utf8))
+            }
             try? stdin.close()
         }
         bridgeStdin = nil
         bridgeBuffer.removeAll(keepingCapacity: false)
-        if let proc = bridgeProcess {
-            proc.terminationHandler = nil
-            if proc.isRunning { proc.terminate() }
+        if let proc, proc.isRunning {
+            proc.terminate()
         }
-        bridgeProcess = nil
     }
 
     private func terminateLogcatLocked() {
-        logcatStdout?.fileHandleForReading.readabilityHandler = nil
-        try? logcatStdout?.fileHandleForReading.close()
-        logcatStdout = nil
+        cancelLogcatReadSourceLocked()
         logcatBuffer.removeAll(keepingCapacity: false)
         if let proc = logcatProcess {
             proc.terminationHandler = nil
@@ -256,6 +268,7 @@ final class PhoneSmsMonitor {
         let process = Process()
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.executableURL = URL(fileURLWithPath: target.adbPath)
         process.arguments = [
             "-L", target.socket,
@@ -270,21 +283,8 @@ final class PhoneSmsMonitor {
 
         bridgeProcess = process
         bridgeStdin = stdinPipe
-        bridgeStdout = stdoutPipe
         bridgeBuffer.removeAll(keepingCapacity: true)
         bridgeStartedAt = Date()
-
-        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            self?.queue.async {
-                guard let self, self.generation == gen else { return }
-                self.consumeBridgeChunkLocked(chunk, generation: gen)
-            }
-        }
 
         process.terminationHandler = { [weak self] finished in
             let status = finished.terminationStatus
@@ -300,7 +300,35 @@ final class PhoneSmsMonitor {
             log("Phone SMS: failed to launch SmsBridge: \(error)")
             terminateBridgeLocked()
             enterInboxPollingFallbackLocked(generation: gen, retryBridgeIn: 30)
+            return
         }
+
+        let readerHandle = stdoutPipe.fileHandleForReading
+        let fd = readerHandle.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self, self.generation == gen, self.bridgeReadSource != nil else { return }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while self.generation == gen && self.bridgeReadSource != nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n > 0 {
+                    self.consumeBridgeChunkLocked(Data(buf[0..<n]), generation: gen)
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    if n == 0 || errno != EAGAIN {
+                        self.cancelBridgeReadSourceLocked()
+                    }
+                    return
+                }
+            }
+        }
+        source.setCancelHandler {
+            try? readerHandle.close()
+        }
+        bridgeReadSource = source
+        source.resume()
     }
 
     private func consumeBridgeChunkLocked(_ chunk: Data, generation gen: Int) {
@@ -501,21 +529,8 @@ final class PhoneSmsMonitor {
         process.standardError = FileHandle.nullDevice
 
         logcatProcess = process
-        logcatStdout = pipe
         logcatBuffer.removeAll(keepingCapacity: true)
         logcatStartedAt = Date()
-
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            self?.queue.async {
-                guard let self, self.generation == gen else { return }
-                self.consumeLogcatChunkLocked(chunk, generation: gen)
-            }
-        }
 
         process.terminationHandler = { [weak self] finished in
             let status = finished.terminationStatus
@@ -533,7 +548,35 @@ final class PhoneSmsMonitor {
             if mode == .notificationFallback {
                 ensureNotificationPollTimerLocked(generation: gen)
             }
+            return
         }
+
+        let readerHandle = pipe.fileHandleForReading
+        let fd = readerHandle.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self, self.generation == gen, self.logcatReadSource != nil else { return }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while self.generation == gen && self.logcatReadSource != nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n > 0 {
+                    self.consumeLogcatChunkLocked(Data(buf[0..<n]), generation: gen)
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    if n == 0 || errno != EAGAIN {
+                        self.cancelLogcatReadSourceLocked()
+                    }
+                    return
+                }
+            }
+        }
+        source.setCancelHandler {
+            try? readerHandle.close()
+        }
+        logcatReadSource = source
+        source.resume()
     }
 
     private func consumeLogcatChunkLocked(_ chunk: Data, generation gen: Int) {
@@ -740,9 +783,15 @@ final class PhoneSmsMonitor {
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+        try? pipe.fileHandleForReading.close()
         _ = done.wait(timeout: .now() + 1)
         killer.cancel()
+        if process.isRunning {
+            process.terminate()
+            _ = done.wait(timeout: .now() + 1)
+        }
+        guard !process.isRunning else { return nil }
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 }

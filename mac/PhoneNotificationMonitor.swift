@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Live state of background ADB notification forwarding for the active device.
 enum PhoneNotificationRelayStatus: Equatable {
@@ -89,6 +90,7 @@ final class PhoneNotificationDeliverer {
         }
         let process = Process()
         let input = Pipe()
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.executableURL = executable
         process.arguments = [flag]
         process.standardInput = input
@@ -130,7 +132,7 @@ final class PhoneNotificationMonitor {
     private var generation = 0
     private var tracker: AndroidNotificationTracker?
     private var logcatProcess: Process?
-    private var logcatOutput: Pipe?
+    private var logcatReadSource: DispatchSourceRead?
     private var logcatBuffer = Data()
     private var logcatStartedAt = Date.distantPast
     private var consecutiveFastFailures = 0
@@ -203,10 +205,14 @@ final class PhoneNotificationMonitor {
         DispatchQueue.main.async { callback?(next) }
     }
 
+    private func cancelLogcatReadSourceLocked() {
+        let source = logcatReadSource
+        logcatReadSource = nil
+        source?.cancel()
+    }
+
     private func terminateLogcatLocked() {
-        logcatOutput?.fileHandleForReading.readabilityHandler = nil
-        try? logcatOutput?.fileHandleForReading.close()
-        logcatOutput = nil
+        cancelLogcatReadSourceLocked()
         logcatBuffer.removeAll(keepingCapacity: false)
         if let proc = logcatProcess {
             proc.terminationHandler = nil
@@ -240,21 +246,8 @@ final class PhoneNotificationMonitor {
         process.standardError = FileHandle.nullDevice
 
         logcatProcess = process
-        logcatOutput = pipe
         logcatBuffer.removeAll(keepingCapacity: true)
         logcatStartedAt = Date()
-
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            self?.queue.async {
-                guard let self, self.generation == gen else { return }
-                self.consumeLogcatChunkLocked(chunk, generation: gen)
-            }
-        }
 
         process.terminationHandler = { [weak self] finished in
             let status = finished.terminationStatus
@@ -272,7 +265,35 @@ final class PhoneNotificationMonitor {
             log("Phone notifications: failed to start logcat events stream: \(error)")
             terminateLogcatLocked()
             enterPollingFallbackLocked(generation: gen, retryLogcatIn: 30)
+            return
         }
+
+        let readerHandle = pipe.fileHandleForReading
+        let fd = readerHandle.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self, self.generation == gen, self.logcatReadSource != nil else { return }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while self.generation == gen && self.logcatReadSource != nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n > 0 {
+                    self.consumeLogcatChunkLocked(Data(buf[0..<n]), generation: gen)
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    if n == 0 || errno != EAGAIN {
+                        self.cancelLogcatReadSourceLocked()
+                    }
+                    return
+                }
+            }
+        }
+        source.setCancelHandler {
+            try? readerHandle.close()
+        }
+        logcatReadSource = source
+        source.resume()
     }
 
     private func consumeLogcatChunkLocked(_ chunk: Data, generation gen: Int) {
@@ -448,6 +469,8 @@ final class PhoneNotificationMonitor {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
 
         let reader = pipe.fileHandleForReading
+        let fd = reader.fileDescriptor
+        var readBuf = [UInt8](repeating: 0, count: 16_384)
         var buffer = Data()
         var scanner = AndroidNotificationDumpScanner()
         let newline = Data([0x0A])
@@ -455,10 +478,14 @@ final class PhoneNotificationMonitor {
         var totalRead = 0
 
         while !scanner.finished && totalRead < maxBytes {
-            let chunk = reader.availableData
-            if chunk.isEmpty { break }
-            totalRead += chunk.count
-            buffer.append(chunk)
+            let n = Darwin.read(fd, &readBuf, readBuf.count)
+            if n < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if n == 0 { break }
+            totalRead += n
+            buffer.append(contentsOf: readBuf[0..<n])
             while let range = buffer.range(of: newline) {
                 let lineData = buffer.subdata(in: 0..<range.lowerBound)
                 buffer.removeSubrange(0..<range.upperBound)
@@ -476,8 +503,12 @@ final class PhoneNotificationMonitor {
         }
         _ = done.wait(timeout: .now() + 1)
         killer.cancel()
+        if process.isRunning {
+            process.terminate()
+            _ = done.wait(timeout: .now() + 1)
+        }
 
-        if scanner.finished || process.terminationStatus == 0 {
+        if scanner.finished || (!process.isRunning && process.terminationStatus == 0) {
             return scanner.lines.joined(separator: "\n")
         }
         return nil

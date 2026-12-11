@@ -209,9 +209,9 @@ final class NFSv3Server {
             Darwin.shutdown(lfd, SHUT_RDWR)
             Darwin.close(lfd)
         }
+        // Only shut down client sockets here to unblock recv(); serveConnection owns the single close(fd).
         for cfd in clients {
             Darwin.shutdown(cfd, SHUT_RDWR)
-            Darwin.close(cfd)
         }
     }
 
@@ -256,17 +256,22 @@ final class NFSv3Server {
 
     private func serveConnection(fd: Int32) {
         let sendLock = NSLock()
+        let inFlight = DispatchGroup()
         defer {
             stateLock.lock()
             clientFDs.remove(fd)
             stateLock.unlock()
-            Darwin.close(fd)
+            inFlight.notify(queue: workerQueue) {
+                Darwin.close(fd)
+            }
         }
 
         while isRunning() {
             guard let record = readRMRecord(fd: fd) else { return }
+            inFlight.enter()
             workerQueue.async { [weak self] in
-                guard let self else { return }
+                defer { inFlight.leave() }
+                guard let self, self.isRunning() else { return }
                 guard let reply = self.processRPCCall(record) else { return }
                 sendLock.lock()
                 _ = self.writeRMRecord(fd: fd, payload: reply)

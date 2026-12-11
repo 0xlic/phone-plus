@@ -1,4 +1,9 @@
 import AppKit
+import Darwin
+
+// Never let a broken pipe (e.g. writing to an ADB/scrcpy helper whose child
+// exited on phone disconnect) terminate the app with SIGPIPE.
+signal(SIGPIPE, SIG_IGN)
 
 // Exercise the actual settings window (including its native toolbar) in the
 // existing developer snapshot mode. Never load real profiles or start ADB.

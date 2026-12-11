@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Live state of background ADB call monitoring for the active device.
 enum PhoneCallMonitorStatus: Equatable {
@@ -51,7 +52,7 @@ final class PhoneCallMonitor {
 
     private var bridgeProcess: Process?
     private var bridgeStdin: Pipe?
-    private var bridgeStdout: Pipe?
+    private var bridgeReadSource: DispatchSourceRead?
     private var bridgeBuffer = Data()
     private var bridgeStartedAt = Date.distantPast
     private var bridgeReady = false
@@ -189,23 +190,30 @@ final class PhoneCallMonitor {
         }
     }
 
+    private func cancelBridgeReadSourceLocked() {
+        let source = bridgeReadSource
+        bridgeReadSource = nil
+        source?.cancel()
+    }
+
     private func terminateBridgeLocked() {
         bridgeReady = false
         bridgePushEnabled = false
-        bridgeStdout?.fileHandleForReading.readabilityHandler = nil
-        try? bridgeStdout?.fileHandleForReading.close()
-        bridgeStdout = nil
+        cancelBridgeReadSourceLocked()
+        let proc = bridgeProcess
+        bridgeProcess = nil
+        proc?.terminationHandler = nil
         if let stdin = bridgeStdin?.fileHandleForWriting {
-            try? stdin.write(contentsOf: Data("QUIT\n".utf8))
+            if proc?.isRunning == true {
+                try? stdin.write(contentsOf: Data("QUIT\n".utf8))
+            }
             try? stdin.close()
         }
         bridgeStdin = nil
         bridgeBuffer.removeAll(keepingCapacity: false)
-        if let proc = bridgeProcess {
-            proc.terminationHandler = nil
-            if proc.isRunning { proc.terminate() }
+        if let proc, proc.isRunning {
+            proc.terminate()
         }
-        bridgeProcess = nil
     }
 
     private func stopIdlePollTimerLocked() {
@@ -310,6 +318,7 @@ final class PhoneCallMonitor {
         let process = Process()
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.executableURL = URL(fileURLWithPath: target.adbPath)
         process.arguments = [
             "-L", target.socket,
@@ -324,23 +333,10 @@ final class PhoneCallMonitor {
 
         bridgeProcess = process
         bridgeStdin = stdinPipe
-        bridgeStdout = stdoutPipe
         bridgeBuffer.removeAll(keepingCapacity: true)
         bridgeStartedAt = Date()
         bridgeReady = false
         bridgePushEnabled = false
-
-        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            self?.queue.async {
-                guard let self, self.generation == gen else { return }
-                self.consumeBridgeChunkLocked(chunk, generation: gen)
-            }
-        }
 
         process.terminationHandler = { [weak self] finished in
             let status = finished.terminationStatus
@@ -356,7 +352,35 @@ final class PhoneCallMonitor {
             log("Phone calls: failed to launch CallBridge: \(error)")
             terminateBridgeLocked()
             enterIdlePollingFallbackLocked(generation: gen, retryBridgeIn: 30)
+            return
         }
+
+        let readerHandle = stdoutPipe.fileHandleForReading
+        let fd = readerHandle.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self, self.generation == gen, self.bridgeReadSource != nil else { return }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while self.generation == gen && self.bridgeReadSource != nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n > 0 {
+                    self.consumeBridgeChunkLocked(Data(buf[0..<n]), generation: gen)
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    if n == 0 || errno != EAGAIN {
+                        self.cancelBridgeReadSourceLocked()
+                    }
+                    return
+                }
+            }
+        }
+        source.setCancelHandler {
+            try? readerHandle.close()
+        }
+        bridgeReadSource = source
+        source.resume()
     }
 
     private func consumeBridgeChunkLocked(_ chunk: Data, generation gen: Int) {
@@ -561,9 +585,15 @@ final class PhoneCallMonitor {
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+        try? pipe.fileHandleForReading.close()
         _ = done.wait(timeout: .now() + 1)
         killer.cancel()
+        if process.isRunning {
+            process.terminate()
+            _ = done.wait(timeout: .now() + 1)
+        }
+        guard !process.isRunning else { return nil }
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 }

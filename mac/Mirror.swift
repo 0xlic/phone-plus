@@ -887,6 +887,7 @@ final class ScreenMirror {
         if supportsLiveCapture {
             env["PANEO_CAPTURE_STDIN"] = "1"
             let controlPipe = Pipe()
+            _ = fcntl(controlPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             p.standardInput = controlPipe
             session.controlPipe = controlPipe
         }

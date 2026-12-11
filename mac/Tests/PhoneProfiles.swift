@@ -92,6 +92,7 @@ struct PhoneProfilesTests {
         testGlobalSettingsAndMigration()
         testNotificationAppManagement()
         testLowBatteryReminder()
+        testBridgeDisconnectNoSigpipe()
         print("Phone profiles, projection sizing and reset, migration, USB, wizard, catalog, routing, icons, notifications, SMS, battery, global settings, and menu tests passed")
     }
 
@@ -1777,6 +1778,87 @@ struct PhoneProfilesTests {
 
         // Switching to another phone resets cycle state.
         precondition(tracker.evaluate(profileID: phoneB, battery: low20, enabled: true, threshold: 20) == .show(level: 20))
+    }
+
+    private static func testBridgeDisconnectNoSigpipe() {
+        // Without SIGPIPE ignored in this test binary, writing to a broken bridge stdin pipe
+        // when ADB disconnects would kill the process with signal 13.
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("paneo-bridge-disconnect-\(UUID().uuidString)")
+        try! files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+
+        let helperJar = root.appendingPathComponent("fake-helper.jar")
+        try! Data("jar".utf8).write(to: helperJar)
+        let callGate = root.appendingPathComponent("call.hold")
+        let smsGate = root.appendingPathComponent("sms.hold")
+        try! Data().write(to: callGate)
+        try! Data().write(to: smsGate)
+
+        let fakeADB = root.appendingPathComponent("adb")
+        let script = """
+        #!/bin/bash
+        args="$*"
+        if [[ "$args" == *"push "* ]] || [[ "$args" == *"chmod "* ]] || [[ "$args" == *"rm -f "* ]]; then
+            exit 0
+        fi
+        if [[ "$args" == *"com.lichen.paneo.CallBridge"* ]]; then
+            printf 'READY\tpush\n'
+            while [[ -f "\(callGate.path)" ]]; do sleep 0.02; done
+            exit 1
+        fi
+        if [[ "$args" == *"com.lichen.paneo.SmsBridge"* ]]; then
+            printf 'READY\tpush\n'
+            while [[ -f "\(smsGate.path)" ]]; do sleep 0.02; done
+            exit 1
+        fi
+        if [[ "$args" == *"content query"* ]]; then
+            echo "PANEO_NOW=1700000500000"
+            exit 0
+        fi
+        exit 0
+        """
+        try! script.write(to: fakeADB, atomically: true, encoding: .utf8)
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeADB.path)
+
+        let profileID = UUID()
+
+        // 1. PhoneCallMonitor: CallBridge becomes ready, then abruptly exits as on ADB disconnect.
+        let callMonitor = PhoneCallMonitor()
+        var callStatus: PhoneCallMonitorStatus = .off
+        callMonitor.onStatusChange = { callStatus = $0 }
+        callMonitor.start(PhoneCallMonitor.Target(
+            profileID: profileID,
+            serial: "DISCONNECT1",
+            adbPath: fakeADB.path,
+            socket: "tcp:5038",
+            environment: [:],
+            helperURL: helperJar
+        ))
+        wait("CallBridge should reach listening state") { callStatus == .listening }
+        try? files.removeItem(at: callGate)
+        // Give terminationHandler + handleBridgeExitLocked time to run terminateBridgeLocked().
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        callMonitor.stop()
+        wait("Call monitor should stop cleanly after bridge disconnect") { callStatus == .off }
+
+        // 2. PhoneSmsMonitor: SmsBridge becomes ready, then abruptly exits as on ADB disconnect.
+        let smsMonitor = PhoneSmsMonitor()
+        var smsStatus: PhoneSmsMonitorStatus = .off
+        smsMonitor.onStatusChange = { smsStatus = $0 }
+        smsMonitor.start(PhoneSmsMonitor.Target(
+            profileID: profileID,
+            serial: "DISCONNECT2",
+            adbPath: fakeADB.path,
+            socket: "tcp:5038",
+            environment: [:],
+            helperURL: helperJar
+        ))
+        wait("SmsBridge should reach listening state") { smsStatus == .listening }
+        try? files.removeItem(at: smsGate)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        smsMonitor.stop()
+        wait("SMS monitor should stop cleanly after bridge disconnect") { smsStatus == .off }
     }
 
     private static func wait(_ message: String = "Timed out waiting for loopback latency test", _ condition: () -> Bool) {
